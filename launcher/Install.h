@@ -20,13 +20,14 @@ struct Scan {
     enum class Dxgi { None, Ours, Other } dxgi = Dxgi::None;
     std::string oursVersion;         // when it is PushFPS Native's
     bool chain = false;              // a dxgi.chain.dll beside it
+    std::wstring blocker32;          // a 32-bit program in the same folder: a 64-bit dxgi.dll would stop it starting
     std::string apiSummary() const;  // for people: "Direct3D 12", "probably Vulkan or OpenGL", ...
     bool likelySupported() const;
 };
 
 Scan scan(const std::wstring& exe);
 
-enum class Result { Ok, Blocked, NotX64, AccessDenied, OtherMod, Failed };
+enum class Result { Ok, Blocked, NotX64, AccessDenied, OtherMod, Failed, Folder32 };
 // `ourDll` is the dxgi.dll that ships with the app (its file name there is pushfps-native-dxgi.dll).
 Result install(const std::wstring& exe, const std::wstring& ourDll, bool keepOther, std::wstring& message);
 Result remove(const std::wstring& exe, std::wstring& message);

@@ -158,6 +158,26 @@ Scan scan(const std::wstring& exe) {
         else s.dxgi = Scan::Dxgi::Other;
     }
     s.chain = exists(folder + L"\\dxgi.chain.dll");
+    // Every other program in the folder: Windows would load this dxgi.dll into it too, and a 32-bit
+    // program cannot load a 64-bit DLL at all (it would not start).
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileExW((folder + L"\\*.exe").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        int count = 0;
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            const std::wstring other = folder + L"\\" + fd.cFileName;
+            if (anticheat::lower(paths::narrow(fd.cFileName)) == anticheat::lower(paths::narrow(fileOf(exe)))) continue;
+            Scan o;
+            HANDLE f2 = CreateFileW(other.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (f2 != INVALID_HANDLE_VALUE) {
+                readImports(f2, o);
+                CloseHandle(f2);
+            }
+            if (o.readable && !o.x64) { s.blocker32 = fd.cFileName; break; }
+        } while (++count < 200 && FindNextFileW(h, &fd));
+        FindClose(h);
+    }
     return s;
 }
 
@@ -169,6 +189,10 @@ Result install(const std::wstring& exe, const std::wstring& ourDll, bool keepOth
         return Result::Blocked;
     }
     if (s.readable && !s.x64) { message = L"Not installed: this is a 32-bit program, and PushFPS Native is 64-bit only."; return Result::NotX64; }
+    if (!s.blocker32.empty()) {
+        message = L"Not installed: " + s.blocker32 + L" in the same folder is a 32-bit program, and it would no longer start with a 64-bit dxgi.dll beside it.";
+        return Result::Folder32;
+    }
     const std::wstring folder = folderOf(exe);
     const std::wstring target = folder + L"\\dxgi.dll";
     if (s.dxgi == Scan::Dxgi::Other) {
@@ -191,6 +215,9 @@ Result install(const std::wstring& exe, const std::wstring& ourDll, bool keepOth
         message = e == ERROR_SHARING_VIOLATION ? L"The game seems to be running: close it and try again." : L"PushFPS Native could not be put in place.";
         return e == ERROR_ACCESS_DENIED ? Result::AccessDenied : Result::Failed;
     }
+    // Which program it is for: the others in the folder that load this dxgi.dll get Windows' own.
+    const std::string name = paths::narrow(fileOf(exe)) + "\n";
+    paths::writeFileAtomically(folder + L"\\pushfps-native-target.txt", name);
     message = L"Installed. Start the game and press Ctrl+Shift+N for PushFPS Native's settings.";
     return Result::Ok;
 }
@@ -213,6 +240,7 @@ Result remove(const std::wstring& exe, std::wstring& message) {
         message = L"The dxgi.dll beside this game is not PushFPS Native's; it was left alone.";
         return Result::Failed;
     }
+    DeleteFileW((folder + L"\\pushfps-native-target.txt").c_str());
     if (s.chain && !exists(folder + L"\\dxgi.dll") && !MoveFileExW((folder + L"\\dxgi.chain.dll").c_str(), (folder + L"\\dxgi.dll").c_str(), 0)) {
         message = L"PushFPS Native was removed, but the other mod's file could not get its name back: rename dxgi.chain.dll to dxgi.dll.";
         return Result::Failed;

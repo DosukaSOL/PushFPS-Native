@@ -29,6 +29,12 @@ HMODULE systemDxgi();
 bool chained();
 }
 
+#if defined(_MSC_VER)
+#define PFN_RETURN_ADDRESS() _ReturnAddress()
+#else
+#define PFN_RETURN_ADDRESS() __builtin_return_address(0)
+#endif
+
 namespace pfn::hooks {
 
 std::atomic<bool> g_menuOpen{false};
@@ -48,8 +54,22 @@ using CreateSwapChainForHwndFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory2*, IUn
 CreateSwapChainFn g_createSwapChain = nullptr;
 CreateSwapChainForHwndFn g_createSwapChainForHwnd = nullptr;
 
+// A swapchain a graphics driver makes for itself (its Vulkan or OpenGL layer presenting through DXGI)
+// is the driver's business: such callers live in the driver store, and are left alone.
+bool calledByDriver(void* returnAddress) {
+    HMODULE m = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(returnAddress), &m) || !m)
+        return false;
+    wchar_t path[MAX_PATH * 2] = {};
+    GetModuleFileNameW(m, path, MAX_PATH * 2);
+    std::wstring p = path;
+    for (wchar_t& c : p) c = wchar_t(towlower(c));
+    return p.find(L"\\driverstore\\") != std::wstring::npos;
+}
+
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* factory, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** out) {
-    if (g_internal > 0 || !desc || !out || !device) return g_createSwapChain(factory, device, desc, out);
+    if (g_internal > 0 || !desc || !out || !device || calledByDriver(PFN_RETURN_ADDRESS())) return g_createSwapChain(factory, device, desc, out);
     DXGI_SWAP_CHAIN_DESC1 d1{};
     d1.Width = desc->BufferDesc.Width;
     d1.Height = desc->BufferDesc.Height;
@@ -77,7 +97,8 @@ HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* factory, IUnknown* d
 
 HRESULT STDMETHODCALLTYPE hookCreateSwapChainForHwnd(IDXGIFactory2* factory, IUnknown* device, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc,
                                                      const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fs, IDXGIOutput* output, IDXGISwapChain1** out) {
-    if (g_internal > 0 || !desc || !out || !device) return g_createSwapChainForHwnd(factory, device, hwnd, desc, fs, output, out);
+    if (g_internal > 0 || !desc || !out || !device || calledByDriver(PFN_RETURN_ADDRESS()))
+        return g_createSwapChainForHwnd(factory, device, hwnd, desc, fs, output, out);
     DXGI_SWAP_CHAIN_DESC1 d1 = *desc;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC f{};
     f.Windowed = TRUE;
@@ -132,12 +153,6 @@ bool calledByRuntime(void* returnAddress) {
     }
     return runtime;
 }
-
-#if defined(_MSC_VER)
-#define PFN_RETURN_ADDRESS() _ReturnAddress()
-#else
-#define PFN_RETURN_ADDRESS() __builtin_return_address(0)
-#endif
 
 DXGI_FORMAT typedFor(const void* r) {
     if (!r) return DXGI_FORMAT_UNKNOWN;
@@ -392,6 +407,16 @@ void start() {
     if (GetFileAttributesW((paths::gameFolder() + L"\\pushfps-native.off").c_str()) != INVALID_FILE_ATTRIBUTES) {
         PFN_LOG("off: pushfps-native.off beside the game");
         return;
+    }
+    // The app writes the name of the game it installed for beside the DLL: other programs in the same
+    // folder (a launcher, a crash reporter) load this dxgi.dll too, and get Windows' own behaviour.
+    std::string target;
+    if (paths::readFile(paths::gameFolder() + L"\\pushfps-native-target.txt", target, 1024)) {
+        while (!target.empty() && (target.back() == '\n' || target.back() == '\r' || target.back() == ' ')) target.pop_back();
+        if (!target.empty() && anticheat::lower(target) != anticheat::lower(paths::narrow(paths::gameExeName()))) {
+            PFN_LOG("off: installed for %s, not for this program", target.c_str());
+            return;
+        }
     }
     std::string which;
     if (antiCheatPresent(which)) {

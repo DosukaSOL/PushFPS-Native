@@ -66,6 +66,7 @@ int resultCode(Result r) {
     case Result::NotX64: return 4;
     case Result::AccessDenied: return 5;
     case Result::OtherMod: return 6;
+    case Result::Folder32: return 7;
     default: return 1;
     }
 }
@@ -82,8 +83,10 @@ int commandLine(int argc, wchar_t** argv) {
         out(L"graphics: " + paths::widen(s.apiSummary()));
         out(L"anti-cheat: " + (s.antiCheat.empty() ? std::wstring(L"none found") : paths::widen(s.antiCheat) + L" (" + s.antiCheatWhere + L")"));
         out(L"dxgi.dll: " + std::wstring(s.dxgi == Scan::Dxgi::None ? L"none" : s.dxgi == Scan::Dxgi::Ours ? L"PushFPS Native " + paths::widen(s.oursVersion) : L"another mod's"));
+        if (!s.blocker32.empty()) out(L"32-bit program in the folder: " + s.blocker32);
         if (!s.antiCheat.empty()) return 3;
         if (s.readable && !s.x64) return 4;
+        if (!s.blocker32.empty()) return 7;
         return 0;
     }
     std::wstring message;
@@ -357,6 +360,9 @@ void drawGame(Ui& ui) {
         wrapped(kMuted, ("PushFPS Native will not install here (" + paths::narrow(fileOf(s.antiCheatWhere)) + "). Anti-cheat software cannot tell it from a cheat, and an account can be banned for it.").c_str());
     } else if (s.readable && !s.x64) {
         ImGui::TextColored(kBad, "A 32-bit program: PushFPS Native is 64-bit only.");
+    } else if (!s.blocker32.empty()) {
+        ImGui::TextColored(kBad, "%s in the same folder is a 32-bit program", paths::narrow(s.blocker32).c_str());
+        wrapped(kMuted, "With a 64-bit dxgi.dll beside it, it would no longer start. If the game's own program is in a subfolder of its own (Binaries\\Win64, for example), choose that one.");
     } else if (s.dxgi == Scan::Dxgi::Ours) {
         ImGui::TextColored(kGreen, "Installed (PushFPS Native %s)", s.oursVersion.c_str());
     } else if (s.dxgi == Scan::Dxgi::Other) {
@@ -367,7 +373,7 @@ void drawGame(Ui& ui) {
     }
     if (!s.likelySupported()) wrapped(kWarn, "This game does not seem to use Direct3D 11 or 12. PushFPS Native works only with those; in other games it simply does nothing.");
     ImGui::Spacing();
-    const bool blocked = !s.antiCheat.empty() || (s.readable && !s.x64);
+    const bool blocked = !s.antiCheat.empty() || (s.readable && !s.x64) || !s.blocker32.empty();
     if (s.dxgi != Scan::Dxgi::Ours) {
         if (blocked) ImGui::BeginDisabled();
         if (primary("Install")) ui.act(true);

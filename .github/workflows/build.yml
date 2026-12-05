@@ -132,7 +132,14 @@ jobs:
           Run 0 @("--check", "`"$game\TestGame11.exe`"")
           Run 0 @("--install", "`"$game\TestGame11.exe`"")
           if ((Get-Item "$game\dxgi.dll").VersionInfo.ProductName -ne "PushFPS Native") { throw "not installed" }
+          # Another program in the folder loads the same dxgi.dll and must get Windows' own.
+          Copy-Item "$env:TESTS\TestGame12.exe" $game
+          & "$game\TestGame12.exe" --frames 10
+          if ($LASTEXITCODE -ne 0) { throw "another program in the folder did not run" }
+          if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame12.exe.log" -Pattern "off: installed for TestGame11.exe" -Quiet)) { throw "PushFPS Native acted in a program it was not installed for" }
+          Remove-Item "$game\TestGame12.exe"
           Run 0 @("--remove", "`"$game\TestGame11.exe`"")
+          if (Test-Path "$game\pushfps-native-target.txt") { throw "the target file was left behind" }
           if (Test-Path "$game\dxgi.dll") { throw "not removed" }
           Copy-Item "$env:TESTS\OtherMod.dll" "$game\dxgi.dll"
           Run 6 @("--install", "`"$game\TestGame11.exe`"")
@@ -147,6 +154,12 @@ jobs:
           Run 0 @("--remove", "`"$game\TestGame11.exe`"")
           Get-ChildItem $game | Format-Table Name, Length | Out-String | Write-Host
           if (-not (Test-Path "$game\dxgi.dll") -or (Get-FileHash "$game\dxgi.dll").Hash -ne $other -or (Test-Path "$game\dxgi.chain.dll")) { throw "the other dxgi.dll was not put back" }
+          $mixed = "$env:RUNNER_TEMP\mixedgame"
+          New-Item -ItemType Directory -Force $mixed | Out-Null
+          Copy-Item "$env:TESTS\TestGame11.exe" $mixed
+          Copy-Item C:\Windows\SysWOW64\cmd.exe "$mixed\launcher32.exe"
+          Run 7 @("--install", "`"$mixed\TestGame11.exe`"")
+          if (Test-Path "$mixed\dxgi.dll") { throw "installed beside a 32-bit program" }
           New-Item -ItemType Directory -Force "$game\BattlEye" | Out-Null
           Remove-Item "$game\dxgi.dll"
           Run 3 @("--install", "`"$game\TestGame11.exe`"")
