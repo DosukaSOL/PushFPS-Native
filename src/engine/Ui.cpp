@@ -240,7 +240,7 @@ void applyStyle() {
     st.ItemSpacing = ImVec2(10, 8);
     st.WindowBorderSize = 1.0f;
     ImVec4* c = st.Colors;
-    const ImVec4 graphite(0.106f, 0.114f, 0.122f, 0.97f);
+    const ImVec4 graphite(0.106f, 0.114f, 0.122f, 1.0f);   // opaque: a busy game picture behind text is hard to read
     const ImVec4 panel(0.16f, 0.17f, 0.18f, 1.0f);
     const ImVec4 panelHover(0.21f, 0.23f, 0.24f, 1.0f);
     c[ImGuiCol_WindowBg] = graphite;
