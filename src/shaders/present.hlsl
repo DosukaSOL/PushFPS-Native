@@ -108,13 +108,12 @@ float3 sharpened(int2 p) {
 // The picture as the game made it, in the output's format: no sharpening, no colour, no expansion.
 float4 untouched(int2 p) {
     const float3 c = Source.Load(int3(p, 0)).rgb;
-    if (inEncoding == 0) {
-        if (outMode == 0) return float4(c, 1);
+    float3 o = c;
+    if (inEncoding == 0 && outMode != 0) {
         const float3 nits = decode3(c, gammaMode) * paperNits;
-        if (outMode == 1) return float4(nits / 80.0f, 1);
-        return float4(pqEncode(nits), 1);
+        o = outMode == 1 ? nits / 80.0f : pqEncode(nits);
     }
-    return float4(c, 1);
+    return float4(o, 1);
 }
 
 float4 PSMain(VsOut i) : SV_Target {
@@ -124,9 +123,9 @@ float4 PSMain(VsOut i) : SV_Target {
         if (abs(float(p.x) + 0.5f - edge) < 1.5f) {
             // The dividing line: PushFPS green, at paper white on an HDR output.
             const float3 g = float3(0.553f, 0.949f, 0.216f);
-            if (outMode == 0) return float4(g, 1);
             const float3 nits = pow(g, 2.2f) * paperNits;
-            return outMode == 1 ? float4(nits / 80.0f, 1) : float4(pqEncode(nits), 1);
+            const float3 divider = outMode == 0 ? g : (outMode == 1 ? nits / 80.0f : pqEncode(nits));
+            return float4(divider, 1);
         }
         if (float(p.x) + 0.5f < edge) return untouched(p);
     }
