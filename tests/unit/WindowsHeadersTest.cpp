@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
+// The pure headers after <windows.h>, which turns words such as near, far and small into macros:
+// this only has to compile (it did not once, with a variable called `near`).
+#include <windows.h>
+
+#include "../../src/core/AntiCheat.h"
+#include "../../src/core/Pacing.h"
+#include "../../src/core/Settings.h"
+#include "../../src/fg/FgReference.h"
+#include "../../src/hdr/HdrReference.h"
+
+int main() { return 0; }

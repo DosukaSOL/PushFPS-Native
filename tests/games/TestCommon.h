@@ -22,6 +22,7 @@ struct Args {
     bool bgra = false;
     bool waitable = false;
     int sync = 1;
+    bool resize = true;          // ResizeBuffers half way, to the window's size, as a game does after alt-tab
 };
 
 inline Args parse(int argc, char** argv) {
@@ -34,6 +35,7 @@ inline Args parse(int argc, char** argv) {
         else if (s == "--bgra") a.bgra = true;
         else if (s == "--waitable") a.waitable = true;
         else if (s == "--sync" && i + 1 < argc) a.sync = std::atoi(argv[++i]);
+        else if (s == "--no-resize") a.resize = false;
     }
     return a;
 }

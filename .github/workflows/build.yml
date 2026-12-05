@@ -161,7 +161,7 @@ jobs:
           $env:PUSHFPS_NATIVE_TEST_FG = "2"
           $env:PUSHFPS_NATIVE_TEST_MENU = "1"
           $env:PUSHFPS_NATIVE_TEST_PERF = "1"
-          & "$env:TESTS\TestGame11.exe" --frames 50 --size 1280x720
+          & "$env:TESTS\TestGame11.exe" --frames 50 --size 1280x720 --no-resize
           if ($LASTEXITCODE -ne 0) { throw "menu run" }
           python scripts/raw_to_png.py $dir screenshots
 

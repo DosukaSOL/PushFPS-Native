@@ -392,13 +392,13 @@ inline PixelResult interpolatePixel(const Image& A, const Image& B, const Plane&
     const Vec2 vb{-gb.x, -gb.y};
     // Candidates closer than a tenth of a pixel to one already judged are the same candidate: judged once.
     // (Most of a picture moves as its neighbours do, so this halves the work there.)
-    auto near = [](Vec2 a, Vec2 b) { const float dx = a.x - b.x, dy = a.y - b.y; return dx * dx + dy * dy < kSameMotion; };
+    auto same = [](Vec2 a, Vec2 b) { const float dx = a.x - b.x, dy = a.y - b.y; return dx * dx + dy * dy < kSameMotion; };
     const float ef = patchError(la, lb, x, y, vf, t);
-    const float eb = near(vf, vb) ? ef : patchError(la, lb, x, y, vb, t);
+    const float eb = same(vf, vb) ? ef : patchError(la, lb, x, y, vb, t);
     int choice = ef <= eb ? 0 : 1;
     Vec2 v = choice == 0 ? vf : vb;
     const float em = std::min(ef, eb);
-    if (!near(v, Vec2{0, 0})) {
+    if (!same(v, Vec2{0, 0})) {
         const float e0 = patchError(la, lb, x, y, Vec2{0, 0}, t);
         if (e0 + kZeroBias < kZeroWins * em) { choice = 2; v = {0, 0}; }
     }

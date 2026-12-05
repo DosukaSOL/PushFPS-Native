@@ -39,14 +39,15 @@ int main(int argc, char** argv) {
     HANDLE waitable = nullptr;
     if (a.waitable && SUCCEEDED(swap.As(&swap2))) waitable = swap2->GetFrameLatencyWaitableObject();
 
+    UINT expectW = d.Width, expectH = d.Height;
     auto checkBuffer = [&]() -> int {
         ComPtr<ID3D11Texture2D> back;
         HRESULT h = swap->GetBuffer(0, IID_PPV_ARGS(&back));
         if (FAILED(h)) return testgame::fail("GetBuffer", h);
         D3D11_TEXTURE2D_DESC td{};
         back->GetDesc(&td);
-        if (td.Format != d.Format || td.Width != d.Width || td.Height != d.Height) {
-            std::printf("FAIL GetDesc reports format %u %ux%u\n", unsigned(td.Format), td.Width, td.Height);
+        if (td.Format != d.Format || td.Width != expectW || td.Height != expectH) {
+            std::printf("FAIL GetDesc reports format %u %ux%u, expected %u %ux%u\n", unsigned(td.Format), td.Width, td.Height, unsigned(d.Format), expectW, expectH);
             return 1;
         }
         ComPtr<ID3D11RenderTargetView> plain, srgb;
@@ -65,9 +66,20 @@ int main(int argc, char** argv) {
         testgame::pump();
         if (waitable) WaitForSingleObjectEx(waitable, 1000, TRUE);
         // Half way: a resize to the same size, as a game does after alt-tab, with its buffers released.
-        if (k == a.frames / 2) {
+        if (a.resize && k == a.frames / 2) {
             hr = swap->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, d.Flags);
             if (FAILED(hr)) return testgame::fail("ResizeBuffers", hr);
+            // Zero sizes mean the window's client area, as with Windows' own swapchain.
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            expectW = UINT(rc.right - rc.left);
+            expectH = UINT(rc.bottom - rc.top);
+            if (checkBuffer()) return 1;
+            // The frames are drawn at the size the test started with: put it back for them.
+            hr = swap->ResizeBuffers(0, d.Width, d.Height, DXGI_FORMAT_UNKNOWN, d.Flags);
+            if (FAILED(hr)) return testgame::fail("ResizeBuffers back", hr);
+            expectW = d.Width;
+            expectH = d.Height;
             if (checkBuffer()) return 1;
         }
         ComPtr<ID3D11Texture2D> back;

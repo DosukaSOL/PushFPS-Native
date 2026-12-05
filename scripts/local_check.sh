@@ -34,4 +34,5 @@ for s in third_party/minhook/src/buffer.c third_party/minhook/src/hook.c third_p
 done
 "$CC" -c "$here/src/proxy/thunks_gnu.S" -o "$out/thunks.o"; objs+=("$out/thunks.o")
 "$CXX" -shared -o "$out/dxgi.dll" "${objs[@]}" "$here/src/proxy/dxgi.def" -static -ld3d11 -ld3dcompiler_47 -luser32 -lshell32 -lole32 -lgdi32 -Wl,--kill-at
+"$CXX" -std=c++20 -fsyntax-only "$here/tests/unit/WindowsHeadersTest.cpp"
 echo "linked $out/dxgi.dll"
