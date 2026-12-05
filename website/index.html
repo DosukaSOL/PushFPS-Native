@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PushFPS Native: frame generation, HDR and a live menu for single-player PC games</title>
+<meta name="description" content="PushFPS Native adds frame generation, Native HDR and sharpening to Direct3D 11 and 12 PC games, with a menu you open while you play. Free and open source, for single-player games without anti-cheat.">
+<meta name="theme-color" content="#0e1013">
+<meta property="og:title" content="PushFPS Native">
+<meta property="og:description" content="Frame generation, HDR and a live settings menu for your single-player PC games.">
+<meta property="og:image" content="https://dosukasol.github.io/PushFPS-Native/assets/og-image.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preload" href="fonts/BarlowSemiCondensed-ExtraBoldItalic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="nav">
+  <div class="wrap nav-row">
+    <a class="brand" href="#top" aria-label="PushFPS Native, back to the top">
+      <img src="assets/icon-512.png" alt="" width="34" height="34">
+      <span>Push<b>FPS</b> Native</span>
+    </a>
+    <nav aria-label="Sections">
+      <a href="#features">What it does</a>
+      <a href="#safety">Safety</a>
+      <a href="#install">Install</a>
+      <a href="#how">How it works</a>
+      <a href="#faq">Questions</a>
+    </nav>
+    <a class="btn btn-small" href="https://github.com/DosukaSOL/PushFPS-Native/releases/latest">Download</a>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <img class="hero-logo" src="assets/logo.webp" alt="PushFPS Native" width="380" height="151">
+      <h1>More frames, real HDR, tuned while you play.</h1>
+      <p class="lede">PushFPS Native works on every frame a Direct3D 11 or 12 game shows. It makes the frames in between, turns an SDR picture into HDR and sharpens it, with a menu you open over the game.</p>
+      <div class="cta">
+        <a class="btn" href="https://github.com/DosukaSOL/PushFPS-Native/releases/latest">Download for Windows</a>
+        <a class="btn btn-ghost" href="https://github.com/DosukaSOL/PushFPS-Native">Source code</a>
+      </div>
+      <p class="fine">Free and open source. Windows 10 and 11, any graphics card that runs Direct3D 11. For single-player games without anti-cheat.</p>
+    </div>
+
+    <figure class="demo" aria-label="Illustration: real frames and made frames over time">
+      <div class="frame">
+        <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+        <canvas id="scene" width="640" height="360"></canvas>
+        <span class="tag" id="rate">60 frames a second shown</span>
+      </div>
+      <div class="timeline" aria-hidden="true"><div id="ticks"></div></div>
+      <div class="demo-controls">
+        <div class="seg" role="radiogroup" aria-label="Frame generation">
+          <button role="radio" aria-checked="false" data-m="1">Off</button>
+          <button role="radio" aria-checked="true" data-m="2">2X</button>
+          <button role="radio" aria-checked="false" data-m="3">3X</button>
+          <button role="radio" aria-checked="false" data-m="4">4X</button>
+        </div>
+        <p class="legend"><i class="real"></i>the game's frames <i class="made"></i>frames PushFPS Native makes</p>
+      </div>
+      <figcaption>Illustration: a game at 30 FPS. Choose a multiplier to see the frames in between.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="safety" id="safety">
+  <div class="wrap safety-grid">
+    <div>
+      <h2>Single-player games without anti-cheat only</h2>
+      <p>PushFPS Native runs inside the game's own process and changes what the game draws. That is exactly what anti-cheat software is built to find, and it cannot tell a frame rate tool from a cheat. Using PushFPS Native in a game with anti-cheat, or in any online game, can get your account banned, and some bans are permanent.</p>
+      <p class="strong">When in doubt, leave it out.</p>
+    </div>
+    <ul class="checks">
+      <li>The app refuses to install where it finds an anti-cheat: Easy Anti-Cheat, BattlEye, Vanguard and more.</li>
+      <li>PushFPS Native switches itself off in a game when one is loaded or lies beside it, and stays out of games it knows are online.</li>
+      <li>It cannot know every game. You decide where it goes, and you can take it out again with one click.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="features" id="features">
+  <div class="wrap">
+    <h2>What it does</h2>
+    <dl class="feature-list">
+      <div><dt>Frame generation</dt><dd>2X, 3X or 4X. PushFPS Native works out how everything on screen moves between two of the game's frames and draws the frames in between on your graphics card. A 60 FPS game fills a 120 or 240 Hz screen.</dd></div>
+      <div><dt>Native HDR</dt><dd>An SDR game on an HDR screen: mid tones stay where the game put them, highlights reach your screen's peak. Peak brightness, paper white, highlights and colour are yours to set.</dd></div>
+      <div><dt>A menu over the game</dt><dd>Ctrl+Shift+N opens it while you play. Every change shows at once and is kept for that game. It sits on top of the finished picture, so it never smears.</dd></div>
+      <div><dt>HUDs stay sharp</dt><dd>A HUD, crosshair or map that stands still is shown exactly as the game drew it in the made frames, not dragged along with the world behind it.</dd></div>
+      <div><dt>Sharpening and colour</dt><dd>Contrast-adaptive sharpening without halos, and brightness, contrast and saturation.</dd></div>
+      <div><dt>Steady frame rates</dt><dd>A frame rate limit for the game, V-Sync pacing without tearing or VRR pacing for G-SYNC and FreeSync screens, and an on-screen readout.</dd></div>
+    </dl>
+    <p class="note">Works with NVIDIA, AMD and Intel graphics cards. Nothing from a graphics card maker is needed or included: the frame generation and the HDR conversion are PushFPS Native's own.</p>
+  </div>
+</section>
+
+<section class="menu-shot">
+  <div class="wrap">
+    <h2>Tune it while you play</h2>
+    <p class="lede-small">Five tabs: frame generation, HDR, picture, overlay and about. Esc closes the menu, and while it is open the game gets none of your mouse or keyboard.</p>
+    <img src="assets/menu.webp" alt="The PushFPS Native menu over a game, on the frame generation tab" width="1280" height="720" loading="lazy">
+  </div>
+</section>
+
+<section class="install" id="install">
+  <div class="wrap install-grid">
+    <div>
+      <h2>Install in a minute</h2>
+      <ol class="steps">
+        <li><b>Download</b> the latest release and unzip it anywhere.</li>
+        <li><b>Start PushFPS Native.exe</b> and read the notice.</li>
+        <li><b>Add a game</b>: choose the program that starts it, then Install. One file, <code>dxgi.dll</code>, goes beside the game's program.</li>
+        <li><b>Play</b>. Ctrl+Shift+N opens the menu.</li>
+      </ol>
+      <a class="btn" href="https://github.com/DosukaSOL/PushFPS-Native/releases/latest">Download for Windows</a>
+    </div>
+    <div class="needs">
+      <h3>What you need</h3>
+      <ul>
+        <li>Windows 10 (1809 or newer) or Windows 11, 64-bit</li>
+        <li>A graphics card that runs Direct3D 11</li>
+        <li>A 64-bit game on Direct3D 11 or 12 (not Vulkan, OpenGL or Direct3D 9)</li>
+        <li>For Native HDR: an HDR screen with Use HDR on in Windows</li>
+      </ul>
+      <h3>Taking it out</h3>
+      <p>Remove in the app, or delete the <code>dxgi.dll</code> it put beside the game. The game is then exactly as it was.</p>
+    </div>
+  </div>
+</section>
+
+<section class="how" id="how">
+  <div class="wrap">
+    <h2>How the frame generation works</h2>
+    <svg class="pipeline" viewBox="0 0 960 200" role="img" aria-label="Two of the game's frames, the motion found between them, and the frame made in between">
+      <g class="pf">
+        <rect x="10" y="40" width="200" height="120" rx="10"/>
+        <text x="110" y="185" text-anchor="middle">The game's frame</text>
+        <circle cx="70" cy="100" r="18" class="obj"/>
+      </g>
+      <g class="pf">
+        <rect x="750" y="40" width="200" height="120" rx="10"/>
+        <text x="850" y="185" text-anchor="middle">Its next frame</text>
+        <circle cx="890" cy="100" r="18" class="obj"/>
+      </g>
+      <g class="mid">
+        <rect x="380" y="40" width="200" height="120" rx="10"/>
+        <text x="480" y="185" text-anchor="middle">Made in between</text>
+        <circle cx="480" cy="100" r="18" class="obj made"/>
+      </g>
+      <g class="vec">
+        <line x1="220" y1="100" x2="370" y2="100"/><polygon points="370,93 384,100 370,107"/>
+        <line x1="740" y1="100" x2="590" y2="100"/><polygon points="590,93 576,100 590,107"/>
+        <text x="295" y="86" text-anchor="middle">motion</text>
+        <text x="665" y="86" text-anchor="middle">motion</text>
+      </g>
+    </svg>
+    <div class="how-grid">
+      <p>For two frames the game made, PushFPS Native builds smaller copies of both, finds how each block of the picture moves from the coarsest copy down to the finest, and smooths that motion. For every pixel of a frame in between it picks the motion both frames agree on, and blends the two frames along it. Where something appears that one frame cannot see, the other is used; where a pixel has stood still for several frames, such as a HUD, it is kept as it is; a cut to a new scene is shown as it is.</p>
+      <div>
+        <h3>While you play</h3>
+        <ul>
+          <li>A made frame can only be shown once the game's next frame exists, so the game feels about one of its own frames later. It suits games that already run at 40 FPS or more.</li>
+          <li>With V-Sync pacing, 2X on a 120 Hz screen runs the game at up to 60 FPS and shows 120. With VRR pacing frames are spread evenly as soon as they are ready.</li>
+          <li>Very fast movement, thin things in front of others and see-through effects can show small errors.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="hdr" id="hdr">
+  <div class="wrap hdr-grid">
+    <div>
+      <h2>Native HDR</h2>
+      <p>The picture is turned into light as an SDR screen would show it. Mid tones are shown at paper white; above a knee the brightness rises smoothly, so the game's whitest white reaches your peak. The whole colour of a pixel is scaled together, so hues stay as they were. A game that already sends HDR is shown as it is.</p>
+      <div class="sliders">
+        <label>Peak brightness <output id="peakOut">1000 nits</output><input id="peak" type="range" min="400" max="4000" step="50" value="1000"></label>
+        <label>Paper white <output id="paperOut">200 nits</output><input id="paper" type="range" min="80" max="400" step="10" value="200"></label>
+        <label>Highlights <output id="hlOut">0.50</output><input id="hl" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+      </div>
+    </div>
+    <figure class="curve">
+      <svg id="curve" viewBox="0 0 480 320" role="img" aria-label="How bright each shade of the game is shown in HDR, against how an SDR screen shows it"></svg>
+      <figcaption>Brightness on an HDR screen (nits) for each shade of the game, with the settings beside it. The grey line is an SDR screen.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <details>
+      <summary>Can I use it in online games?</summary>
+      <p>No. Anti-cheat software cannot tell PushFPS Native from a cheat, and online games without a visible anti-cheat can still check for programs inside the game. Use it only in single-player games without anti-cheat.</p>
+    </details>
+    <details>
+      <summary>Which games work?</summary>
+      <p>64-bit games that draw with Direct3D 11 or Direct3D 12, which is most PC games of the last decade. Games on Vulkan, OpenGL or Direct3D 9 are not supported; PushFPS Native simply does nothing in them. The app shows what a game uses before you install.</p>
+    </details>
+    <details>
+      <summary>Is it the same as DLSS frame generation, FSR or RTX HDR?</summary>
+      <p>No. Those come from graphics card makers and are built into games or drivers. PushFPS Native's frame generation and its SDR to HDR conversion are its own, work on every graphics card, and only see the finished picture the game shows. A game's own frame generation, which can use the game's depth and motion, is usually better where a game has it: use one or the other, not both.</p>
+    </details>
+    <details>
+      <summary>Does it add input delay?</summary>
+      <p>Frame generation does: a frame in between can only be made once the game's next frame exists, which adds about one of the game's frames. Without frame generation, HDR and sharpening add very little.</p>
+    </details>
+    <details>
+      <summary>I already use ReShade.</summary>
+      <p>When the app finds another mod's dxgi.dll beside a game, you can keep it: it is renamed to dxgi.chain.dll and PushFPS Native loads it after itself, so its effects are in the frames PushFPS Native works on.</p>
+    </details>
+    <details>
+      <summary>Does it send anything anywhere?</summary>
+      <p>No. Neither PushFPS Native nor its app connects to the internet; there is no account, no analytics and no update check. It writes only each game's settings and a log, to %LOCALAPPDATA%\PushFPS Native.</p>
+    </details>
+    <details>
+      <summary>Something went wrong in a game.</summary>
+      <p>Remove PushFPS Native from that game in the app, and tell us which game it was in an issue on GitHub or on the PushFPS Discord. Its log is in %LOCALAPPDATA%\PushFPS Native\logs.</p>
+    </details>
+  </div>
+</section>
+</main>
+
+<footer class="footer">
+  <div class="wrap foot-grid">
+    <div>
+      <img src="assets/logo.webp" alt="PushFPS Native" width="190" height="76">
+      <p>Made by <a href="https://x.com/DosukaSOL">DosukaSOL</a>. Free software under the GNU GPL 3.0.<br>Part of the <a href="https://dosukasol.github.io/PushFPS/">PushFPS</a> family: PushFPS is for consoles through a capture card.</p>
+    </div>
+    <ul>
+      <li><a href="https://github.com/DosukaSOL/PushFPS-Native">Source code</a></li>
+      <li><a href="https://github.com/DosukaSOL/PushFPS-Native/releases">Releases</a></li>
+      <li><a href="https://github.com/DosukaSOL/PushFPS-Native/blob/main/SECURITY.md">Security</a></li>
+      <li><a href="https://discord.gg/N88znNpSgC">PushFPS Discord</a></li>
+    </ul>
+  </div>
+</footer>
+<script src="app.js" defer></script>
+</body>
+</html>

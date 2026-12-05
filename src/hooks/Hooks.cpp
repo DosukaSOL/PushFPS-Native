@@ -3,6 +3,10 @@
 #include "Hooks.h"
 
 #include <psapi.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+#include <cwctype>
 #include <wrl/client.h>
 
 #include <MinHook.h>
@@ -93,6 +97,48 @@ struct TypelessEntry {
 constexpr int kTypelessSlots = 64;
 TypelessEntry g_typeless[kTypelessSlots];
 
+// Who called: the Direct3D runtimes themselves call GetDesc on a texture to check a view's format,
+// and must see the truth (typeless), or they refuse the very sRGB views the typeless buffer is for.
+// Only the game's own code is told the typed format.
+bool calledByRuntime(void* returnAddress) {
+    HMODULE m = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(returnAddress), &m) || !m)
+        return false;
+    struct Known { std::atomic<HMODULE> module{nullptr}; std::atomic<int> runtime{0}; };
+    static Known cache[32];
+    for (Known& k : cache)
+        if (k.module.load(std::memory_order_acquire) == m) return k.runtime.load(std::memory_order_relaxed) != 0;
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(m, path, MAX_PATH);
+    std::wstring name = path;
+    const size_t cut = name.find_last_of(L"\\/");
+    if (cut != std::wstring::npos) name = name.substr(cut + 1);
+    for (wchar_t& c : name) c = wchar_t(towlower(c));
+    static const wchar_t* kRuntime[] = {L"d3d11.dll", L"d3d12.dll", L"d3d12core.dll", L"dxgi.dll", L"d3d10warp.dll", L"d3d11on12.dll",
+                                        L"d3d12sdklayers.dll", L"dxgidebug.dll", L"d3d11_3sdklayers.dll", L"d3d11sdklayers.dll"};
+    bool runtime = false;
+    for (const wchar_t* r : kRuntime) runtime = runtime || name == r;
+    static std::mutex insert;
+    std::lock_guard<std::mutex> lock(insert);
+    for (Known& k : cache) {
+        const HMODULE there = k.module.load(std::memory_order_relaxed);
+        if (there == m) break;
+        if (there == nullptr) {
+            k.runtime.store(runtime ? 1 : 0, std::memory_order_relaxed);
+            k.module.store(m, std::memory_order_release);
+            break;
+        }
+    }
+    return runtime;
+}
+
+#if defined(_MSC_VER)
+#define PFN_RETURN_ADDRESS() _ReturnAddress()
+#else
+#define PFN_RETURN_ADDRESS() __builtin_return_address(0)
+#endif
+
 DXGI_FORMAT typedFor(const void* r) {
     if (!r) return DXGI_FORMAT_UNKNOWN;
     for (auto& e : g_typeless)
@@ -170,11 +216,11 @@ HRESULT STDMETHODCALLTYPE hD11Rtv1(ID3D11Device3* d, ID3D11Resource* r, const D3
 }
 void STDMETHODCALLTYPE hD11GetDesc(ID3D11Texture2D* t, D3D11_TEXTURE2D_DESC* d) {
     g_d11GetDesc(t, d);
-    if (d) { const DXGI_FORMAT f = typedFor(t); if (f != DXGI_FORMAT_UNKNOWN) d->Format = f; }
+    if (d) { const DXGI_FORMAT f = typedFor(t); if (f != DXGI_FORMAT_UNKNOWN && !calledByRuntime(PFN_RETURN_ADDRESS())) d->Format = f; }
 }
 void STDMETHODCALLTYPE hD11GetDesc1(ID3D11Texture2D1* t, D3D11_TEXTURE2D_DESC1* d) {
     g_d11GetDesc1(t, d);
-    if (d) { const DXGI_FORMAT f = typedFor(t); if (f != DXGI_FORMAT_UNKNOWN) d->Format = f; }
+    if (d) { const DXGI_FORMAT f = typedFor(t); if (f != DXGI_FORMAT_UNKNOWN && !calledByRuntime(PFN_RETURN_ADDRESS())) d->Format = f; }
 }
 
 // D3D12. ID3D12Resource::GetDesc returns its structure through a hidden pointer after `this`.
@@ -217,12 +263,12 @@ void STDMETHODCALLTYPE hD12Rtv(ID3D12Device* d, ID3D12Resource* r, const D3D12_R
 }
 D3D12_RESOURCE_DESC* STDMETHODCALLTYPE hD12GetDesc(ID3D12Resource* r, D3D12_RESOURCE_DESC* out) {
     D3D12_RESOURCE_DESC* d = g_d12GetDesc(r, out);
-    if (d) { const DXGI_FORMAT f = typedFor(r); if (f != DXGI_FORMAT_UNKNOWN) d->Format = f; }
+    if (d) { const DXGI_FORMAT f = typedFor(r); if (f != DXGI_FORMAT_UNKNOWN && !calledByRuntime(PFN_RETURN_ADDRESS())) d->Format = f; }
     return d;
 }
 D3D12_RESOURCE_DESC1* STDMETHODCALLTYPE hD12GetDesc1(ID3D12Resource2* r, D3D12_RESOURCE_DESC1* out) {
     D3D12_RESOURCE_DESC1* d = g_d12GetDesc1(r, out);
-    if (d) { const DXGI_FORMAT f = typedFor(r); if (f != DXGI_FORMAT_UNKNOWN) d->Format = f; }
+    if (d) { const DXGI_FORMAT f = typedFor(r); if (f != DXGI_FORMAT_UNKNOWN && !calledByRuntime(PFN_RETURN_ADDRESS())) d->Format = f; }
     return d;
 }
 
