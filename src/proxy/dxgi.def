@@ -1,0 +1,29 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
+; Every export of Windows' own dxgi.dll. The three factory functions are PushFPS Native's
+; (Proxy.cpp); the rest jump straight to the real module (thunks.asm). CI compares this list with
+; the runner's System32\dxgi.dll and fails when an export is missing.
+LIBRARY dxgi
+EXPORTS
+    ApplyCompatResolutionQuirking=pfn_ApplyCompatResolutionQuirking
+    CompatString=pfn_CompatString
+    CompatValue=pfn_CompatValue
+    CreateDXGIFactory=pfn_CreateDXGIFactory
+    CreateDXGIFactory1=pfn_CreateDXGIFactory1
+    CreateDXGIFactory2=pfn_CreateDXGIFactory2
+    DXGID3D10CreateDevice=pfn_DXGID3D10CreateDevice
+    DXGID3D10CreateLayeredDevice=pfn_DXGID3D10CreateLayeredDevice
+    DXGID3D10GetLayeredDeviceSize=pfn_DXGID3D10GetLayeredDeviceSize
+    DXGID3D10RegisterLayers=pfn_DXGID3D10RegisterLayers
+    DXGIDeclareAdapterRemovalSupport=pfn_DXGIDeclareAdapterRemovalSupport
+    DXGIDisableVBlankVirtualization=pfn_DXGIDisableVBlankVirtualization
+    DXGIDumpJournal=pfn_DXGIDumpJournal
+    DXGIGetDebugInterface1=pfn_DXGIGetDebugInterface1
+    DXGIReportAdapterConfiguration=pfn_DXGIReportAdapterConfiguration
+    DXGIRevertToSxS=pfn_DXGIRevertToSxS
+    PIXBeginCapture=pfn_PIXBeginCapture
+    PIXEndCapture=pfn_PIXEndCapture
+    PIXGetCaptureState=pfn_PIXGetCaptureState
+    SetAppCompatStringPointer=pfn_SetAppCompatStringPointer
+    UpdateHMDEmulationStatus=pfn_UpdateHMDEmulationStatus
+    PushFPSNativeVersion=pfn_PushFPSNativeVersion

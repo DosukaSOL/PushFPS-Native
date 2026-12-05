@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
+//
+// What the app knows about a game before it puts anything beside it, and the putting itself.
+// A game folder only ever gets one file from PushFPS Native (dxgi.dll); another mod's dxgi.dll is
+// kept, renamed to dxgi.chain.dll, only when the user asks for that; removing undoes both.
+#pragma once
+#include <string>
+#include <vector>
+
+namespace pfn::launcher {
+
+struct Scan {
+    bool readable = false;           // a Windows program the app could read
+    bool x64 = false;
+    std::vector<std::string> graphics;   // graphics DLLs it imports (d3d11.dll, vulkan-1.dll, ...)
+    bool agilitySdk = false;         // a D3D12 folder beside it (Direct3D 12 Agility SDK)
+    std::string antiCheat;           // the anti-cheat or online protection found; empty: none
+    std::wstring antiCheatWhere;     // the file or folder that showed it
+    enum class Dxgi { None, Ours, Other } dxgi = Dxgi::None;
+    std::string oursVersion;         // when it is PushFPS Native's
+    bool chain = false;              // a dxgi.chain.dll beside it
+    std::string apiSummary() const;  // for people: "Direct3D 12", "probably Vulkan or OpenGL", ...
+    bool likelySupported() const;
+};
+
+Scan scan(const std::wstring& exe);
+
+enum class Result { Ok, Blocked, NotX64, AccessDenied, OtherMod, Failed };
+// `ourDll` is the dxgi.dll that ships with the app (its file name there is pushfps-native-dxgi.dll).
+Result install(const std::wstring& exe, const std::wstring& ourDll, bool keepOther, std::wstring& message);
+Result remove(const std::wstring& exe, std::wstring& message);
+
+std::wstring folderOf(const std::wstring& path);
+std::wstring fileOf(const std::wstring& path);
+std::string versionOf(const std::wstring& dll, std::string* product);
+
+}  // namespace pfn::launcher

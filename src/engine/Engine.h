@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
+//
+// What shows the game's frames. PushFPS Native has its own Direct3D 11 device on the game's graphics
+// card and its own swapchain on the game's window. The game's frames come to it through three shared
+// textures (the game copies each finished frame into a free one); its presenter thread makes the frames
+// in between, applies HDR, sharpening and colour, lays the menu over them and shows them, paced.
+//
+// Shared fences order the two devices: the game signals `ready` after its copy, PushFPS Native waits
+// for it on its own GPU queue; PushFPS Native signals `free` when it no longer reads a texture, and the
+// game's copy into that texture waits for it on the game's queue.
+#pragma once
+#include <d3d11_4.h>
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "../core/Pacing.h"
+#include "../core/Settings.h"
+#include "FgPipeline.h"
+#include "Overlay.h"
+#include "PresentPass.h"
+
+namespace pfn {
+
+class TestDump;
+
+class Engine {
+public:
+    static constexpr int kSlots = 3;
+    struct Init {
+        LUID luid{};
+        HWND hwnd = nullptr;
+        UINT width = 0, height = 0;
+        DXGI_FORMAT storage = DXGI_FORMAT_R8G8B8A8_UNORM;    // typed, never sRGB: how the frames are stored
+        DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen{};
+        IDXGIOutput* output = nullptr;
+        const char* api = "";
+    };
+    static std::unique_ptr<Engine> create(const Init& init, std::string& why);
+    ~Engine();
+
+    // Shared objects; the game side opens them again whenever generation() changes (after a resize).
+    HANDLE slotHandle(int i) const { return slots_[i].shared; }
+    HANDLE readyFenceHandle() const { return readyShared_; }
+    HANDLE freeFenceHandle() const { return freeShared_; }
+    unsigned generation() const { return generation_; }
+
+    // The game's thread. acquire() gives a texture no longer in use (and the `free` value its copy must
+    // wait for), or -1 after `timeoutMs`; submit() hands it over with the `ready` value signalled after the copy.
+    int acquire(DWORD timeoutMs, UINT64& freeValue);
+    void giveBack(int slot);
+    UINT64 nextReadyValue() { return ++readyCounter_; }
+    void submit(int slot, UINT64 readyValue, UINT syncInterval, UINT flags);
+    HRESULT status() const { return status_.load(); }
+    UINT presentCount() const { return presents_.load(); }
+
+    // The game's thread, with the presenter paused: everything about the swapchain's structure.
+    HRESULT resize(UINT width, UINT height, DXGI_FORMAT storage);
+    HRESULT setFullscreenState(BOOL fullscreen, IDXGIOutput* target);
+    HRESULT getFullscreenState(BOOL* fullscreen, IDXGIOutput** target);
+    HRESULT setColorSpace(DXGI_COLOR_SPACE_TYPE cs);
+    HRESULT setHdrMetadata(DXGI_HDR_METADATA_TYPE type, UINT size, void* data);
+    // Called by the game side at every Present: applies a change of output format (Native HDR on or
+    // off) on the game's thread.
+    void maintain();
+    IDXGISwapChain4* realSwapChain() const { return swap_.Get(); }
+    void setLatencySemaphore(HANDLE s) { latencySemaphore_ = s; }
+    UINT width() const { return width_; }
+    UINT height() const { return height_; }
+
+private:
+    template <class T> using Com = Microsoft::WRL::ComPtr<T>;
+    struct Slot {
+        Com<ID3D11Texture2D> tex;
+        Com<ID3D11ShaderResourceView> srv;
+        HANDLE shared = nullptr;
+        UINT64 freeValue = 0;
+        enum State { Free, Writing, Queued, Held } state = Free;
+    };
+    struct Frame {
+        int slot = -1;
+        UINT64 ready = 0;
+        UINT sync = 1, flags = 0;
+        double time = 0;
+    };
+    Engine() = default;
+    bool start(const Init& init, std::string& why);
+    bool makeSlots(std::string& why);
+    void dropSlots();
+    bool makeSwapChain(const Init& init, std::string& why);
+    bool makeBackBufferView();
+    bool makeGenerated(std::string& why);
+    DXGI_FORMAT outputFormat(bool hdr) const;
+    void applyOutputFormat();
+    void pause();
+    void resume();
+    void presenterMain();
+    void presenterLoop();
+    void process(const Frame& f, const Settings& s);
+    void show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags);
+    void releaseSlot(int slot);
+    void updateDisplay();
+    double now() const;
+    void waitUntil(double t);
+
+    Com<ID3D11Device5> device_;
+    Com<ID3D11DeviceContext4> ctx_;
+    Com<IDXGIFactory2> factory_;
+    Com<IDXGISwapChain4> swap_;
+    Com<ID3D11RenderTargetView> backRtv_;
+    Com<ID3D11Fence> readyFence_, freeFence_;
+    HANDLE readyShared_ = nullptr, freeShared_ = nullptr;
+    Slot slots_[kSlots];
+    Com<ID3D11Texture2D> generated_[3];
+    Com<ID3D11ShaderResourceView> generatedSrv_[3];
+    Com<ID3D11UnorderedAccessView> generatedUav_[3];
+    FgPipeline fg_;
+    PresentPass present_;
+    std::unique_ptr<Overlay> overlay_;
+    std::unique_ptr<TestDump> test_;
+    HWND hwnd_ = nullptr;
+    HANDLE realWaitable_ = nullptr;
+    HANDLE latencySemaphore_ = nullptr;
+    HANDLE timer_ = nullptr;
+    UINT width_ = 0, height_ = 0;
+    DXGI_FORMAT storage_ = DXGI_FORMAT_UNKNOWN;
+    DXGI_FORMAT output_ = DXGI_FORMAT_UNKNOWN;
+    DXGI_COLOR_SPACE_TYPE gameColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    DXGI_COLOR_SPACE_TYPE outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    UINT encoding_ = 0;
+    bool tearing_ = false;
+    std::atomic<bool> fullscreen_{false};
+    std::atomic<bool> hdrWanted_{false};
+    bool hdrActive_ = false;
+    const char* api_ = "";
+    unsigned generation_ = 0;
+    std::atomic<UINT64> readyCounter_{0};
+    UINT64 freeCounter_ = 0;
+    std::atomic<HRESULT> status_{S_OK};
+    std::atomic<UINT> presents_{0};
+
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<Frame> queue_;
+    bool quit_ = false;
+    bool pauseWanted_ = false;
+    bool paused_ = false;
+    std::thread thread_;
+    int held_ = -1;                      // the last real frame, kept as A for the next pair
+    double heldTime_ = 0;
+    FramePacer pacer_;
+    LARGE_INTEGER freq_{};
+    // Display and readout
+    bool displayHdr_ = false;
+    float displayPeak_ = 0;
+    float refreshHz_ = 0;
+    double displayCheckedAt_ = -10;
+    double fpsWindowStart_ = 0;
+    int fpsGameFrames_ = 0, fpsShown_ = 0;
+    float gameFps_ = 0, shownFps_ = 0;
+    Com<ID3D11Query> tsDisjoint_[4], tsStart_[4], tsEnd_[4];
+    int tsIndex_ = 0;
+    bool tsPending_[4] = {};
+    float fgMs_ = 0;
+    bool failed_ = false;
+};
+
+}  // namespace pfn

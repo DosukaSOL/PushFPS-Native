@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
+//
+// Reads what PushFPS Native wrote in test mode while a test game ran (the two real frames of every
+// pair and the frames it made between them) and checks, for each pair:
+//   - the graphics card's frames against src/fg/FgReference.h run on the same two frames (the shaders
+//     must do what the reference does),
+//   - and against the true in-between frame of the scene, compared with a plain blend of the two.
+// Usage: CheckFrames <folder> <width> <height> <multiplier> [--bgra]
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "../games/TestCommon.h"
+
+namespace fs = std::filesystem;
+using pfn::fg::Image;
+
+static int failures = 0;
+static void check(bool ok, const std::string& label) {
+    std::printf("%s %s\n", ok ? "PASS" : "FAIL", label.c_str());
+    if (!ok) ++failures;
+}
+
+static float half(uint16_t h) {
+    const uint32_t s = (h >> 15) & 1, e = (h >> 10) & 31, m = h & 1023;
+    float v;
+    if (e == 0) v = std::ldexp(float(m), -24);
+    else if (e == 31) v = m ? NAN : INFINITY;
+    else v = std::ldexp(float(m + 1024), int(e) - 25);
+    return s ? -v : v;
+}
+
+static bool readAll(const fs::path& p, std::vector<unsigned char>& out) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), {});
+    return true;
+}
+
+static Image from8(const std::vector<unsigned char>& px, int w, int h, bool bgra) {
+    Image im;
+    im.w = w;
+    im.h = h;
+    im.rgb.resize(size_t(w) * h * 3);
+    for (size_t p = 0; p < size_t(w) * h; ++p)
+        for (int c = 0; c < 3; ++c) im.rgb[p * 3 + c] = float(px[p * 4 + (bgra ? 2 - c : c)]) / 255.0f;
+    return im;
+}
+
+static Image fromHalf(const std::vector<unsigned char>& px, int w, int h) {
+    Image im;
+    im.w = w;
+    im.h = h;
+    im.rgb.resize(size_t(w) * h * 3);
+    for (size_t p = 0; p < size_t(w) * h; ++p)
+        for (int c = 0; c < 3; ++c) {
+            uint16_t v;
+            std::memcpy(&v, &px[p * 8 + c * 2], 2);
+            im.rgb[p * 3 + c] = half(v);
+        }
+    return im;
+}
+
+static Image quantised(const Image& in) {
+    Image o = in;
+    for (float& v : o.rgb) v = std::round(std::min(std::max(v, 0.0f), 1.0f) * 255.0f) / 255.0f;
+    return o;
+}
+
+static double maxDiff(const Image& a, const Image& b) {
+    double m = 0;
+    for (size_t k = 0; k < a.rgb.size(); ++k) m = std::max(m, double(std::fabs(a.rgb[k] - b.rgb[k])));
+    return m;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 5) { std::printf("usage: CheckFrames <folder> <width> <height> <multiplier> [--bgra]\n"); return 2; }
+    const fs::path dir = argv[1];
+    testgame::Args a;
+    a.width = std::atoi(argv[2]);
+    a.height = std::atoi(argv[3]);
+    const int m = std::atoi(argv[4]);
+    a.bgra = argc > 5 && std::string(argv[5]) == "--bgra";
+    const int w = a.width, h = a.height;
+
+    // The test game's frames, as it stored them (8-bit), to find which ones each pair holds.
+    std::vector<Image> frames;
+    for (int k = 0; k < 200; ++k) frames.push_back(from8(testgame::frame(a, k), w, h, a.bgra));
+    auto whichFrame = [&](const Image& im) {
+        for (int k = 0; k < int(frames.size()); ++k)
+            if (maxDiff(im, frames[size_t(k)]) < 0.5 / 255.0) return k;
+        return -1;
+    };
+
+    std::map<int, std::string> pairs;
+    for (const auto& e : fs::directory_iterator(dir)) {
+        const std::string n = e.path().filename().string();
+        int p = 0;
+        if (std::sscanf(n.c_str(), "realB_%d_", &p) == 1) pairs[p] = n;
+    }
+    check(pairs.size() >= 10, "PushFPS Native made frames for at least 10 pairs (" + std::to_string(pairs.size()) + ")");
+
+    pfn::fg::Still still;
+    double sumRef = 0, minRef = 99, sumGain = 0;
+    int count = 0, lastB = -1;
+    bool consecutive = true;
+    double hudWorst = 0;
+    for (const auto& [p, nameB] : pairs) {
+        char nameA[128];
+        std::snprintf(nameA, sizeof nameA, "realA_%04d_%dx%d_fmt%s", p, w, h, nameB.substr(nameB.rfind("fmt") + 3).c_str());
+        std::vector<unsigned char> ra, rb;
+        if (!readAll(dir / nameA, ra) || !readAll(dir / nameB, rb) || ra.size() != size_t(w) * h * 4 || rb.size() != ra.size()) {
+            check(false, "pair " + std::to_string(p) + ": its real frames are readable");
+            continue;
+        }
+        const Image A = from8(ra, w, h, false), B = from8(rb, w, h, false);    // stored as the game's format: RGBA or BGRA bytes
+        const Image A2 = a.bgra ? from8(ra, w, h, true) : A, B2 = a.bgra ? from8(rb, w, h, true) : B;
+        const int kb = whichFrame(B2), ka = whichFrame(A2);
+        if (kb < 1 || ka != kb - 1) {
+            check(false, "pair " + std::to_string(p) + ": its frames are the game's frames " + std::to_string(ka) + " and " + std::to_string(kb));
+            continue;
+        }
+        if (lastB >= 0 && ka != lastB) consecutive = false;
+        lastB = kb;
+        pfn::fg::updateStill(still, pfn::fg::fullLuma(A2, 0), pfn::fg::fullLuma(B2, 0));
+        const auto an = pfn::fg::analyze(A2, B2, 0);
+        for (int j = 1; j < m; ++j) {
+            char nameG[128];
+            std::snprintf(nameG, sizeof nameG, "gen_%04d_%d_%dx%d.f16", p, j, w, h);
+            std::vector<unsigned char> rg;
+            if (!readAll(dir / nameG, rg) || rg.size() != size_t(w) * h * 8) { check(false, std::string("readable: ") + nameG); continue; }
+            Image G = fromHalf(rg, w, h);
+            const float t = float(j) / float(m);
+            const Image ref = pfn::fg::interpolate(an, A2, B2, t, &still);
+            const Image truth = quantised(scene::draw(w, h, testgame::spec(), float(ka) + t));
+            const Image blend = scene::blend(A2, B2, t);
+            const double pRef = pfn::fg::psnr(G, ref), pTruth = pfn::fg::psnr(G, truth), pBlend = pfn::fg::psnr(blend, truth);
+            const double hud = scene::hudError(G, truth);
+            std::printf("pair %3d (frames %d-%d) t=%.2f: card vs reference %6.2f dB | vs truth %6.2f dB, blend %6.2f dB | HUD %.4f%s\n", p, ka, kb, t, pRef,
+                        pTruth, pBlend, hud, an.cut ? " [cut]" : "");
+            sumRef += pRef;
+            minRef = std::min(minRef, pRef);
+            sumGain += pTruth - pBlend;
+            if (p > 8) hudWorst = std::max(hudWorst, hud);
+            ++count;
+        }
+    }
+    if (count) {
+        std::printf("average: card vs reference %.2f dB (worst %.2f), %.2f dB better than a blend\n", sumRef / count, minRef, sumGain / count);
+        check(sumRef / count > 38.0, "the graphics card's frames match the reference (average above 38 dB)");
+        check(minRef > 30.0, "no frame strays far from the reference (every frame above 30 dB)");
+        check(sumGain / count > 5.0, "made frames are much closer to the truth than a blend (more than 5 dB on average)");
+        check(hudWorst < 0.02, "the HUD stays put once it has stood still for a few frames");
+        check(consecutive, "no real frame was skipped between pairs");
+    }
+    std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
+    return failures ? 1 : 0;
+}

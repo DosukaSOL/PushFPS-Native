@@ -1,0 +1,4 @@
+EXPORTS
+    CreateDXGIFactory=other_CreateDXGIFactory
+    CreateDXGIFactory1=other_CreateDXGIFactory1
+    CreateDXGIFactory2=other_CreateDXGIFactory2

@@ -1,0 +1,7 @@
+build/
+out/
+package/
+screenshots/
+*.user
+.vs/
+__pycache__/

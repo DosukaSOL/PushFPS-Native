@@ -1,0 +1,15 @@
+PushFPS Native
+==============
+
+1. Start "PushFPS Native.exe".
+2. Read the notice: PushFPS Native is for single-player games without anti-cheat only.
+   Anti-cheat software cannot tell it from a cheat, and an account can be banned for using it.
+3. "Add a game": choose the program that starts the game (its .exe), then "Install".
+4. Start the game. Ctrl+Shift+N opens PushFPS Native's settings while you play.
+
+Keep "pushfps-native-dxgi.dll" beside "PushFPS Native.exe": it is what the app installs.
+
+To remove it from a game: the app's "Remove" button (or delete the dxgi.dll it put beside the game).
+
+Website: https://dosukasol.github.io/PushFPS-Native/
+Source code and licence (GNU GPL 3.0): https://github.com/DosukaSOL/PushFPS-Native

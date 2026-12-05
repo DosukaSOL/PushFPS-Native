@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds PushFPS Native with MSVC, runs every test on Windows (the graphics parts on WARP, Windows'
+# software renderer) and, for a tag or a dispatch with a release tag, publishes the release.
+name: build
+
+on:
+  push:
+    branches: [main, dev]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publish a release with this tag (vX.Y.Z); empty: build and test only"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      TESTS: ${{ github.workspace }}\build\tests\Release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.release_tag }}"
+          if (-not $tag -and "${{ github.ref_type }}" -eq "tag") { $tag = "${{ github.ref_name }}" }
+          $v = if ($tag) { $tag.TrimStart("v") } else { "1.0.0" }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "A release tag is vX.Y.Z: '$tag'" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DPFN_VERSION_STRING=${{ steps.version.outputs.version }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing)
+        shell: pwsh
+        run: |
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests") {
+            & "$env:TESTS\$t.exe"
+            if ($LASTEXITCODE -ne 0) { throw "$t failed" }
+          }
+
+      - name: Shader constants match the reference
+        run: python scripts/check_shader_constants.py
+
+      - name: Every export of Windows' dxgi.dll is there
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          $env:PATH = "$($dumpbin.DirectoryName);$env:PATH"
+          python scripts/check_exports.py build\Release\dxgi.dll
+          if ($LASTEXITCODE -ne 0) { throw "exports" }
+          dumpbin /dependents build\Release\dxgi.dll
+
+      - name: Test games run on their own
+        shell: pwsh
+        run: |
+          & "$env:TESTS\TestGame11.exe" --frames 20
+          if ($LASTEXITCODE -ne 0) { throw "TestGame11 alone" }
+          & "$env:TESTS\TestGame12.exe" --frames 20
+          if ($LASTEXITCODE -ne 0) { throw "TestGame12 alone" }
+
+      - name: Frame generation through PushFPS Native (WARP)
+        shell: pwsh
+        run: |
+          Copy-Item build\Release\dxgi.dll "$env:TESTS\dxgi.dll"
+          $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          $runs = @(
+            @{ game = "TestGame11"; args = @("--frames", "40"); fg = 2; extra = @() },
+            @{ game = "TestGame11"; args = @("--frames", "40", "--bgra", "--waitable"); fg = 3; extra = @("--bgra") },
+            @{ game = "TestGame12"; args = @("--frames", "40"); fg = 2; extra = @() },
+            @{ game = "TestGame12"; args = @("--frames", "40", "--bgra", "--waitable"); fg = 4; extra = @("--bgra") }
+          )
+          $failed = 0
+          foreach ($r in $runs) {
+            $dir = "$env:RUNNER_TEMP\frames-$($r.game)-$($r.fg)"
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+            $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+            $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
+            Write-Host "=== $($r.game) $($r.args) at $($r.fg)X"
+            & "$env:TESTS\$($r.game).exe" @($r.args)
+            $code = $LASTEXITCODE
+            Get-Content "$logs\$($r.game).exe.log" -ErrorAction SilentlyContinue
+            if ($code -ne 0) { Write-Host "::error::$($r.game) failed through PushFPS Native"; $failed++; continue }
+            & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $($r.game) at $($r.fg)X"; $failed++ }
+          }
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
+          if ($failed) { throw "$failed runs failed" }
+
+      - name: The off switch and anti-cheat keep PushFPS Native out
+        shell: pwsh
+        run: |
+          $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          $env:PUSHFPS_NATIVE_DISABLE = "1"
+          & "$env:TESTS\TestGame11.exe" --frames 10
+          if ($LASTEXITCODE -ne 0) { throw "the game did not run with PushFPS Native switched off" }
+          if (-not (Select-String -Path "$logs\TestGame11.exe.log" -Pattern "off: PUSHFPS_NATIVE_DISABLE" -Quiet)) { throw "the off switch was not seen" }
+          Remove-Item Env:PUSHFPS_NATIVE_DISABLE
+          $game = "$env:RUNNER_TEMP\acgame"
+          New-Item -ItemType Directory -Force "$game\EasyAntiCheat" | Out-Null
+          Copy-Item "$env:TESTS\TestGame11.exe", "$env:TESTS\dxgi.dll" $game
+          & "$game\TestGame11.exe" --frames 10
+          if ($LASTEXITCODE -ne 0) { throw "the game did not run beside an anti-cheat folder" }
+          if (-not (Select-String -Path "$logs\TestGame11.exe.log" -Pattern "Easy Anti-Cheat found" -Quiet)) { throw "the anti-cheat was not seen" }
+
+      - name: The app installs, refuses and removes
+        shell: pwsh
+        run: |
+          $app = "build\launcher\Release\PushFPS Native.exe"
+          Copy-Item build\Release\dxgi.dll "build\launcher\Release\pushfps-native-dxgi.dll"
+          $game = "$env:RUNNER_TEMP\appgame"
+          New-Item -ItemType Directory -Force $game | Out-Null
+          Copy-Item "$env:TESTS\TestGame11.exe" $game
+          function Run($expect, [string[]]$a) {
+            $p = Start-Process -FilePath $app -ArgumentList $a -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -ne $expect) { throw "'$a' gave $($p.ExitCode), expected $expect" }
+          }
+          Run 0 @("--check", "`"$game\TestGame11.exe`"")
+          Run 0 @("--install", "`"$game\TestGame11.exe`"")
+          if ((Get-Item "$game\dxgi.dll").VersionInfo.ProductName -ne "PushFPS Native") { throw "not installed" }
+          Run 0 @("--remove", "`"$game\TestGame11.exe`"")
+          if (Test-Path "$game\dxgi.dll") { throw "not removed" }
+          Copy-Item "$env:TESTS\OtherMod.dll" "$game\dxgi.dll"
+          Run 6 @("--install", "`"$game\TestGame11.exe`"")
+          Run 0 @("--install", "`"$game\TestGame11.exe`"", "--keep-other")
+          if (-not (Test-Path "$game\dxgi.chain.dll")) { throw "the other dxgi.dll was not kept" }
+          & "$game\TestGame11.exe" --frames 20
+          if ($LASTEXITCODE -ne 0) { throw "the game did not run with a chained dxgi.dll" }
+          if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log" -Pattern "dxgi.chain.dll beside the game" -Quiet)) { throw "the chained mod was not loaded" }
+          if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log" -Pattern "^\[.*\] swapchain:" -Quiet)) { throw "PushFPS Native did not take the swapchain with a chained mod" }
+          Run 0 @("--remove", "`"$game\TestGame11.exe`"")
+          if ((Get-Item "$game\dxgi.dll").VersionInfo.ProductName -ne "Another dxgi mod (test)" -or (Test-Path "$game\dxgi.chain.dll")) { throw "the other dxgi.dll was not put back" }
+          New-Item -ItemType Directory -Force "$game\BattlEye" | Out-Null
+          Remove-Item "$game\dxgi.dll"
+          Run 3 @("--install", "`"$game\TestGame11.exe`"")
+          if (Test-Path "$game\dxgi.dll") { throw "installed beside an anti-cheat" }
+
+      - name: Screenshots of the in-game menu
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pillow
+          $dir = "$env:RUNNER_TEMP\menu"
+          $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+          $env:PUSHFPS_NATIVE_TEST_FG = "2"
+          $env:PUSHFPS_NATIVE_TEST_MENU = "1"
+          $env:PUSHFPS_NATIVE_TEST_PERF = "1"
+          & "$env:TESTS\TestGame11.exe" --frames 50 --size 1280x720
+          if ($LASTEXITCODE -ne 0) { throw "menu run" }
+          python scripts/raw_to_png.py $dir screenshots
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          $pkg = "package\PushFPS-Native-$v"
+          New-Item -ItemType Directory -Force $pkg | Out-Null
+          Copy-Item "build\launcher\Release\PushFPS Native.exe" $pkg
+          Copy-Item build\Release\dxgi.dll "$pkg\pushfps-native-dxgi.dll"
+          Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md, SECURITY.md $pkg
+          Copy-Item packaging\READ-ME-FIRST.txt $pkg
+          Compress-Archive -Path "$pkg\*" -DestinationPath "package\PushFPS-Native-$v-win64.zip" -Force
+          Get-FileHash "package\PushFPS-Native-$v-win64.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  PushFPS-Native-$v-win64.zip" } | Out-File -Encoding ascii package\SHA256SUMS.txt
+          Get-Content package\SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: |
+            package/*.zip
+            package/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs
+          path: ~/AppData/Local/PushFPS Native/logs/
+
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+
+  release:
+    needs: build
+    if: needs.build.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: package
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          notes="packaging/release-notes/${TAG}.md"
+          test -f "$notes" || { echo "missing $notes"; exit 1; }
+          gh release create "$TAG" package/*.zip package/SHA256SUMS.txt --title "PushFPS Native $VERSION" --notes-file "$notes" --target "${GITHUB_SHA}" --latest

@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
+#include "Install.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cstring>
+
+#include "../src/core/AntiCheat.h"
+#include "../src/core/Paths.h"
+
+namespace pfn::launcher {
+namespace {
+
+// Reads `size` bytes at `offset`; false when the file is shorter.
+bool readAt(HANDLE f, ULONGLONG offset, void* out, DWORD size) {
+    LARGE_INTEGER li;
+    li.QuadPart = LONGLONG(offset);
+    if (!SetFilePointerEx(f, li, nullptr, FILE_BEGIN)) return false;
+    DWORD got = 0;
+    return ReadFile(f, out, size, &got, nullptr) && got == size;
+}
+
+struct Section { DWORD va, vsize, raw, rawSize; };
+
+bool rvaToOffset(const std::vector<Section>& sections, DWORD rva, ULONGLONG& offset) {
+    for (const Section& s : sections) {
+        const DWORD size = std::max(s.vsize, s.rawSize);
+        if (rva >= s.va && rva < s.va + size) {
+            if (rva - s.va >= s.rawSize) return false;
+            offset = ULONGLONG(s.raw) + (rva - s.va);
+            return true;
+        }
+    }
+    return false;
+}
+
+void readImports(HANDLE f, Scan& out) {
+    IMAGE_DOS_HEADER dos{};
+    if (!readAt(f, 0, &dos, sizeof dos) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew <= 0 || dos.e_lfanew > 16 * 1024 * 1024) return;
+    DWORD sig = 0;
+    IMAGE_FILE_HEADER fh{};
+    if (!readAt(f, ULONGLONG(dos.e_lfanew), &sig, 4) || sig != IMAGE_NT_SIGNATURE) return;
+    if (!readAt(f, ULONGLONG(dos.e_lfanew) + 4, &fh, sizeof fh)) return;
+    out.readable = true;
+    out.x64 = fh.Machine == IMAGE_FILE_MACHINE_AMD64;
+    if (!out.x64 || fh.SizeOfOptionalHeader < sizeof(IMAGE_OPTIONAL_HEADER64) || fh.NumberOfSections == 0 || fh.NumberOfSections > 96) return;
+    IMAGE_OPTIONAL_HEADER64 oh{};
+    const ULONGLONG ohAt = ULONGLONG(dos.e_lfanew) + 4 + sizeof fh;
+    if (!readAt(f, ohAt, &oh, sizeof oh) || oh.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return;
+    std::vector<Section> sections;
+    for (WORD i = 0; i < fh.NumberOfSections; ++i) {
+        IMAGE_SECTION_HEADER sh{};
+        if (!readAt(f, ohAt + fh.SizeOfOptionalHeader + ULONGLONG(i) * sizeof sh, &sh, sizeof sh)) return;
+        sections.push_back({sh.VirtualAddress, sh.Misc.VirtualSize, sh.PointerToRawData, sh.SizeOfRawData});
+    }
+    if (oh.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_IMPORT) return;
+    const IMAGE_DATA_DIRECTORY dir = oh.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    ULONGLONG at = 0;
+    if (!dir.VirtualAddress || !rvaToOffset(sections, dir.VirtualAddress, at)) return;
+    static const char* kGraphics[] = {"d3d11.dll", "d3d12.dll", "dxgi.dll", "d3d9.dll", "d3d8.dll", "d3d10.dll", "d3d10_1.dll", "opengl32.dll", "vulkan-1.dll"};
+    for (int i = 0; i < 1024; ++i) {
+        IMAGE_IMPORT_DESCRIPTOR d{};
+        if (!readAt(f, at + ULONGLONG(i) * sizeof d, &d, sizeof d) || d.Name == 0) break;
+        ULONGLONG nameAt = 0;
+        char name[256] = {};
+        if (!rvaToOffset(sections, d.Name, nameAt)) continue;
+        DWORD len = 0;
+        for (; len < sizeof name - 1; ++len)
+            if (!readAt(f, nameAt + len, &name[len], 1) || name[len] == 0) break;
+        name[len] = 0;
+        const std::string n = anticheat::lower(name);
+        for (const char* g : kGraphics)
+            if (n == g && std::find(out.graphics.begin(), out.graphics.end(), n) == out.graphics.end()) out.graphics.push_back(n);
+    }
+}
+
+bool exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+}  // namespace
+
+std::wstring folderOf(const std::wstring& path) {
+    const size_t s = path.find_last_of(L"\\/");
+    return s == std::wstring::npos ? L"." : path.substr(0, s);
+}
+
+std::wstring fileOf(const std::wstring& path) {
+    const size_t s = path.find_last_of(L"\\/");
+    return s == std::wstring::npos ? path : path.substr(s + 1);
+}
+
+std::string versionOf(const std::wstring& dll, std::string* product) {
+    DWORD ignored = 0;
+    const DWORD size = GetFileVersionInfoSizeW(dll.c_str(), &ignored);
+    if (!size || size > 1024 * 1024) return {};
+    std::vector<unsigned char> data(size);
+    if (!GetFileVersionInfoW(dll.c_str(), 0, size, data.data())) return {};
+    auto query = [&](const wchar_t* key) -> std::string {
+        wchar_t* value = nullptr;
+        UINT len = 0;
+        std::wstring path = std::wstring(L"\\StringFileInfo\\040904b0\\") + key;
+        if (VerQueryValueW(data.data(), path.c_str(), reinterpret_cast<void**>(&value), &len) && value && len) return paths::narrow(std::wstring(value, wcsnlen(value, len)));
+        return {};
+    };
+    if (product) *product = query(L"ProductName");
+    return query(L"ProductVersion");
+}
+
+std::string Scan::apiSummary() const {
+    auto has = [&](const char* n) { return std::find(graphics.begin(), graphics.end(), n) != graphics.end(); };
+    if (has("d3d12.dll") || agilitySdk) return has("d3d11.dll") ? "Direct3D 11 and 12" : "Direct3D 12";
+    if (has("d3d11.dll")) return "Direct3D 11";
+    if (has("vulkan-1.dll") || has("opengl32.dll")) return has("dxgi.dll") ? "Vulkan or OpenGL, perhaps Direct3D too" : "Vulkan or OpenGL";
+    if (has("d3d9.dll") || has("d3d8.dll") || has("d3d10.dll") || has("d3d10_1.dll")) return "an older Direct3D (9 or 10)";
+    if (has("dxgi.dll")) return "Direct3D (loaded later)";
+    return "not shown in the program itself (loaded later)";
+}
+
+bool Scan::likelySupported() const {
+    auto has = [&](const char* n) { return std::find(graphics.begin(), graphics.end(), n) != graphics.end(); };
+    if (has("d3d11.dll") || has("d3d12.dll") || has("dxgi.dll") || agilitySdk) return true;
+    return !(has("vulkan-1.dll") || has("opengl32.dll") || has("d3d9.dll") || has("d3d8.dll"));
+}
+
+Scan scan(const std::wstring& exe) {
+    Scan s;
+    HANDLE f = CreateFileW(exe.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        readImports(f, s);
+        CloseHandle(f);
+    }
+    const std::wstring folder = folderOf(exe);
+    s.agilitySdk = exists(folder + L"\\D3D12\\D3D12Core.dll");
+    const auto byExe = anticheat::fromExe(paths::narrow(fileOf(exe)));
+    if (byExe.found) { s.antiCheat = byExe.product; s.antiCheatWhere = fileOf(exe); }
+    std::wstring dir = folder;
+    for (int up = 0; up < 4 && s.antiCheat.empty() && !dir.empty(); ++up) {
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+        if (h != INVALID_HANDLE_VALUE) {
+            int count = 0;
+            do {
+                const auto m = anticheat::fromName(paths::narrow(fd.cFileName));
+                if (m.found) { s.antiCheat = m.product; s.antiCheatWhere = dir + L"\\" + fd.cFileName; break; }
+            } while (++count < 4000 && FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        const size_t cut = dir.find_last_of(L"\\/");
+        if (cut == std::wstring::npos || cut < 3) break;
+        dir = dir.substr(0, cut);
+    }
+    const std::wstring dxgi = folder + L"\\dxgi.dll";
+    if (exists(dxgi)) {
+        std::string product;
+        const std::string version = versionOf(dxgi, &product);
+        if (product == "PushFPS Native") { s.dxgi = Scan::Dxgi::Ours; s.oursVersion = version; }
+        else s.dxgi = Scan::Dxgi::Other;
+    }
+    s.chain = exists(folder + L"\\dxgi.chain.dll");
+    return s;
+}
+
+Result install(const std::wstring& exe, const std::wstring& ourDll, bool keepOther, std::wstring& message) {
+    const Scan s = scan(exe);
+    if (!s.antiCheat.empty()) {
+        message = L"Not installed: " + paths::widen(s.antiCheat) + L" was found (" + fileOf(s.antiCheatWhere) +
+                  L"). PushFPS Native is only for single-player games without anti-cheat.";
+        return Result::Blocked;
+    }
+    if (s.readable && !s.x64) { message = L"Not installed: this is a 32-bit program, and PushFPS Native is 64-bit only."; return Result::NotX64; }
+    const std::wstring folder = folderOf(exe);
+    const std::wstring target = folder + L"\\dxgi.dll";
+    if (s.dxgi == Scan::Dxgi::Other) {
+        if (!keepOther) { message = L"Another mod's dxgi.dll is beside this game. Choose to keep it, or remove it first."; return Result::OtherMod; }
+        if (s.chain) { message = L"Not installed: a dxgi.chain.dll is already there."; return Result::Failed; }
+        if (!MoveFileExW(target.c_str(), (folder + L"\\dxgi.chain.dll").c_str(), 0)) {
+            message = L"The other mod's dxgi.dll could not be renamed.";
+            return GetLastError() == ERROR_ACCESS_DENIED ? Result::AccessDenied : Result::Failed;
+        }
+    }
+    const std::wstring temp = folder + L"\\dxgi.pushfps-native.tmp";
+    if (!CopyFileW(ourDll.c_str(), temp.c_str(), FALSE)) {
+        const DWORD e = GetLastError();
+        message = L"PushFPS Native could not be copied into the game's folder.";
+        return e == ERROR_ACCESS_DENIED ? Result::AccessDenied : Result::Failed;
+    }
+    if (!MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        const DWORD e = GetLastError();
+        DeleteFileW(temp.c_str());
+        message = e == ERROR_SHARING_VIOLATION ? L"The game seems to be running: close it and try again." : L"PushFPS Native could not be put in place.";
+        return e == ERROR_ACCESS_DENIED ? Result::AccessDenied : Result::Failed;
+    }
+    message = L"Installed. Start the game and press Ctrl+Shift+N for PushFPS Native's settings.";
+    return Result::Ok;
+}
+
+Result remove(const std::wstring& exe, std::wstring& message) {
+    const Scan s = scan(exe);
+    const std::wstring folder = folderOf(exe);
+    if (s.dxgi == Scan::Dxgi::Ours) {
+        if (!DeleteFileW((folder + L"\\dxgi.dll").c_str())) {
+            const DWORD e = GetLastError();
+            message = e == ERROR_SHARING_VIOLATION || e == ERROR_ACCESS_DENIED ? L"The game may be running, or the folder needs administrator rights." : L"dxgi.dll could not be removed.";
+            return e == ERROR_ACCESS_DENIED ? Result::AccessDenied : Result::Failed;
+        }
+    } else if (s.dxgi == Scan::Dxgi::Other) {
+        message = L"The dxgi.dll beside this game is not PushFPS Native's; it was left alone.";
+        return Result::Failed;
+    }
+    if (s.chain && !exists(folder + L"\\dxgi.dll")) MoveFileExW((folder + L"\\dxgi.chain.dll").c_str(), (folder + L"\\dxgi.dll").c_str(), 0);
+    message = L"Removed. The game is exactly as it was.";
+    return Result::Ok;
+}
+
+}  // namespace pfn::launcher

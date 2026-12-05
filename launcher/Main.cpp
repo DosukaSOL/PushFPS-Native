@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
+//
+// The PushFPS Native app: the games PushFPS Native is installed in, their settings, and the safety
+// notice. It never runs a game, never reads a game's memory and never connects to the internet; its
+// links open in the browser. From a command line (for scripts and tests):
+//   "PushFPS Native.exe" --check <game.exe>      what it finds (exit 0 fine, 3 blocked, 4 not 64-bit)
+//   "PushFPS Native.exe" --install <game.exe> [--keep-other]
+//   "PushFPS Native.exe" --remove <game.exe>
+#include <windows.h>
+#include <commdlg.h>
+#include <d3d11.h>
+#include <shellapi.h>
+#include <wrl/client.h>
+
+#include <imgui.h>
+#include <imgui_impl_dx11.h>
+#include <imgui_impl_win32.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "../src/core/Paths.h"
+#include "../src/core/Settings.h"
+#include "Install.h"
+
+using Microsoft::WRL::ComPtr;
+using namespace pfn;
+using namespace pfn::launcher;
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+
+namespace {
+
+const ImVec4 kGreen(0.553f, 0.949f, 0.216f, 1.0f);
+const ImVec4 kMuted(0.62f, 0.65f, 0.68f, 1.0f);
+const ImVec4 kWarn(1.0f, 0.74f, 0.33f, 1.0f);
+const ImVec4 kBad(1.0f, 0.45f, 0.42f, 1.0f);
+const wchar_t* kWebsite = L"https://dosukasol.github.io/PushFPS-Native/";
+const wchar_t* kRepository = L"https://github.com/DosukaSOL/PushFPS-Native";
+
+std::wstring appFolder() {
+    std::wstring p(32768, L'\0');
+    p.resize(GetModuleFileNameW(nullptr, p.data(), DWORD(p.size())));
+    return folderOf(p);
+}
+
+std::wstring ourDll() { return appFolder() + L"\\pushfps-native-dxgi.dll"; }
+
+void out(const std::wstring& line) {
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!h || h == INVALID_HANDLE_VALUE) {
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) h = GetStdHandle(STD_OUTPUT_HANDLE);
+    }
+    if (!h || h == INVALID_HANDLE_VALUE) return;
+    const std::string s = paths::narrow(line) + "\r\n";
+    DWORD w = 0;
+    WriteFile(h, s.data(), DWORD(s.size()), &w, nullptr);
+}
+
+int resultCode(Result r) {
+    switch (r) {
+    case Result::Ok: return 0;
+    case Result::Blocked: return 3;
+    case Result::NotX64: return 4;
+    case Result::AccessDenied: return 5;
+    case Result::OtherMod: return 6;
+    default: return 1;
+    }
+}
+
+int commandLine(int argc, wchar_t** argv) {
+    const std::wstring cmd = argv[1];
+    if (argc < 3) { out(L"usage: --check|--install|--remove <game.exe> [--keep-other]"); return 2; }
+    const std::wstring exe = argv[2];
+    bool keep = false;
+    for (int i = 3; i < argc; ++i) keep = keep || std::wstring(argv[i]) == L"--keep-other";
+    if (cmd == L"--check") {
+        const Scan s = scan(exe);
+        out(L"program: " + std::wstring(s.readable ? (s.x64 ? L"64-bit" : L"not 64-bit") : L"not readable"));
+        out(L"graphics: " + paths::widen(s.apiSummary()));
+        out(L"anti-cheat: " + (s.antiCheat.empty() ? std::wstring(L"none found") : paths::widen(s.antiCheat) + L" (" + s.antiCheatWhere + L")"));
+        out(L"dxgi.dll: " + std::wstring(s.dxgi == Scan::Dxgi::None ? L"none" : s.dxgi == Scan::Dxgi::Ours ? L"PushFPS Native " + paths::widen(s.oursVersion) : L"another mod's"));
+        if (!s.antiCheat.empty()) return 3;
+        if (s.readable && !s.x64) return 4;
+        return 0;
+    }
+    std::wstring message;
+    Result r = Result::Failed;
+    if (cmd == L"--install") {
+        out(L"PushFPS Native is only for single-player games without anti-cheat: anti-cheat software cannot tell it from a cheat.");
+        r = install(exe, ourDll(), keep, message);
+    } else if (cmd == L"--remove") {
+        r = remove(exe, message);
+    } else {
+        out(L"unknown command");
+        return 2;
+    }
+    out(message);
+    return resultCode(r);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The app's own list of games and whether the notice was read.
+
+struct AppData {
+    bool accepted = false;
+    std::vector<std::wstring> games;
+};
+
+std::wstring dataFile() { return paths::dataFolder() + L"\\app.ini"; }
+
+AppData loadData() {
+    AppData d;
+    std::string text;
+    if (!paths::readFile(dataFile(), text, 1024 * 1024)) return d;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(pos, end - pos);
+        pos = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line == "AcceptedSafetyNotice=1") d.accepted = true;
+        else if (line.rfind("Game=", 0) == 0 && line.size() > 5 && d.games.size() < 500) d.games.push_back(paths::widen(line.substr(5)));
+    }
+    return d;
+}
+
+void saveData(const AppData& d) {
+    std::string text = "; PushFPS Native app: the games you added.\n";
+    if (d.accepted) text += "AcceptedSafetyNotice=1\n";
+    for (const auto& g : d.games) text += "Game=" + paths::narrow(g) + "\n";
+    paths::writeFileAtomically(dataFile(), text);
+}
+
+Settings loadSettings(const std::wstring& exe) {
+    std::string text;
+    paths::readFile(paths::settingsFile(fileOf(exe)), text, 64 * 1024);
+    return settings_file::parse(text);
+}
+
+void saveSettings(const std::wstring& exe, const Settings& s) { paths::writeFileAtomically(paths::settingsFile(fileOf(exe)), settings_file::write(s)); }
+
+// Runs this app again as administrator for one install or removal; returns its exit code.
+int elevated(const std::wstring& args) {
+    std::wstring self(32768, L'\0');
+    self.resize(GetModuleFileNameW(nullptr, self.data(), DWORD(self.size())));
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof info;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = L"runas";
+    info.lpFile = self.c_str();
+    info.lpParameters = args.c_str();
+    info.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&info) || !info.hProcess) return -1;
+    WaitForSingleObject(info.hProcess, 60000);
+    DWORD code = 1;
+    GetExitCodeProcess(info.hProcess, &code);
+    CloseHandle(info.hProcess);
+    return int(code);
+}
+
+std::wstring pickExe(HWND owner) {
+    wchar_t file[32768] = {};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof ofn;
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = L"Games (*.exe)\0*.exe\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = 32768;
+    ofn.lpstrTitle = L"Choose the game's program (the .exe that starts it)";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    return GetOpenFileNameW(&ofn) ? std::wstring(file) : std::wstring();
+}
+
+void openUrl(const wchar_t* url) { ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL); }
+
+// ---------------------------------------------------------------------------------------------
+// Window and Direct3D 11 for Dear ImGui
+
+ComPtr<ID3D11Device> g_device;
+ComPtr<ID3D11DeviceContext> g_ctx;
+ComPtr<IDXGISwapChain> g_swap;
+ComPtr<ID3D11RenderTargetView> g_rtv;
+UINT g_resizeW = 0, g_resizeH = 0;
+
+void makeRtv() {
+    ComPtr<ID3D11Texture2D> back;
+    g_swap->GetBuffer(0, IID_PPV_ARGS(&back));
+    g_device->CreateRenderTargetView(back.Get(), nullptr, &g_rtv);
+}
+
+LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (ImGui_ImplWin32_WndProcHandler(h, m, w, l)) return 1;
+    switch (m) {
+    case WM_SIZE:
+        if (w != SIZE_MINIMIZED) { g_resizeW = LOWORD(l); g_resizeH = HIWORD(l); }
+        return 0;
+    case WM_GETMINMAXINFO: {
+        auto* mm = reinterpret_cast<MINMAXINFO*>(l);
+        mm->ptMinTrackSize = {760, 520};
+        return 0;
+    }
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    default:
+        return DefWindowProcW(h, m, w, l);
+    }
+}
+
+void style(float scale) {
+    ImGuiStyle& st = ImGui::GetStyle();
+    ImGui::StyleColorsDark(&st);
+    st.WindowRounding = 0;
+    st.FrameRounding = 6;
+    st.ChildRounding = 8;
+    st.GrabRounding = 6;
+    st.FramePadding = ImVec2(10, 7);
+    st.ItemSpacing = ImVec2(10, 9);
+    st.WindowPadding = ImVec2(18, 16);
+    ImVec4* c = st.Colors;
+    c[ImGuiCol_WindowBg] = ImVec4(0.075f, 0.082f, 0.094f, 1);
+    c[ImGuiCol_ChildBg] = ImVec4(0.106f, 0.114f, 0.125f, 1);
+    c[ImGuiCol_FrameBg] = ImVec4(0.16f, 0.17f, 0.18f, 1);
+    c[ImGuiCol_FrameBgHovered] = ImVec4(0.21f, 0.23f, 0.24f, 1);
+    c[ImGuiCol_FrameBgActive] = c[ImGuiCol_FrameBgHovered];
+    c[ImGuiCol_Button] = c[ImGuiCol_FrameBg];
+    c[ImGuiCol_ButtonHovered] = c[ImGuiCol_FrameBgHovered];
+    c[ImGuiCol_ButtonActive] = ImVec4(0.30f, 0.45f, 0.17f, 1);
+    c[ImGuiCol_Header] = ImVec4(0.20f, 0.30f, 0.12f, 1);
+    c[ImGuiCol_HeaderHovered] = ImVec4(0.24f, 0.36f, 0.14f, 1);
+    c[ImGuiCol_HeaderActive] = c[ImGuiCol_HeaderHovered];
+    c[ImGuiCol_CheckMark] = kGreen;
+    c[ImGuiCol_SliderGrab] = kGreen;
+    c[ImGuiCol_SliderGrabActive] = ImVec4(0.68f, 1, 0.42f, 1);
+    c[ImGuiCol_Separator] = ImVec4(0.24f, 0.26f, 0.28f, 1);
+    c[ImGuiCol_Text] = ImVec4(0.93f, 0.94f, 0.94f, 1);
+    c[ImGuiCol_PopupBg] = ImVec4(0.106f, 0.114f, 0.125f, 1);
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.6f);
+    st.ScaleAllSizes(scale);
+    st.FontScaleDpi = scale;
+}
+
+bool primary(const char* label) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.70f, 0.16f, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.50f, 0.80f, 0.20f, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.36f, 0.60f, 0.13f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.04f, 0.05f, 0.03f, 1));
+    const bool r = ImGui::Button(label);
+    ImGui::PopStyleColor(4);
+    return r;
+}
+
+void wrapped(const ImVec4& col, const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
+}
+
+const char* kSafety =
+    "PushFPS Native runs inside the game's own process and changes what the game draws, so it can make "
+    "frames, show HDR and sharpen the picture. Anti-cheat software is built to find exactly that kind of "
+    "program, and it cannot tell a frame rate tool from a cheat. Using PushFPS Native in a game with "
+    "anti-cheat, or in any online game, can get your account banned, and some bans are permanent.\n\n"
+    "So: use PushFPS Native only in single-player games without anti-cheat. It refuses to install where it "
+    "finds an anti-cheat and switches itself off in such games, but it cannot know every game. When in "
+    "doubt, leave it out.";
+
+struct Ui {
+    AppData data;
+    int selected = -1;
+    Scan scan;
+    Settings settings;
+    std::wstring message;
+    bool messageBad = false;
+    bool keepOther = false;
+    bool safetyAck = false;
+    bool aboutOpen = false;
+    HWND hwnd = nullptr;
+
+    void select(int i) {
+        selected = i;
+        message.clear();
+        keepOther = false;
+        if (i >= 0 && i < int(data.games.size())) {
+            scan = launcher::scan(data.games[size_t(i)]);
+            settings = loadSettings(data.games[size_t(i)]);
+        }
+    }
+
+    void act(bool installing) {
+        const std::wstring exe = data.games[size_t(selected)];
+        Result r = installing ? install(exe, ourDll(), keepOther, message) : remove(exe, message);
+        if (r == Result::AccessDenied) {
+            const int code = elevated((installing ? L"--install \"" : L"--remove \"") + exe + L"\"" + (keepOther ? L" --keep-other" : L""));
+            r = code == 0 ? Result::Ok : Result::Failed;
+            message = code == 0 ? (installing ? L"Installed (with administrator rights)." : L"Removed (with administrator rights).")
+                                : code == -1 ? L"Administrator rights were not given; nothing was changed." : L"It did not work, even with administrator rights.";
+        }
+        messageBad = r != Result::Ok;
+        scan = launcher::scan(exe);
+    }
+};
+
+void drawSettings(Ui& ui) {
+    Settings& s = ui.settings;
+    bool changed = false;
+    ImGui::SeparatorText("Frame generation");
+    const char* modes[] = {"Off", "2X", "3X", "4X"};
+    int m = s.fgMultiplier - 1;
+    ImGui::SetNextItemWidth(180);
+    if (ImGui::Combo("Frame generation", &m, modes, 4)) { s.fgMultiplier = m + 1; changed = true; }
+    const char* pacing[] = {"V-Sync, no tearing", "VRR or tearing (G-SYNC, FreeSync)"};
+    ImGui::SetNextItemWidth(300);
+    if (ImGui::Combo("Pacing", &s.pacing, pacing, 2)) changed = true;
+    changed |= ImGui::Checkbox("Keep pixels that stand still real (HUD)", &s.holdStill);
+    int fps = s.fpsLimit;
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::SliderInt("Frame rate limit", &fps, 0, 240, fps == 0 ? "Off" : "%d FPS")) { s.fpsLimit = fps > 0 && fps < 20 ? 20 : fps; changed = true; }
+    ImGui::SeparatorText("Native HDR");
+    changed |= ImGui::Checkbox("Show this SDR game in HDR (Windows HDR must be on)", &s.hdr);
+    ImGui::SetNextItemWidth(260);
+    changed |= ImGui::SliderFloat("Paper white", &s.paperNits, 80, 500, "%.0f nits");
+    float peak = s.peakNits;
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::SliderFloat("Peak brightness", &peak, 0, 4000, peak <= 0 ? "The screen's" : "%.0f nits")) { s.peakNits = peak < 200 ? 0 : peak; changed = true; }
+    ImGui::SetNextItemWidth(260);
+    changed |= ImGui::SliderFloat("Highlights", &s.highlights, 0, 1, "%.2f");
+    ImGui::SeparatorText("Picture");
+    ImGui::SetNextItemWidth(260);
+    changed |= ImGui::SliderFloat("Sharpening", &s.sharpen, 0, 1, s.sharpen <= 0 ? "Off" : "%.2f");
+    ImGui::SetNextItemWidth(260);
+    changed |= ImGui::SliderFloat("Saturation", &s.saturation, 0, 2, "%.2f");
+    ImGui::SeparatorText("Overlay");
+    changed |= ImGui::Checkbox("Show frame rates on screen", &s.perfOverlay);
+    changed |= ImGui::Checkbox("Say how to open the menu when the game starts", &s.startupNotice);
+    ImGui::Spacing();
+    changed |= ImGui::Checkbox("PushFPS Native is on for this game", &s.enabled);
+    if (changed) saveSettings(ui.data.games[size_t(ui.selected)], s);
+    wrapped(kMuted, "Saved at once. The in-game menu (Ctrl+Shift+N) has all of these and more, and changes them while you play.");
+}
+
+void drawGame(Ui& ui) {
+    const std::wstring& exe = ui.data.games[size_t(ui.selected)];
+    const Scan& s = ui.scan;
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.45f);
+    ImGui::TextUnformatted(paths::narrow(fileOf(exe)).c_str());
+    ImGui::PopFont();
+    ImGui::TextColored(kMuted, "%s", paths::narrow(folderOf(exe)).c_str());
+    ImGui::Spacing();
+    ImGui::Text("Graphics: %s", s.apiSummary().c_str());
+    if (!s.antiCheat.empty()) {
+        ImGui::TextColored(kBad, "Blocked: %s found", s.antiCheat.c_str());
+        wrapped(kMuted, ("PushFPS Native will not install here (" + paths::narrow(fileOf(s.antiCheatWhere)) + "). Anti-cheat software cannot tell it from a cheat, and an account can be banned for it.").c_str());
+    } else if (s.readable && !s.x64) {
+        ImGui::TextColored(kBad, "A 32-bit program: PushFPS Native is 64-bit only.");
+    } else if (s.dxgi == Scan::Dxgi::Ours) {
+        ImGui::TextColored(kGreen, "Installed (PushFPS Native %s)", s.oursVersion.c_str());
+    } else if (s.dxgi == Scan::Dxgi::Other) {
+        ImGui::TextColored(kWarn, "Another mod's dxgi.dll is here (ReShade, for example).");
+        ImGui::Checkbox("Keep it: PushFPS Native loads it after itself (dxgi.chain.dll)", &ui.keepOther);
+    } else {
+        ImGui::TextColored(kMuted, "Not installed");
+    }
+    if (!s.likelySupported()) wrapped(kWarn, "This game does not seem to use Direct3D 11 or 12. PushFPS Native works only with those; in other games it simply does nothing.");
+    ImGui::Spacing();
+    const bool blocked = !s.antiCheat.empty() || (s.readable && !s.x64);
+    if (s.dxgi != Scan::Dxgi::Ours) {
+        if (blocked) ImGui::BeginDisabled();
+        if (primary("Install")) ui.act(true);
+        if (blocked) ImGui::EndDisabled();
+    } else {
+        if (primary("Update")) ui.act(true);
+        ImGui::SameLine();
+        if (ImGui::Button("Remove")) ui.act(false);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Open folder")) ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + exe + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+    ImGui::SameLine();
+    if (ImGui::Button("Forget this game")) {
+        ui.data.games.erase(ui.data.games.begin() + ui.selected);
+        saveData(ui.data);
+        ui.select(ui.data.games.empty() ? -1 : 0);
+        return;
+    }
+    if (!ui.message.empty()) wrapped(ui.messageBad ? kBad : kGreen, paths::narrow(ui.message).c_str());
+    ImGui::Spacing();
+    if (!blocked) drawSettings(ui);
+}
+
+void frame(Ui& ui) {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->WorkPos);
+    ImGui::SetNextWindowSize(vp->WorkSize);
+    ImGui::Begin("##app", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
+    ImGui::TextUnformatted("Push");
+    ImGui::SameLine(0, 0);
+    ImGui::TextColored(kGreen, "FPS");
+    ImGui::SameLine();
+    ImGui::TextUnformatted("Native");
+    ImGui::PopFont();
+    ImGui::SameLine();
+    ImGui::TextColored(kMuted, PFN_VERSION_STRING);
+    const float right = ImGui::GetContentRegionMax().x;
+    ImGui::SameLine(right - 330 * ImGui::GetStyle().FontScaleDpi);
+    if (primary("Add a game")) {
+        const std::wstring exe = pickExe(ui.hwnd);
+        if (!exe.empty()) {
+            auto it = std::find(ui.data.games.begin(), ui.data.games.end(), exe);
+            if (it == ui.data.games.end()) { ui.data.games.push_back(exe); saveData(ui.data); it = ui.data.games.end() - 1; }
+            ui.select(int(it - ui.data.games.begin()));
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Website")) openUrl(kWebsite);
+    ImGui::SameLine();
+    if (ImGui::Button("About")) ui.aboutOpen = true;
+    ImGui::Separator();
+
+    const float listW = 300 * ImGui::GetStyle().FontScaleDpi;
+    ImGui::BeginChild("games", ImVec2(listW, 0), ImGuiChildFlags_Borders);
+    if (ui.data.games.empty()) wrapped(kMuted, "No games yet. \"Add a game\" and choose the program that starts it.");
+    for (int i = 0; i < int(ui.data.games.size()); ++i) {
+        ImGui::PushID(i);
+        if (ImGui::Selectable(paths::narrow(fileOf(ui.data.games[size_t(i)])).c_str(), ui.selected == i)) ui.select(i);
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("game", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    if (ui.selected >= 0 && ui.selected < int(ui.data.games.size())) drawGame(ui);
+    else wrapped(kMuted, "Choose a game on the left, or add one.");
+    ImGui::EndChild();
+    ImGui::End();
+
+    if (!ui.data.accepted) ImGui::OpenPopup("Before you start");
+    ImGui::SetNextWindowSize(ImVec2(620 * ImGui::GetStyle().FontScaleDpi, 0));
+    if (ImGui::BeginPopupModal("Before you start", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        ImGui::TextColored(kWarn, "Single-player games without anti-cheat only");
+        ImGui::Spacing();
+        ImGui::TextWrapped("%s", kSafety);
+        ImGui::Spacing();
+        ImGui::Checkbox("I understand, and I will use it only in single-player games without anti-cheat", &ui.safetyAck);
+        if (!ui.safetyAck) ImGui::BeginDisabled();
+        if (primary("Continue")) { ui.data.accepted = true; saveData(ui.data); ImGui::CloseCurrentPopup(); }
+        if (!ui.safetyAck) ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+    if (ui.aboutOpen) { ImGui::OpenPopup("About PushFPS Native"); ui.aboutOpen = false; }
+    ImGui::SetNextWindowSize(ImVec2(620 * ImGui::GetStyle().FontScaleDpi, 0));
+    if (ImGui::BeginPopupModal("About PushFPS Native", nullptr, ImGuiWindowFlags_NoResize)) {
+        ImGui::Text("PushFPS Native %s by DosukaSOL", PFN_VERSION_STRING);
+        wrapped(kMuted, "Frame generation, Native HDR, sharpening and a live in-game menu for single-player PC games "
+                        "that use Direct3D 11 or 12. Part of the PushFPS family.");
+        ImGui::Spacing();
+        ImGui::TextWrapped("%s", kSafety);
+        ImGui::Spacing();
+        wrapped(kMuted, "Free software under the GNU General Public License 3.0. Uses Dear ImGui (MIT) and MinHook (BSD 2-clause). "
+                        "It sends nothing anywhere: no account, no analytics, no update check.");
+        if (ImGui::Button("Source code")) openUrl(kRepository);
+        ImGui::SameLine();
+        if (ImGui::Button("Website")) openUrl(kWebsite);
+        ImGui::SameLine();
+        if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc >= 2 && argv[1][0] == L'-') {
+        const int code = commandLine(argc, argv);
+        LocalFree(argv);
+        return code;
+    }
+    if (argv) LocalFree(argv);
+
+    ImGui_ImplWin32_EnableDpiAwareness();
+    WNDCLASSEXW wc{sizeof wc};
+    wc.style = CS_CLASSDC;
+    wc.lpfnWndProc = wndProc;
+    wc.hInstance = instance;
+    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    wc.lpszClassName = L"PushFPSNativeApp";
+    RegisterClassExW(&wc);
+    const float scale = ImGui_ImplWin32_GetDpiScaleForMonitor(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY));
+    HWND hwnd = CreateWindowW(wc.lpszClassName, L"PushFPS Native", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, int(1040 * scale), int(700 * scale), nullptr,
+                              nullptr, instance, nullptr);
+    DXGI_SWAP_CHAIN_DESC sd{};
+    sd.BufferCount = 2;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = hwnd;
+    sd.SampleDesc.Count = 1;
+    sd.Windowed = TRUE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    D3D_FEATURE_LEVEL level;
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &sd, &g_swap, &g_device, &level, &g_ctx);
+    if (FAILED(hr)) hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &sd, &g_swap, &g_device, &level, &g_ctx);
+    if (FAILED(hr)) { MessageBoxW(nullptr, L"Direct3D 11 is needed.", L"PushFPS Native", MB_ICONERROR); return 1; }
+    makeRtv();
+    ShowWindow(hwnd, show);
+    UpdateWindow(hwnd);
+
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    wchar_t windows[MAX_PATH] = {};
+    GetWindowsDirectoryW(windows, MAX_PATH);
+    const std::string font = paths::narrow(std::wstring(windows) + L"\\Fonts\\segoeui.ttf");
+    if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES) io.Fonts->AddFontFromFileTTF(font.c_str(), 17.0f);
+    style(scale);
+    ImGui_ImplWin32_Init(hwnd);
+    ImGui_ImplDX11_Init(g_device.Get(), g_ctx.Get());
+
+    Ui ui;
+    ui.hwnd = hwnd;
+    ui.data = loadData();
+    if (!ui.data.games.empty()) ui.select(0);
+    bool running = true;
+    while (running) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            if (msg.message == WM_QUIT) running = false;
+        }
+        if (!running) break;
+        if (g_resizeW && g_resizeH) {
+            g_rtv.Reset();
+            g_swap->ResizeBuffers(0, g_resizeW, g_resizeH, DXGI_FORMAT_UNKNOWN, 0);
+            g_resizeW = g_resizeH = 0;
+            makeRtv();
+        }
+        ImGui_ImplDX11_NewFrame();
+        ImGui_ImplWin32_NewFrame();
+        ImGui::NewFrame();
+        frame(ui);
+        ImGui::Render();
+        const float clear[4] = {0.075f, 0.082f, 0.094f, 1};
+        ID3D11RenderTargetView* rtv = g_rtv.Get();
+        g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
+        g_ctx->ClearRenderTargetView(rtv, clear);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        g_swap->Present(1, 0);
+    }
+    ImGui_ImplDX11_Shutdown();
+    ImGui_ImplWin32_Shutdown();
+    ImGui::DestroyContext();
+    return 0;
+}
