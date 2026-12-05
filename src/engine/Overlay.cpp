@@ -2,6 +2,8 @@
 // Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 #include "Overlay.h"
 
+#include "../core/Session.h"
+
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 
@@ -134,7 +136,7 @@ bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) 
         }
         toggleWasDown_ = combo;
     }
-    const bool notice = settings.startupNotice && now - startTick_ < 9000;
+    const bool notice = (settings.startupNotice || session::onlineToo.load()) && now - startTick_ < 9000;
     const bool toast = now < toastUntil_;
     if (!menuOpen_ && !settings.perfOverlay && !notice && !toast) { lastTick_ = now; return false; }
     if (!rtv_) return false;

@@ -59,7 +59,7 @@
       </div>
       <div class="timeline" aria-hidden="true"><div id="ticks"></div></div>
       <div class="demo-controls">
-        <div class="seg" role="radiogroup" aria-label="Frame generation">
+        <div class="seg" id="fg-seg" role="radiogroup" aria-label="Frame generation">
           <button role="radio" aria-checked="false" data-m="1">Off</button>
           <button role="radio" aria-checked="true" data-m="2">2X</button>
           <button role="radio" aria-checked="false" data-m="3">3X</button>
@@ -82,6 +82,7 @@
     <ul class="checks">
       <li>The app refuses to install where it finds an anti-cheat: Easy Anti-Cheat, BattlEye, Vanguard and more.</li>
       <li>PushFPS Native switches itself off in a game when one is loaded or lies beside it, and stays out of games it knows are online.</li>
+      <li>Steam games: it reads Steam's own record of the game on your PC and refuses where Steam lists Valve Anti-Cheat or multiplayer only. A single-player game with online play asks you to play offline.</li>
       <li>It cannot know every game. You decide where it goes, and you can take it out again with one click.</li>
     </ul>
   </div>
@@ -106,7 +107,14 @@
   <div class="wrap">
     <h2>Tune it while you play</h2>
     <p class="lede-small">Five tabs: frame generation, HDR, picture, overlay and about. Esc closes the menu, and while it is open the game gets none of your mouse or keyboard.</p>
-    <img src="assets/menu.webp" alt="The PushFPS Native menu over a game, on the frame generation tab" width="1280" height="720" loading="lazy">
+    <div class="seg menu-tabs" id="menu-seg" role="radiogroup" aria-label="Menu tab shown">
+      <button role="radio" aria-checked="true" data-shot="fg" data-alt="The menu's frame generation tab: the multiplier, the pacing, still pixels and the frame rate limit">Frame generation</button>
+      <button role="radio" aria-checked="false" data-shot="hdr" data-alt="The menu's HDR tab: peak brightness, paper white, highlights, colour and the game's gamma">HDR</button>
+      <button role="radio" aria-checked="false" data-shot="picture" data-alt="The menu's picture tab: sharpening, brightness, contrast and saturation">Picture</button>
+      <button role="radio" aria-checked="false" data-shot="overlay" data-alt="The menu's overlay tab: the frame rate readout, the menu's key and its size">Overlay</button>
+      <button role="radio" aria-checked="false" data-shot="about" data-alt="The menu's about tab: the single-player notice, the off switch and the licences">About</button>
+    </div>
+    <img id="menu-img" src="assets/menu-fg.webp" alt="The menu's frame generation tab: the multiplier, the pacing, still pixels and the frame rate limit" width="1280" height="720" loading="lazy">
   </div>
 </section>
 
@@ -200,6 +208,10 @@
     <details>
       <summary>Can I use it in online games?</summary>
       <p>No. Anti-cheat software cannot tell PushFPS Native from a cheat, and online games without a visible anti-cheat can still check for programs inside the game. Use it only in single-player games without anti-cheat.</p>
+    </details>
+    <details>
+      <summary>Is it safe in Steam games?</summary>
+      <p>In single-player Steam games, yes: Steam does not ban for single-player mods, and Valve Anti-Cheat acts only on VAC-secured servers. To keep it that way, PushFPS Native reads Steam's record of each game from Steam's files on your PC. It refuses games Steam lists with Valve Anti-Cheat, MMOs and multiplayer-only games, and it asks you to play offline where a single-player game has online play too. Nothing is downloaded or sent.</p>
     </details>
     <details>
       <summary>Which games work?</summary>

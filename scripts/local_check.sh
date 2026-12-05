@@ -17,7 +17,7 @@ flags=(-std=c++20 -O1 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-ini
        -I"$here/third_party/imgui/backends" -fms-extensions -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS)
 objs=()
 for f in "$@"; do :; done
-srcs=(src/core/Log.cpp src/core/Paths.cpp src/proxy/Proxy.cpp src/hooks/Hooks.cpp src/engine/Engine.cpp src/engine/FgPipeline.cpp
+srcs=(src/core/Log.cpp src/core/Paths.cpp src/core/SteamLookup.cpp src/proxy/Proxy.cpp src/hooks/Hooks.cpp src/engine/Engine.cpp src/engine/FgPipeline.cpp
       src/engine/PresentPass.cpp src/engine/Overlay.cpp src/engine/Ui.cpp src/engine/Input.cpp src/engine/Store.cpp src/engine/TestDump.cpp
       src/swapchain/SwapChainProxy.cpp src/swapchain/GameSide11.cpp src/swapchain/GameSide12.cpp
       third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
@@ -33,6 +33,10 @@ for s in third_party/minhook/src/buffer.c third_party/minhook/src/hook.c third_p
   o="$out/$(echo "$s" | tr '/' '_').o"; "$CC" -O1 -w -c "$here/$s" -o "$o"; objs+=("$o")
 done
 "$CC" -c "$here/src/proxy/thunks_gnu.S" -o "$out/thunks.o"; objs+=("$out/thunks.o")
-"$CXX" -shared -o "$out/dxgi.dll" "${objs[@]}" "$here/src/proxy/dxgi.def" -static -ld3d11 -ld3dcompiler_47 -luser32 -lshell32 -lole32 -lgdi32 -Wl,--kill-at
+"$CXX" -shared -o "$out/dxgi.dll" "${objs[@]}" "$here/src/proxy/dxgi.def" -static -ld3d11 -ld3dcompiler_47 -luser32 -lshell32 -lole32 -lgdi32 -ladvapi32 -Wl,--kill-at
 "$CXX" -std=c++20 -fsyntax-only "$here/tests/unit/WindowsHeadersTest.cpp"
+# The app: compiled, not linked (its window needs the Dear ImGui Win32 backend).
+for s in launcher/Install.cpp launcher/Main.cpp; do
+  "$CXX" "${flags[@]}" -DPFN_VERSION_COMMA=1,0,0,0 -fsyntax-only "$here/$s"
+done
 echo "linked $out/dxgi.dll"

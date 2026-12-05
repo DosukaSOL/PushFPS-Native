@@ -85,6 +85,7 @@ target_compile_definitions(pfn_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMG
 set(PFN_DLL_SOURCES
     src/core/Log.cpp
     src/core/Paths.cpp
+    src/core/SteamLookup.cpp
     src/proxy/Proxy.cpp
     src/hooks/Hooks.cpp
     src/engine/Engine.cpp
@@ -114,7 +115,7 @@ target_include_directories(pushfps_native PRIVATE "${PFN_SHADER_DIR}" src)
 target_compile_definitions(pushfps_native PRIVATE PFN_VERSION_STRING="${PFN_VERSION_STRING}" UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
                            PFN_VERSION_COMMA=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0)
 # Never dxgi.lib: this DLL is dxgi.dll, and an import of itself would resolve to itself.
-target_link_libraries(pushfps_native PRIVATE pfn_minhook pfn_imgui d3d11 d3dcompiler user32 shell32 ole32 gdi32)
+target_link_libraries(pushfps_native PRIVATE pfn_minhook pfn_imgui d3d11 d3dcompiler user32 shell32 ole32 gdi32 advapi32)
 if(MSVC)
     target_compile_options(pushfps_native PRIVATE /W4 /permissive- /guard:cf /Zi /EHsc /utf-8)
     target_link_options(pushfps_native PRIVATE /GUARD:CF /DEBUG /OPT:REF /OPT:ICF /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT)

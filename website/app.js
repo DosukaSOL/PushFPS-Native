@@ -9,7 +9,7 @@
   const canvas = document.getElementById("scene");
   const ticks = document.getElementById("ticks");
   const rate = document.getElementById("rate");
-  const buttons = document.querySelectorAll(".seg button");
+  const buttons = document.querySelectorAll("#fg-seg button");
   let multiplier = 2;
   const GAME_FPS = 30;
 
@@ -167,4 +167,15 @@
   }
   [peak, paper, hl].forEach((i) => i && i.addEventListener("input", drawCurve));
   drawCurve();
+
+  // ---- The menu pictures: one screenshot per tab ----
+  const menuImg = document.getElementById("menu-img");
+  const menuTabs = document.querySelectorAll("#menu-seg button");
+  menuTabs.forEach((b) => {
+    b.addEventListener("click", () => {
+      menuTabs.forEach((o) => o.setAttribute("aria-checked", o === b ? "true" : "false"));
+      menuImg.src = "assets/menu-" + b.dataset.shot + ".webp";
+      menuImg.alt = b.dataset.alt;
+    });
+  });
 })();

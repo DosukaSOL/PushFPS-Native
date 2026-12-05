@@ -45,10 +45,10 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing)
+      - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -165,6 +165,48 @@ jobs:
           Remove-Item "$game\dxgi.dll"
           Run 3 @("--install", "`"$game\TestGame11.exe`"")
           if (Test-Path "$game\dxgi.dll") { throw "installed beside an anti-cheat" }
+
+      - name: Steam's record of a game (Valve Anti-Cheat refused, online play needs the player's word)
+        shell: pwsh
+        run: |
+          $app = "build\launcher\Release\PushFPS Native.exe"
+          $log = "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log"
+          function Run($expect, [string[]]$a) {
+            $p = Start-Process -FilePath $app -ArgumentList $a -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -ne $expect) { throw "'$a' gave $($p.ExitCode), expected $expect" }
+          }
+          function Play($dir, $pattern, $what) {
+            & "$dir\TestGame11.exe" --frames 12
+            if ($LASTEXITCODE -ne 0) { throw "the game in $dir did not run" }
+            if (-not (Select-String -Path $log -Pattern $pattern -Quiet)) { Get-Content $log | Write-Host; throw $what }
+          }
+          # Both layouts of Steam's app info cache: one file (until November 2026) and 256 shards (since).
+          foreach ($v in "v41", "v42") {
+            $lib = "$env:RUNNER_TEMP\steamlib-$v"
+            python scripts/make_steam_fixture.py $lib "$env:TESTS\TestGame11.exe" $v
+            if ($LASTEXITCODE -ne 0) { throw "fixture" }
+            $apps = "$lib\steamapps\common"
+            Run 3 @("--check", "`"$apps\VacGame\TestGame11.exe`"")
+            Run 3 @("--install", "`"$apps\VacGame\TestGame11.exe`"")
+            Run 3 @("--install", "`"$apps\MultiOnly\TestGame11.exe`"")
+            if ((Test-Path "$apps\VacGame\dxgi.dll") -or (Test-Path "$apps\MultiOnly\dxgi.dll")) { throw "installed where Steam lists VAC or multiplayer only" }
+            Run 8 @("--check", "`"$apps\OnlineToo\TestGame11.exe`"")
+            Run 8 @("--install", "`"$apps\OnlineToo\TestGame11.exe`"")
+            if (Test-Path "$apps\OnlineToo\dxgi.dll") { throw "installed without the player's word to play offline" }
+            Run 0 @("--install", "`"$apps\OnlineToo\TestGame11.exe`"", "--offline")
+            Run 0 @("--check", "`"$apps\SinglePlayer\TestGame11.exe`"")
+            Run 0 @("--install", "`"$apps\SinglePlayer\TestGame11.exe`"")
+            # The DLL checks for itself too: copied by hand beside the VAC game, it stays off.
+            Copy-Item build\Release\dxgi.dll "$apps\VacGame\dxgi.dll"
+            Play "$apps\VacGame" "off: Steam lists Valve Anti-Cheat" "the DLL acted in a game Steam lists with VAC ($v)"
+            if (Select-String -Path $log -Pattern "^\[.*\] swapchain:" -Quiet) { throw "the DLL took the swapchain in a VAC game ($v)" }
+            Play "$apps\OnlineToo" "says to play offline" "the online reminder is missing ($v)"
+            Play "$apps\OnlineToo" "^\[.*\] swapchain:" "PushFPS Native did not run in a single-player game with online play ($v)"
+            Play "$apps\SinglePlayer" "record read" "Steam's record was not read ($v)"
+            Play "$apps\SinglePlayer" "^\[.*\] swapchain:" "PushFPS Native did not run in a single-player Steam game ($v)"
+            Run 0 @("--remove", "`"$apps\OnlineToo\TestGame11.exe`"")
+            Run 0 @("--remove", "`"$apps\SinglePlayer\TestGame11.exe`"")
+          }
 
       - name: Screenshots of the in-game menu
         shell: pwsh

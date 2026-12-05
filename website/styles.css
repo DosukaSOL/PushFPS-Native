@@ -112,7 +112,8 @@ p { margin: 0 0 14px; }
 .note { color: var(--muted); margin-top: 14px; max-width: 46em; }
 
 .lede-small { color: #c9cfd6; max-width: 46em; }
-.menu-shot img { border-radius: 14px; border: 1px solid var(--line-2); margin-top: 18px; }
+.menu-tabs { flex-wrap: wrap; margin-top: 18px; }
+.menu-shot img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line-2); margin-top: 14px; }
 
 /* Install */
 .install-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 56px; }

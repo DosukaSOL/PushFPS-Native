@@ -2,6 +2,8 @@
 // Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 #include "Ui.h"
 
+#include "../core/Session.h"
+
 #include <windows.h>
 
 #include <imgui.h>
@@ -188,6 +190,14 @@ void tabAbout(const OverlayInfo& info, Settings& s, bool& changed) {
          "made to find exactly that, and it cannot tell a frame rate tool from a cheat: an account can be "
          "banned for it, and some bans are permanent. PushFPS Native switches itself off where it finds an "
          "anti-cheat, but it cannot know every game. In online games, leave it out.");
+    hint("Steam games: it reads Steam's own record of the game on this PC and stays off where Steam lists "
+         "Valve Anti-Cheat or online play only. Valve Anti-Cheat bans accounts on a game's secured servers.");
+    if (session::onlineToo.load()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
+        ImGui::TextWrapped("Steam lists online play for this game too. Play it offline, or turn PushFPS Native off "
+                           "before you go online: the game's servers can ban a changed game.");
+        ImGui::PopStyleColor();
+    }
     heading("Turn off");
     if (ImGui::Button("Turn PushFPS Native off for this game")) {
         s.enabled = false;
@@ -278,7 +288,10 @@ void drawNotice(const Settings& s, float seconds) {
                                           ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
     ImGui::TextColored(kGreen, "PushFPS Native is on");
     ImGui::Text("%s opens its settings.", comboText(s).c_str());
-    ImGui::TextColored(kMuted, "Single-player games without anti-cheat only.");
+    if (session::onlineToo.load())
+        ImGui::TextColored(kWarn, "This game can be played online too: play it offline while PushFPS Native is on.");
+    else
+        ImGui::TextColored(kMuted, "Single-player games without anti-cheat only.");
     ImGui::End();
     ImGui::PopStyleVar();
 }

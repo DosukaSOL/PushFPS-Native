@@ -4,8 +4,10 @@
 // The PushFPS Native app: the games PushFPS Native is installed in, their settings, and the safety
 // notice. It never runs a game, never reads a game's memory and never connects to the internet; its
 // links open in the browser. From a command line (for scripts and tests):
-//   "PushFPS Native.exe" --check <game.exe>      what it finds (exit 0 fine, 3 blocked, 4 not 64-bit)
-//   "PushFPS Native.exe" --install <game.exe> [--keep-other]
+//   "PushFPS Native.exe" --check <game.exe>      what it finds (exit 0 fine, 3 blocked, 4 not 64-bit,
+//                                                 7 a 32-bit program beside it, 8 online play too)
+//   "PushFPS Native.exe" --install <game.exe> [--keep-other] [--offline]
+//       --offline: the player will play this game offline (needed where Steam lists online play too)
 //   "PushFPS Native.exe" --remove <game.exe>
 #include <windows.h>
 #include <commdlg.h>
@@ -67,16 +69,20 @@ int resultCode(Result r) {
     case Result::AccessDenied: return 5;
     case Result::OtherMod: return 6;
     case Result::Folder32: return 7;
+    case Result::OfflineOnly: return 8;
     default: return 1;
     }
 }
 
 int commandLine(int argc, wchar_t** argv) {
     const std::wstring cmd = argv[1];
-    if (argc < 3) { out(L"usage: --check|--install|--remove <game.exe> [--keep-other]"); return 2; }
+    if (argc < 3) { out(L"usage: --check|--install|--remove <game.exe> [--keep-other] [--offline]"); return 2; }
     const std::wstring exe = argv[2];
-    bool keep = false;
-    for (int i = 3; i < argc; ++i) keep = keep || std::wstring(argv[i]) == L"--keep-other";
+    bool keep = false, offline = false;
+    for (int i = 3; i < argc; ++i) {
+        keep = keep || std::wstring(argv[i]) == L"--keep-other";
+        offline = offline || std::wstring(argv[i]) == L"--offline";
+    }
     if (cmd == L"--check") {
         const Scan s = scan(exe);
         out(L"program: " + std::wstring(s.readable ? (s.x64 ? L"64-bit" : L"not 64-bit") : L"not readable"));
@@ -84,16 +90,20 @@ int commandLine(int argc, wchar_t** argv) {
         out(L"anti-cheat: " + (s.antiCheat.empty() ? std::wstring(L"none found") : paths::widen(s.antiCheat) + L" (" + s.antiCheatWhere + L")"));
         out(L"dxgi.dll: " + std::wstring(s.dxgi == Scan::Dxgi::None ? L"none" : s.dxgi == Scan::Dxgi::Ours ? L"PushFPS Native " + paths::widen(s.oursVersion) : L"another mod's"));
         if (!s.blocker32.empty()) out(L"32-bit program in the folder: " + s.blocker32);
+        if (s.steamGame)
+            out(L"Steam: app " + std::to_wstring(s.steamAppId) + (s.steamInfoRead ? L", \"" + paths::widen(s.steamName) + L"\"" : std::wstring(L", no record of it found")) +
+                (s.onlineToo ? L", " + paths::widen(s.onlineReason) : std::wstring()));
         if (!s.antiCheat.empty()) return 3;
         if (s.readable && !s.x64) return 4;
         if (!s.blocker32.empty()) return 7;
+        if (s.onlineToo) return 8;
         return 0;
     }
     std::wstring message;
     Result r = Result::Failed;
     if (cmd == L"--install") {
         out(L"PushFPS Native is only for single-player games without anti-cheat: anti-cheat software cannot tell it from a cheat.");
-        r = install(exe, ourDll(), keep, message);
+        r = install(exe, ourDll(), keep, offline, message);
     } else if (cmd == L"--remove") {
         r = remove(exe, message);
     } else {
@@ -280,6 +290,7 @@ struct Ui {
     std::wstring message;
     bool messageBad = false;
     bool keepOther = false;
+    bool playsOffline = false;
     bool safetyAck = false;
     bool aboutOpen = false;
     HWND hwnd = nullptr;
@@ -288,6 +299,7 @@ struct Ui {
         selected = i;
         message.clear();
         keepOther = false;
+        playsOffline = false;
         if (i >= 0 && i < int(data.games.size())) {
             scan = launcher::scan(data.games[size_t(i)]);
             settings = loadSettings(data.games[size_t(i)]);
@@ -296,9 +308,12 @@ struct Ui {
 
     void act(bool installing) {
         const std::wstring exe = data.games[size_t(selected)];
-        Result r = installing ? install(exe, ourDll(), keepOther, message) : remove(exe, message);
+        // An update keeps the word given at the first install (the game was installed for offline play).
+        const bool offline = playsOffline || scan.dxgi == Scan::Dxgi::Ours;
+        Result r = installing ? install(exe, ourDll(), keepOther, offline, message) : remove(exe, message);
         if (r == Result::AccessDenied) {
-            const int code = elevated((installing ? L"--install \"" : L"--remove \"") + exe + L"\"" + (keepOther ? L" --keep-other" : L""));
+            const int code = elevated((installing ? L"--install \"" : L"--remove \"") + exe + L"\"" + (keepOther ? L" --keep-other" : L"") +
+                                      (installing && offline ? L" --offline" : L""));
             r = code == 0 ? Result::Ok : Result::Failed;
             message = code == 0 ? (installing ? L"Installed (with administrator rights)." : L"Removed (with administrator rights).")
                                 : code == -1 ? L"Administrator rights were not given; nothing was changed." : L"It did not work, even with administrator rights.";
@@ -355,9 +370,16 @@ void drawGame(Ui& ui) {
     ImGui::TextColored(kMuted, "%s", paths::narrow(folderOf(exe)).c_str());
     ImGui::Spacing();
     ImGui::Text("Graphics: %s", s.apiSummary().c_str());
+    if (s.steamGame) {
+        if (s.steamInfoRead) ImGui::TextColored(kMuted, "Steam: %s (app %u), checked against Steam's record on this PC", s.steamName.c_str(), s.steamAppId);
+        else ImGui::TextColored(kMuted, "Steam game%s: Steam's record of it was not found on this PC", s.steamAppId ? (" " + std::to_string(s.steamAppId)).c_str() : "");
+    }
     if (!s.antiCheat.empty()) {
-        ImGui::TextColored(kBad, "Blocked: %s found", s.antiCheat.c_str());
-        wrapped(kMuted, ("PushFPS Native will not install here (" + paths::narrow(fileOf(s.antiCheatWhere)) + "). Anti-cheat software cannot tell it from a cheat, and an account can be banned for it.").c_str());
+        const bool bySteam = s.antiCheatWhere == L"Steam's record of the game";
+        if (bySteam) ImGui::TextColored(kBad, "Blocked: %s", s.antiCheat.c_str());
+        else ImGui::TextColored(kBad, "Blocked: %s found", s.antiCheat.c_str());
+        wrapped(kMuted, bySteam ? "PushFPS Native will not install here. Valve Anti-Cheat bans an account from a game's secured servers when it finds a changed game, and anti-cheat software cannot tell PushFPS Native from a cheat."
+                                : ("PushFPS Native will not install here (" + paths::narrow(fileOf(s.antiCheatWhere)) + "). Anti-cheat software cannot tell it from a cheat, and an account can be banned for it.").c_str());
     } else if (s.readable && !s.x64) {
         ImGui::TextColored(kBad, "A 32-bit program: PushFPS Native is 64-bit only.");
     } else if (!s.blocker32.empty()) {
@@ -372,12 +394,17 @@ void drawGame(Ui& ui) {
         ImGui::TextColored(kMuted, "Not installed");
     }
     if (!s.likelySupported()) wrapped(kWarn, "This game does not seem to use Direct3D 11 or 12. PushFPS Native works only with those; in other games it simply does nothing.");
-    ImGui::Spacing();
     const bool blocked = !s.antiCheat.empty() || (s.readable && !s.x64) || !s.blocker32.empty();
+    if (!blocked && s.onlineToo) {
+        wrapped(kWarn, (s.onlineReason + ". Online, the game's servers can ban a changed game: play it offline while PushFPS Native is installed, or remove it before you go online.").c_str());
+        if (s.dxgi != Scan::Dxgi::Ours) ImGui::Checkbox("I play this game offline", &ui.playsOffline);
+    }
+    ImGui::Spacing();
     if (s.dxgi != Scan::Dxgi::Ours) {
-        if (blocked) ImGui::BeginDisabled();
+        const bool waiting = blocked || (s.onlineToo && !ui.playsOffline);
+        if (waiting) ImGui::BeginDisabled();
         if (primary("Install")) ui.act(true);
-        if (blocked) ImGui::EndDisabled();
+        if (waiting) ImGui::EndDisabled();
     } else {
         if (primary("Update")) ui.act(true);
         ImGui::SameLine();

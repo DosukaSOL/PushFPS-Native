@@ -8,7 +8,9 @@
 
 #include "../../src/core/AntiCheat.h"
 #include "../../src/core/Pacing.h"
+#include "../../src/core/Session.h"
 #include "../../src/core/Settings.h"
+#include "../../src/core/SteamInfo.h"
 #include "../../src/fg/FgReference.h"
 #include "../../src/hdr/HdrReference.h"
 

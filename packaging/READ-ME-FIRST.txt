@@ -7,6 +7,10 @@ PushFPS Native
 3. "Add a game": choose the program that starts the game (its .exe), then "Install".
 4. Start the game. Ctrl+Shift+N opens PushFPS Native's settings while you play.
 
+Steam games: the app reads Steam's own record of the game on this PC. It refuses games Steam lists
+with Valve Anti-Cheat (VAC) or as multiplayer only, and asks you to play offline where a single-player
+game has online play too. Nothing is downloaded or sent.
+
 Keep "pushfps-native-dxgi.dll" beside "PushFPS Native.exe": it is what the app installs.
 
 To remove it from a game: the app's "Remove" button (or delete the dxgi.dll it put beside the game).

@@ -9,6 +9,7 @@
 
 #include "../src/core/AntiCheat.h"
 #include "../src/core/Paths.h"
+#include "../src/core/SteamLookup.h"
 
 namespace pfn::launcher {
 namespace {
@@ -150,6 +151,21 @@ Scan scan(const std::wstring& exe) {
         if (cut == std::wstring::npos || cut < 3) break;
         dir = dir.substr(0, cut);
     }
+    // Steam's own record of the game: Valve Anti-Cheat, an MMO or multiplayer without single-player
+    // is refused like an anti-cheat; online play beside single-player needs the player's word.
+    const steam::Lookup st = steam::lookUp(exe);
+    s.steamGame = st.steamGame;
+    s.steamAppId = st.appid;
+    s.steamInfoRead = st.infoRead;
+    s.steamName = st.facts.name;
+    if (s.antiCheat.empty() && st.judgement.verdict == steam::Verdict::Blocked) {
+        s.antiCheat = st.judgement.reason;
+        s.antiCheatWhere = L"Steam's record of the game";
+    }
+    if (st.judgement.verdict == steam::Verdict::OfflineOnly) {
+        s.onlineToo = true;
+        s.onlineReason = st.judgement.reason;
+    }
     const std::wstring dxgi = folder + L"\\dxgi.dll";
     if (exists(dxgi)) {
         std::string product;
@@ -181,12 +197,19 @@ Scan scan(const std::wstring& exe) {
     return s;
 }
 
-Result install(const std::wstring& exe, const std::wstring& ourDll, bool keepOther, std::wstring& message) {
+Result install(const std::wstring& exe, const std::wstring& ourDll, bool keepOther, bool playsOffline, std::wstring& message) {
     const Scan s = scan(exe);
     if (!s.antiCheat.empty()) {
-        message = L"Not installed: " + paths::widen(s.antiCheat) + L" was found (" + fileOf(s.antiCheatWhere) +
-                  L"). PushFPS Native is only for single-player games without anti-cheat.";
+        message = s.antiCheatWhere == L"Steam's record of the game"
+                      ? L"Not installed: " + paths::widen(s.antiCheat) + L". PushFPS Native is only for single-player games without anti-cheat."
+                      : L"Not installed: " + paths::widen(s.antiCheat) + L" was found (" + fileOf(s.antiCheatWhere) +
+                            L"). PushFPS Native is only for single-player games without anti-cheat.";
         return Result::Blocked;
+    }
+    if (s.onlineToo && !playsOffline) {
+        message = L"Not installed yet: " + paths::widen(s.onlineReason) +
+                  L". Install it only if you play this game offline: online servers can ban a changed game.";
+        return Result::OfflineOnly;
     }
     if (s.readable && !s.x64) { message = L"Not installed: this is a 32-bit program, and PushFPS Native is 64-bit only."; return Result::NotX64; }
     if (!s.blocker32.empty()) {

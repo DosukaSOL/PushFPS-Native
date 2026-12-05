@@ -111,7 +111,24 @@ maker is needed or included; the frame generation and the HDR conversion are Pus
 4. Start the game. A short notice says PushFPS Native is on; **Ctrl+Shift+N** opens its menu.
 
 The app looks at a game before it installs anything: if it finds an anti-cheat (Easy Anti-Cheat,
-BattlEye, Vanguard and others) or knows the game as an online one, it refuses. If another mod's
+BattlEye, Vanguard and others) or knows the game as an online one, it refuses.
+
+### Steam games
+
+For a Steam game, PushFPS Native also reads Steam's own record of the game from Steam's files on your
+PC (the store categories Steam keeps in `appcache`; nothing is downloaded or sent):
+
+- **Valve Anti-Cheat (VAC)**: refused. VAC bans an account from a game's secured servers when it finds
+  a changed game there, and the ban is permanent.
+- **Multiplayer without a single-player mode, or an MMO**: refused.
+- **Single-player with online play as well** (a souls-like with online invasions, for example): the app
+  asks you to confirm that you play offline, and the game shows a reminder every time it starts. Online,
+  the game's own servers can ban a changed game.
+- **Single-player only**: installed as usual.
+
+The DLL checks the same record again each time the game starts, so a game that gains VAC in an update,
+or a `dxgi.dll` copied by hand, is caught too. Steam itself does not ban for single-player mods: VAC
+acts only on VAC-secured servers. If another mod's
 `dxgi.dll` is already there (ReShade, for example), you can keep it: PushFPS Native then loads it after
 itself.
 

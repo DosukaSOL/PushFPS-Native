@@ -17,6 +17,8 @@
 #include <vector>
 
 #include "../core/AntiCheat.h"
+#include "../core/Session.h"
+#include "../core/SteamLookup.h"
 #include "../core/Log.h"
 #include "../core/Paths.h"
 #include "../core/Settings.h"
@@ -422,6 +424,18 @@ void start() {
     if (antiCheatPresent(which)) {
         PFN_LOG("off: %s found. PushFPS Native does nothing in games with anti-cheat or online protection.", which.c_str());
         return;
+    }
+    // What Steam itself says about the game (its store categories, read from Steam's files here).
+    const steam::Lookup st = steam::lookUp(paths::gameExePath());
+    if (st.steamGame)
+        PFN_LOG("Steam game %u: %s", st.appid, st.infoRead ? ("\"" + st.facts.name + "\", record read").c_str() : "no record of it found");
+    if (st.judgement.verdict == steam::Verdict::Blocked) {
+        PFN_LOG("off: %s. PushFPS Native does nothing in games with anti-cheat or online play only.", st.judgement.reason.c_str());
+        return;
+    }
+    if (st.judgement.verdict == steam::Verdict::OfflineOnly) {
+        session::onlineToo.store(true);
+        PFN_LOG("%s: the start-up notice says to play offline", st.judgement.reason.c_str());
     }
     std::string text;
     paths::readFile(paths::settingsFile(paths::gameExeName()), text, 64 * 1024);
