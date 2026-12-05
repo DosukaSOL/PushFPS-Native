@@ -104,6 +104,7 @@ private:
     void pause();
     void resume();
     void presenterMain();
+    bool guardedLoop(unsigned long& code);
     void presenterLoop();
     void process(const Frame& f, const Settings& s);
     void show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags);
@@ -171,7 +172,7 @@ private:
     int tsIndex_ = 0;
     bool tsPending_[4] = {};
     float fgMs_ = 0;
-    bool failed_ = false;
+    std::atomic<bool> failed_{false};
 };
 
 }  // namespace pfn

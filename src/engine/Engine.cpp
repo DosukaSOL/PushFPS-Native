@@ -392,17 +392,29 @@ void Engine::maintain() {
 // ---------------------------------------------------------------------------------------------
 // The presenter thread
 
-void Engine::presenterMain() {
+// Runs the presenter loop, and returns false with the code when it ends by an exception. Kept apart:
+// a function with __try may hold no object that needs destroying.
+bool Engine::guardedLoop(unsigned long& code) {
 #if defined(_MSC_VER)
     __try {
         presenterLoop();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        PFN_LOG("presenter stopped by exception 0x%08lx; the game is shown without effects from now on", GetExceptionCode());
-        failed_ = true;
+        return true;
+    } __except (code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 #else
+    (void)code;
     presenterLoop();
+    return true;
 #endif
+}
+
+void Engine::presenterMain() {
+    unsigned long code = 0;
+    if (!guardedLoop(code)) {
+        PFN_LOG("presenter stopped by exception 0x%08lx; the game is shown without effects from now on", code);
+        failed_ = true;
+    }
     if (failed_) {
         // Keep showing the game: from here on every frame is shown untouched, still on this thread.
         std::unique_lock<std::mutex> lock(mutex_);
