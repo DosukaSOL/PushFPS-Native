@@ -175,8 +175,9 @@ More in [SECURITY.md](SECURITY.md).
 
 ## Good to know
 
-- **Overlays** such as Steam's, Discord's or a frame rate counter are drawn into the game's frames before
-  PushFPS Native sees them, so they go through frame generation too.
+- **Overlays** such as Steam's, Discord's or a frame rate counter usually hook into the moment a frame is
+  shown, so they draw on PushFPS Native's frames: they stay sharp, and a frame rate counter counts the
+  frames shown, made ones included.
 - **Games with their own frame generation**: use one or the other, not both.
 - **Exclusive full screen** works, but borderless or windowed full screen is what PushFPS Native is made for,
   and VRR pacing needs it.

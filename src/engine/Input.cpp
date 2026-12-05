@@ -13,6 +13,7 @@ namespace {
 std::mutex g_mutex;
 HWND g_hwnd = nullptr;
 WNDPROC g_previous = nullptr;
+int g_users = 0;                     // swapchains on the window (a game may make a second one for a while)
 int g_wheel = 0;
 std::vector<unsigned> g_chars;
 
@@ -56,18 +57,23 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 bool attach(HWND hwnd) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_hwnd) return g_hwnd == hwnd;
+    if (g_hwnd) {
+        if (g_hwnd != hwnd) return false;
+        ++g_users;
+        return true;
+    }
     SetLastError(0);
     const LONG_PTR previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&proc));
     if (!previous && GetLastError() != 0) { PFN_LOG("input: the window could not be wrapped (%lu)", GetLastError()); return false; }
     g_previous = reinterpret_cast<WNDPROC>(previous);
     g_hwnd = hwnd;
+    g_users = 1;
     return true;
 }
 
 void detach(HWND hwnd) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_hwnd != hwnd) return;
+    if (g_hwnd != hwnd || --g_users > 0) return;
     // Put the game's own procedure back only when nobody wrapped the window after PushFPS Native;
     // otherwise this one stays in the chain and passes everything on (the module is never unloaded).
     if (GetWindowLongPtrW(hwnd, GWLP_WNDPROC) == reinterpret_cast<LONG_PTR>(&proc)) {

@@ -609,7 +609,8 @@ void Engine::process(const Frame& f, const Settings& sIn) {
 }
 
 void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags) {
-    if (realWaitable_) WaitForSingleObjectEx(realWaitable_, 1000, FALSE);
+    // Bounded: a minimised or covered window may not signal for a long time.
+    if (realWaitable_) WaitForSingleObjectEx(realWaitable_, 100, FALSE);
     if (!backRtv_) return;
     PresentConstants c{};
     c.srcW = INT(width_);
