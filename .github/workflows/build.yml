@@ -33,7 +33,7 @@ jobs:
         run: |
           $tag = "${{ github.event.inputs.release_tag }}"
           if (-not $tag -and "${{ github.ref_type }}" -eq "tag") { $tag = "${{ github.ref_name }}" }
-          $v = if ($tag) { $tag.TrimStart("v") } else { "1.0.0" }
+          $v = if ($tag) { $tag.TrimStart("v") } else { "1.0.1" }
           if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "A release tag is vX.Y.Z: '$tag'" }
           "version=$v" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
@@ -196,6 +196,13 @@ jobs:
             Run 0 @("--install", "`"$apps\OnlineToo\TestGame11.exe`"", "--offline")
             Run 0 @("--check", "`"$apps\SinglePlayer\TestGame11.exe`"")
             Run 0 @("--install", "`"$apps\SinglePlayer\TestGame11.exe`"")
+            # The JSON form PushFPS's Native mode reads.
+            $j = (& $app --check "$apps\VacGame\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+            if ($j.schema -ne 1 -or $j.code -ne 3 -or -not $j.bySteam -or $j.steamAppId -ne 730001 -or $j.steamName -ne "A VAC Game") { throw "json for the VAC game: $($j | ConvertTo-Json -Compress)" }
+            $j = (& $app --check "$apps\OnlineToo\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+            if ($j.code -ne 8 -or -not $j.onlineToo -or $j.dxgi -ne "ours") { throw "json for the online game: $($j | ConvertTo-Json -Compress)" }
+            $j = (& $app --check "$apps\SinglePlayer\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+            if ($j.code -ne 0 -or $j.dxgi -ne "ours" -or $j.version -ne "${{ steps.version.outputs.version }}" -or -not $j.x64 -or $j.graphics -notmatch "Direct3D 11") { throw "json for the single-player game: $($j | ConvertTo-Json -Compress)" }
             # The DLL checks for itself too: copied by hand beside the VAC game, it stays off.
             Copy-Item build\Release\dxgi.dll "$apps\VacGame\dxgi.dll"
             Play "$apps\VacGame" "off: Steam lists Valve Anti-Cheat" "the DLL acted in a game Steam lists with VAC ($v)"

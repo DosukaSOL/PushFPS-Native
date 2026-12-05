@@ -8,6 +8,7 @@
 //                                                 7 a 32-bit program beside it, 8 online play too)
 //   "PushFPS Native.exe" --install <game.exe> [--keep-other] [--offline]
 //       --offline: the player will play this game offline (needed where Steam lists online play too)
+//   "PushFPS Native.exe" --check <game.exe> --json  the same, as one line of JSON (for PushFPS's Native mode)
 //   "PushFPS Native.exe" --remove <game.exe>
 #include <windows.h>
 #include <commdlg.h>
@@ -20,6 +21,7 @@
 #include <imgui_impl_win32.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -61,6 +63,41 @@ void out(const std::wstring& line) {
     WriteFile(h, s.data(), DWORD(s.size()), &w, nullptr);
 }
 
+std::string jsonText(const std::string& v) {
+    std::string o = "\"";
+    for (unsigned char c : v) {
+        if (c == '"' || c == '\\') { o += '\\'; o += char(c); }
+        else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+        else o += char(c);
+    }
+    return o + "\"";
+}
+
+// What --check finds, for a program to read: every field the app's own window shows.
+std::string checkJson(const Scan& s, int code) {
+    const char* dxgi = s.dxgi == Scan::Dxgi::None ? "none" : s.dxgi == Scan::Dxgi::Ours ? "ours" : "other";
+    std::string j = "{\"schema\":1";
+    j += ",\"code\":" + std::to_string(code);
+    j += std::string(",\"readable\":") + (s.readable ? "true" : "false");
+    j += std::string(",\"x64\":") + (s.x64 ? "true" : "false");
+    j += ",\"graphics\":" + jsonText(s.apiSummary());
+    j += std::string(",\"likelySupported\":") + (s.likelySupported() ? "true" : "false");
+    j += ",\"antiCheat\":" + jsonText(s.antiCheat);
+    j += ",\"antiCheatWhere\":" + jsonText(paths::narrow(s.antiCheatWhere == L"Steam's record of the game" ? s.antiCheatWhere : fileOf(s.antiCheatWhere)));
+    j += std::string(",\"bySteam\":") + (s.antiCheatWhere == L"Steam's record of the game" ? "true" : "false");
+    j += std::string(",\"dxgi\":\"") + dxgi + "\"";
+    j += ",\"version\":" + jsonText(s.oursVersion);
+    j += std::string(",\"chain\":") + (s.chain ? "true" : "false");
+    j += ",\"blocker32\":" + jsonText(paths::narrow(s.blocker32));
+    j += std::string(",\"steamGame\":") + (s.steamGame ? "true" : "false");
+    j += ",\"steamAppId\":" + std::to_string(s.steamAppId);
+    j += std::string(",\"steamInfoRead\":") + (s.steamInfoRead ? "true" : "false");
+    j += ",\"steamName\":" + jsonText(s.steamName);
+    j += std::string(",\"onlineToo\":") + (s.onlineToo ? "true" : "false");
+    j += ",\"onlineReason\":" + jsonText(s.onlineReason);
+    return j + "}";
+}
+
 int resultCode(Result r) {
     switch (r) {
     case Result::Ok: return 0;
@@ -82,6 +119,14 @@ int commandLine(int argc, wchar_t** argv) {
     for (int i = 3; i < argc; ++i) {
         keep = keep || std::wstring(argv[i]) == L"--keep-other";
         offline = offline || std::wstring(argv[i]) == L"--offline";
+    }
+    bool json = false;
+    for (int i = 3; i < argc; ++i) json = json || std::wstring(argv[i]) == L"--json";
+    if (cmd == L"--check" && json) {
+        const Scan s = scan(exe);
+        const int code = !s.antiCheat.empty() ? 3 : (s.readable && !s.x64) ? 4 : !s.blocker32.empty() ? 7 : s.onlineToo ? 8 : 0;
+        out(paths::widen(checkJson(s, code)));
+        return code;
     }
     if (cmd == L"--check") {
         const Scan s = scan(exe);
