@@ -25,7 +25,11 @@ frames in between, turns an SDR picture into HDR, sharpens it, and lets you tune
 
 <br>
 
-<img src="assets/screenshots/menu.png" alt="The PushFPS Native menu open over a game: frame generation, HDR, picture, overlay and about tabs" width="860">
+<img src="assets/screenshots/menu.png" alt="The PushFPS Native menu open over a game, on its frame generation tab" width="860">
+
+<img src="assets/screenshots/menu-hdr.png" alt="The menu's HDR tab: peak brightness, paper white, highlights, colour and the game's gamma" width="424"> <img src="assets/screenshots/menu-picture.png" alt="The menu's picture tab: sharpening, brightness, contrast and saturation" width="424">
+
+<sub>The menu over a test scene, photographed by the build on Windows' software renderer.</sub>
 
 </div>
 

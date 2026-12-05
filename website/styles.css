@@ -113,6 +113,8 @@ p { margin: 0 0 14px; }
 
 .lede-small { color: #c9cfd6; max-width: 46em; }
 .menu-tabs { flex-wrap: wrap; margin-top: 18px; }
+/* On a phone the picture is cut to the menu itself, which would otherwise be too small to read. */
+@media (max-width: 640px) { .menu-shot img { aspect-ratio: 15 / 16; object-fit: cover; object-position: 50% 50%; } }
 .menu-shot img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line-2); margin-top: 14px; }
 
 /* Install */
