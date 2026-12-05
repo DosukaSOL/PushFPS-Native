@@ -12,6 +12,7 @@ static const int kRefineSteps = 3;
 static const float kLambda = 0.05f;
 static const float kZeroWins = 0.6f;
 static const float kZeroBias = 0.012f;
+static const float kSameMotion = 0.01f;
 static const float kStillEps = 0.004f;
 static const uint kStillPairs = 5;
 static const float kCutShare = 0.5f;

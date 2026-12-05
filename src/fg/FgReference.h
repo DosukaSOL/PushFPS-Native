@@ -34,7 +34,8 @@ constexpr int kCoarseRange = 8;       // full search +-8 at the coarsest level
 constexpr int kRefineSteps = 3;       // single-step refinements at each level
 constexpr float kLambda = 0.05f;      // price per pixel of leaving the predictor (SAD is over 64 pixels)
 constexpr float kZeroWins = 0.6f;     // "no motion" is taken when its patch error is under this share of the best moving one
-inline constexpr float kZeroBias = 0.012f;   // a still candidate must beat motion by this much luma, not only by a share:
+inline constexpr float kZeroBias = 0.012f;
+inline constexpr float kSameMotion = 0.01f;     // squared: motions a tenth of a pixel apart are one candidate   // a still candidate must beat motion by this much luma, not only by a share:
                                             // two good samples of fine texture disagree a little, a HUD not at all
 
 struct Image {                        // RGB, display-encoded (0..1 for SDR), row-major
@@ -389,13 +390,18 @@ inline PixelResult interpolatePixel(const Image& A, const Image& B, const Plane&
     const Vec2 vf = fieldAt(F, x, y);
     const Vec2 gb = fieldAt(G, x, y);
     const Vec2 vb{-gb.x, -gb.y};
+    // Candidates closer than a tenth of a pixel to one already judged are the same candidate: judged once.
+    // (Most of a picture moves as its neighbours do, so this halves the work there.)
+    auto near = [](Vec2 a, Vec2 b) { const float dx = a.x - b.x, dy = a.y - b.y; return dx * dx + dy * dy < kSameMotion; };
     const float ef = patchError(la, lb, x, y, vf, t);
-    const float eb = patchError(la, lb, x, y, vb, t);
-    const float e0 = patchError(la, lb, x, y, Vec2{0, 0}, t);
+    const float eb = near(vf, vb) ? ef : patchError(la, lb, x, y, vb, t);
     int choice = ef <= eb ? 0 : 1;
     Vec2 v = choice == 0 ? vf : vb;
     const float em = std::min(ef, eb);
-    if (e0 + kZeroBias < kZeroWins * em) { choice = 2; v = {0, 0}; }
+    if (!near(v, Vec2{0, 0})) {
+        const float e0 = patchError(la, lb, x, y, Vec2{0, 0}, t);
+        if (e0 + kZeroBias < kZeroWins * em) { choice = 2; v = {0, 0}; }
+    }
     r.choice = choice;
     float a[3], b[3];
     const float axp = x - t * v.x, ayp = y - t * v.y, bxp = x + (1 - t) * v.x, byp = y + (1 - t) * v.y;

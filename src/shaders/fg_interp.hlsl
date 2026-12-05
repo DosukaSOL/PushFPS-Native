@@ -115,13 +115,16 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float x = float(p.x) + 0.5f, y = float(p.y) + 0.5f;
     const float2 vf = fieldAt(FieldF, x, y);
     const float2 vb = -fieldAt(FieldG, x, y);
+    const float2 dfb = vf - vb;
     const float ef = patchError(x, y, vf);
-    const float eb = patchError(x, y, vb);
-    const float e0 = patchError(x, y, float2(0, 0));
+    const float eb = dot(dfb, dfb) < kSameMotion ? ef : patchError(x, y, vb);
     int choice = ef <= eb ? 0 : 1;
     float2 v = choice == 0 ? vf : vb;
     const float em = min(ef, eb);
-    if (e0 + kZeroBias < kZeroWins * em) { choice = 2; v = float2(0, 0); }
+    if (dot(v, v) >= kSameMotion) {
+        const float e0 = patchError(x, y, float2(0, 0));
+        if (e0 + kZeroBias < kZeroWins * em) { choice = 2; v = float2(0, 0); }
+    }
     const float axp = x - t * v.x, ayp = y - t * v.y, bxp = x + (1 - t) * v.x, byp = y + (1 - t) * v.y;
     const float3 a = sampleRgb(ColA, axp, ayp);
     const float3 b = sampleRgb(ColB, bxp, byp);
