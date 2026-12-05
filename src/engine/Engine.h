@@ -98,7 +98,7 @@ private:
     void dropSlots();
     bool makeSwapChain(const Init& init, std::string& why);
     bool makeBackBufferView();
-    bool makeGenerated(std::string& why);
+    bool makeGenerated(int count, std::string& why);
     DXGI_FORMAT outputFormat(bool hdr) const;
     void applyOutputFormat();
     void pause();
@@ -124,6 +124,7 @@ private:
     Com<ID3D11Texture2D> generated_[3];
     Com<ID3D11ShaderResourceView> generatedSrv_[3];
     Com<ID3D11UnorderedAccessView> generatedUav_[3];
+    int generatedCount_ = 0;          // made on demand: only as many as the multiplier needs (memory at 4K)
     FgPipeline fg_;
     PresentPass present_;
     std::unique_ptr<Overlay> overlay_;

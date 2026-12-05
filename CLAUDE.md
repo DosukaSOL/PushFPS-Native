@@ -42,10 +42,18 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
 | Tests | `tests/unit` (pure, also g++), `tests/games` (D3D11 and D3D12 test games, `OtherMod` as another mod's dxgi), `tests/integration/CheckFrames.cpp` (GPU frames vs reference and vs truth); test mode in `src/engine/TestDump.cpp` (only with `PUSHFPS_NATIVE_TEST_DIR`) |
 | Brand | `scripts/brand/make_logo.py` (icon: PushFPS chevrons in corner marks; wordmark: PushFPS logo with "Native"), `make_og.py` |
 
+## Safety rules in the code
+
+- The app writes `pushfps-native-target.txt` (the game's program name) beside `dxgi.dll`; the DLL stays
+  out of every other program in that folder (launchers, crash reporters load the same `dxgi.dll`).
+- The app refuses a folder with a 32-bit program in it: a 64-bit `dxgi.dll` would stop it starting.
+- Swapchains made by a graphics driver for itself (callers in the driver store) are passed on.
+
 ## Lessons (do not relearn)
 
 - `<windows.h>` defines `near`, `far` and `small` as macros: never a name of those in a header a Windows
-  file includes (`tests/unit/WindowsHeadersTest.cpp` compiles the pure headers after it).
+  file includes, test games included (`tests/unit/WindowsHeadersTest.cpp` compiles the pure headers after
+  it). It happened twice in one day.
 - The Direct3D runtimes call a texture's own `GetDesc` to validate views: the typed-format answer is
   given only to callers outside Windows' graphics modules (`calledByRuntime`), or D3D11 refuses the sRGB
   views the typeless back buffers exist for.
@@ -53,7 +61,9 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
   `GetProcAddress` on `System32\dxgi.dll`. Any import missing on a supported Windows stops the game
   from starting: look newer functions up at run time.
 - A function with `__try` may hold no C++ object with a destructor (C2712).
-- fxc runs with `/WX`: an integer division in a shader is a warning, so an error.
+- fxc runs with `/WX`: an integer division in a shader is a warning, so an error, and so is a
+  function whose paths return early in a way fxc cannot follow (X4000): one return per path. `line`,
+  `point` and `triangle` are HLSL keywords, never names.
 - Gather returns (x0,y1), (x1,y1), (x1,y0), (x0,y0) in x, y, z, w; it is taken at the four texels' shared
   corner so the hardware picks exactly them.
 

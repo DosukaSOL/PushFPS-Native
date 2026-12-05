@@ -104,7 +104,7 @@ bool Engine::start(const Init& init, std::string& why) {
     }
     if (!fg_.init(device_.Get(), why) || !present_.init(device_.Get(), why)) return false;
     if (!makeSwapChain(init, why)) return false;
-    if (!makeSlots(why) || !makeGenerated(why) || !fg_.resize(width_, height_, why)) return false;
+    if (!makeSlots(why) || !makeGenerated(1, why) || !fg_.resize(width_, height_, why)) return false;
     test_ = TestDump::fromEnvironment(device_.Get());
     overlay_ = std::make_unique<Overlay>();
     if (!overlay_->init(device_.Get(), ctx_.Get(), hwnd_, why) || !overlay_->resize(width_, height_)) {
@@ -222,11 +222,14 @@ void Engine::dropSlots() {
     }
 }
 
-bool Engine::makeGenerated(std::string& why) {
+bool Engine::makeGenerated(int count, std::string& why) {
     for (int k = 0; k < 3; ++k) {
         generated_[k].Reset();
         generatedSrv_[k].Reset();
         generatedUav_[k].Reset();
+    }
+    generatedCount_ = 0;
+    for (int k = 0; k < count && k < 3; ++k) {
         D3D11_TEXTURE2D_DESC d{};
         d.Width = width_;
         d.Height = height_;
@@ -241,6 +244,7 @@ bool Engine::makeGenerated(std::string& why) {
             why = "made-frame textures";
             return false;
         }
+        generatedCount_ = k + 1;
     }
     return true;
 }
@@ -327,7 +331,7 @@ HRESULT Engine::resize(UINT width, UINT height, DXGI_FORMAT storage) {
         swap_->SetColorSpace1(outputColorSpace_);
         std::string why;
         dropSlots();
-        if (!makeBackBufferView() || !makeSlots(why) || !makeGenerated(why) || !fg_.resize(width_, height_, why)) {
+        if (!makeBackBufferView() || !makeSlots(why) || !makeGenerated(std::max(generatedCount_, 1), why) || !fg_.resize(width_, height_, why)) {
             PFN_LOG("resize: %s", why.c_str());
             hr = E_FAIL;
         }
@@ -512,6 +516,10 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     if (wanted > 1 && !test_ && refreshHz_ > 0 && pacer_.interval() > 0)
         m = std::clamp(int(std::lround(pacer_.interval() * double(refreshHz_))), 1, wanted);
     // A long gap (loading, alt-tab) is not bridged; tests on the software renderer are slow, not paused.
+    if (m - 1 > generatedCount_) {
+        std::string why;
+        if (!makeGenerated(m - 1, why)) { PFN_LOG("frame generation: %s", why.c_str()); m = generatedCount_ + 1; }
+    }
     const bool pair = m > 1 && held_ >= 0 && (f.time - heldTime_ < FramePacer::kGap || test_);
     if (wanted > 1) {
         const int q = tsIndex_;

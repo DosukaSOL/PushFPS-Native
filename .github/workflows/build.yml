@@ -39,7 +39,8 @@ jobs:
           "tag=$tag" >> $env:GITHUB_OUTPUT
 
       - name: Configure
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DPFN_VERSION_STRING=${{ steps.version.outputs.version }}
+        # Quoted: PowerShell splits an argument that starts with a dash at its dots (1.0.0 became 1).
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DPFN_VERSION_STRING=${{ steps.version.outputs.version }}"
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -172,6 +173,9 @@ jobs:
           $env:PUSHFPS_NATIVE_TEST_FG = "2"
           $env:PUSHFPS_NATIVE_TEST_MENU = "1"
           foreach ($tab in 0, 1, 2, 3, 4) {
+            # On the software renderer the frame rates are a build machine's, not a game's: the first tab
+            # is shown with frame generation off, so no rate is printed in it.
+            $env:PUSHFPS_NATIVE_TEST_FG = if ($tab -eq 0) { "1" } else { "2" }
             $dir = "$env:RUNNER_TEMP\menu-$tab"
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_TAB = "$tab"
