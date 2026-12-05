@@ -1,7 +1,7 @@
 build/
 out/
 package/
-screenshots/
+/screenshots/
 *.user
 .vs/
 __pycache__/
