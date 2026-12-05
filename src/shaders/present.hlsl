@@ -25,7 +25,7 @@ cbuffer Present : register(b0) {
     float highlights;
     float hdrSaturation;
     float overlayNits;    // how bright the settings window's white is on an HDR output
-    float pad0;
+    float compareSplit;   // > 0: left of this share of the width, the picture as the game made it
 };
 
 struct VsOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
@@ -105,8 +105,31 @@ float3 sharpened(int2 p) {
     return clamp(c + (c - blur) * amount, lo, up);
 }
 
+// The picture as the game made it, in the output's format: no sharpening, no colour, no expansion.
+float4 untouched(int2 p) {
+    const float3 c = Source.Load(int3(p, 0)).rgb;
+    if (inEncoding == 0) {
+        if (outMode == 0) return float4(c, 1);
+        const float3 nits = decode3(c, gammaMode) * paperNits;
+        if (outMode == 1) return float4(nits / 80.0f, 1);
+        return float4(pqEncode(nits), 1);
+    }
+    return float4(c, 1);
+}
+
 float4 PSMain(VsOut i) : SV_Target {
     const int2 p = clamp(int2(i.uv * float2(srcSize)), int2(0, 0), srcSize - 1);
+    if (compareSplit > 0.0f) {
+        const float edge = compareSplit * float(srcSize.x);
+        if (abs(float(p.x) + 0.5f - edge) < 1.5f) {
+            // The dividing line: PushFPS green, at paper white on an HDR output.
+            const float3 g = float3(0.553f, 0.949f, 0.216f);
+            if (outMode == 0) return float4(g, 1);
+            const float3 nits = pow(g, 2.2f) * paperNits;
+            return outMode == 1 ? float4(nits / 80.0f, 1) : float4(pqEncode(nits), 1);
+        }
+        if (float(p.x) + 0.5f < edge) return untouched(p);
+    }
     float3 c = fromPerceptual(sharpened(p));
     if (inEncoding == 0) {
         c = saturate((c - 0.5f) * contrast + 0.5f);

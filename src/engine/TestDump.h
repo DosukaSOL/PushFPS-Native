@@ -22,6 +22,7 @@ public:
     static std::unique_ptr<TestDump> fromEnvironment(ID3D11Device* device);
     void override(Settings& s) const;
     bool menu() const { return menu_; }
+    int tab() const { return tab_; }
     void onGenerated(ID3D11DeviceContext* ctx, Microsoft::WRL::ComPtr<ID3D11Texture2D>* frames, int count, ID3D11Buffer* stats,
                      ID3D11Texture2D* realA, ID3D11Texture2D* realB);
     void onRealShown();
@@ -34,6 +35,7 @@ private:
     std::wstring dir_;
     Settings settings_;
     bool menu_ = false;
+    int tab_ = -1;
     int pairs_ = 0;
     int shots_ = 0;
     int real_ = 0;

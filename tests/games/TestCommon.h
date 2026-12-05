@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include "../unit/Scene.h"
@@ -23,6 +25,7 @@ struct Args {
     bool waitable = false;
     int sync = 1;
     bool resize = true;          // ResizeBuffers half way, to the window's size, as a game does after alt-tab
+    bool pretty = false;         // a calm landscape for screenshots instead of the test scene
 };
 
 inline Args parse(int argc, char** argv) {
@@ -36,6 +39,7 @@ inline Args parse(int argc, char** argv) {
         else if (s == "--waitable") a.waitable = true;
         else if (s == "--sync" && i + 1 < argc) a.sync = std::atoi(argv[++i]);
         else if (s == "--no-resize") a.resize = false;
+        else if (s == "--pretty") a.pretty = true;
     }
     return a;
 }
@@ -56,8 +60,45 @@ inline scene::Spec spec() {
     return s;
 }
 
+// A night landscape: sky, moon, two ranges of hills moving at different speeds, a lake. Only for the
+// screenshots of the menu; the frame checks use the test scene above.
+inline pfn::fg::Image landscape(int w, int h, float t) {
+    pfn::fg::Image im;
+    im.w = w;
+    im.h = h;
+    im.rgb.resize(size_t(w) * h * 3);
+    auto ridge = [](float x, float a, float b, float c) { return std::sin(x * a) * 0.5f + std::sin(x * b + 1.7f) * 0.3f + std::sin(x * c + 0.4f) * 0.2f; };
+    const float horizon = 0.62f;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const float u = (float(x) + 0.5f) / float(w), v = (float(y) + 0.5f) / float(h);
+            float c[3];
+            const float sky = std::min(std::max(v / horizon, 0.0f), 1.0f);
+            c[0] = 0.04f + 0.10f * sky * sky;
+            c[1] = 0.07f + 0.30f * sky * sky;
+            c[2] = 0.14f + 0.34f * sky * sky;
+            const float dx = (u - 0.68f) * float(w) / float(h), dy = v - 0.50f;
+            const float sun = std::sqrt(dx * dx + dy * dy);
+            const float glow = std::exp(-sun * 7.0f) * 0.35f;
+            c[0] += glow * 0.8f; c[1] += glow * 0.95f; c[2] += glow;
+            if (sun < 0.06f) { c[0] = 0.92f; c[1] = 0.95f; c[2] = 0.97f; }
+            const float farTop = horizon - 0.10f - 0.06f * ridge(u * 6.0f + t * 0.004f, 1.0f, 2.3f, 5.1f);
+            if (v > farTop) { c[0] = 0.10f; c[1] = 0.19f; c[2] = 0.27f; }
+            const float nearTop = horizon - 0.02f - 0.08f * ridge(u * 4.0f + t * 0.012f, 1.3f, 3.1f, 7.7f);
+            if (v > nearTop) { c[0] = 0.05f; c[1] = 0.08f; c[2] = 0.11f; }
+            if (v > horizon + 0.06f) {
+                const float r = 1.0f - (v - horizon - 0.06f) * 1.6f;
+                c[0] = 0.05f + 0.10f * r * r; c[1] = 0.08f + 0.26f * r * r; c[2] = 0.13f + 0.30f * r * r;
+                const float ripple = std::sin((u * 40.0f + t * 0.05f) + v * 300.0f) * 0.02f;
+                c[0] += ripple; c[1] += ripple; c[2] += ripple;
+            }
+            for (int k = 0; k < 3; ++k) im.rgb[(size_t(y) * w + x) * 3 + k] = std::min(std::max(c[k], 0.0f), 1.0f);
+        }
+    return im;
+}
+
 inline std::vector<unsigned char> frame(const Args& a, int k) {
-    const pfn::fg::Image im = scene::draw(a.width, a.height, spec(), float(k));
+    const pfn::fg::Image im = a.pretty ? landscape(a.width, a.height, float(k)) : scene::draw(a.width, a.height, spec(), float(k));
     std::vector<unsigned char> px(size_t(a.width) * a.height * 4);
     for (size_t p = 0; p < size_t(a.width) * a.height; ++p) {
         for (int c = 0; c < 3; ++c) {

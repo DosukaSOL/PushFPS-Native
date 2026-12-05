@@ -172,6 +172,11 @@ private:
     int tsIndex_ = 0;
     bool tsPending_[4] = {};
     float fgMs_ = 0;
+    static constexpr int kFrameTimes = 120;
+    float frameTimes_[kFrameTimes] = {};      // ring of the intervals between frames shown
+    float frameTimesOrdered_[kFrameTimes] = {};
+    int frameTimeNext_ = 0, frameTimeCount_ = 0;
+    double lastShown_ = 0;
     std::atomic<bool> failed_{false};
 };
 

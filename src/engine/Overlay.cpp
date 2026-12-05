@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cstdio>
 #include <mutex>
 #include <vector>
 
@@ -118,8 +119,24 @@ bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) 
     if (info.testMenu && !menuOpen_ && GetTickCount64() - startTick_ < 1000) { menuOpen_ = true; hooks::g_menuOpen.store(true); }
     pollInput(settings);
     const unsigned long long now = GetTickCount64();
+    // The quick key: the menu's modifiers with G switch frame generation off and back on.
+    {
+        const bool fg = isForeground(hwnd_);
+        const bool combo = fg && down('G') && down(VK_CONTROL) == settings.menuCtrl && down(VK_SHIFT) == settings.menuShift &&
+                           down(VK_MENU) == settings.menuAlt && (settings.menuCtrl || settings.menuShift || settings.menuAlt) && !ui_->capturingKey;
+        if (combo && !toggleWasDown_) {
+            if (settings.fgMultiplier > 1) { lastMultiplier_ = settings.fgMultiplier; settings.fgMultiplier = 1; }
+            else settings.fgMultiplier = lastMultiplier_ > 1 ? lastMultiplier_ : 2;
+            changed = true;
+            if (settings.fgMultiplier > 1) std::snprintf(toast_, sizeof toast_, "Frame generation %dX", settings.fgMultiplier);
+            else std::snprintf(toast_, sizeof toast_, "Frame generation off");
+            toastUntil_ = now + 1500;
+        }
+        toggleWasDown_ = combo;
+    }
     const bool notice = settings.startupNotice && now - startTick_ < 9000;
-    if (!menuOpen_ && !settings.perfOverlay && !notice) { lastTick_ = now; return false; }
+    const bool toast = now < toastUntil_;
+    if (!menuOpen_ && !settings.perfOverlay && !notice && !toast) { lastTick_ = now; return false; }
     if (!rtv_) return false;
 
     std::lock_guard<std::mutex> lock(g_imguiMutex);
@@ -159,6 +176,7 @@ bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) 
     ImGui_ImplDX11_NewFrame();
     ImGui::NewFrame();
     if (notice && !menuOpen_) ui::drawNotice(settings, float(now - startTick_) / 1000.0f);
+    if (toast) ui::drawToast(toast_);
     if (settings.perfOverlay) ui::drawPerformance(info, settings);
     if (menuOpen_) {
         bool open = true;

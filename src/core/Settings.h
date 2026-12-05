@@ -42,6 +42,8 @@ struct Settings {
     bool menuCtrl = true;
     bool menuShift = true;
     bool menuAlt = false;
+    // For this session only (never written to the file): the split view of the menu's picture tabs.
+    bool compare = false;
 
     void clamp() {
         fgMultiplier = std::clamp(fgMultiplier, 1, 4);

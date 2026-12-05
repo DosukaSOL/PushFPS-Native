@@ -73,6 +73,13 @@ void tabFrameGeneration(const OverlayInfo& info, Settings& s, bool& changed) {
     help("Frames are shown as soon as they are ready, spread evenly over the game's frame time. Use it with a "
          "variable refresh rate screen; without one, tearing lines can show.");
     if (s.pacing == 1 && !info.tearing) ImGui::TextColored(kWarn, "This PC or screen mode does not allow tearing; frames wait for the refresh.");
+    {
+        std::string quick;
+        if (s.menuCtrl) quick += "Ctrl+";
+        if (s.menuShift) quick += "Shift+";
+        if (s.menuAlt) quick += "Alt+";
+        if (!quick.empty()) ImGui::TextColored(kMuted, "%sG switches frame generation off and back on, to compare.", quick.c_str());
+    }
 
     heading("HUD and still pixels");
     if (ImGui::Checkbox("Keep pixels that stand still real", &s.holdStill)) changed = true;
@@ -128,6 +135,7 @@ void tabHdr(const OverlayInfo& info, Settings& s, bool& changed) {
     ImGui::SetNextItemWidth(-140);
     if (ImGui::Combo("Game's gamma", &s.gamma, gammas, 2)) changed = true;
     help("2.2 suits most games and keeps dark scenes dark; sRGB lifts the darkest shades a little.");
+    if (ImGui::Checkbox("Split view: the left half as the game made it", &s.compare)) changed = true;
     if (!possible || !s.hdr) ImGui::EndDisabled();
 }
 
@@ -143,6 +151,8 @@ void tabPicture(Settings& s, bool& changed) {
     if (ImGui::SliderFloat("Contrast", &s.contrast, 0.5f, 1.5f, "%.2f")) changed = true;
     ImGui::SetNextItemWidth(-140);
     if (ImGui::SliderFloat("Saturation", &s.saturation, 0.0f, 2.0f, "%.2f")) changed = true;
+    if (ImGui::Checkbox("Split view: the left half as the game made it", &s.compare)) changed = true;
+    help("For comparing while you tune: left of the green line the picture is as the game made it, right of it as PushFPS Native shows it. Only for this session.");
     if (ImGui::Button("Reset picture")) {
         s.sharpen = 0;
         s.brightness = s.contrast = s.saturation = 1;
@@ -273,6 +283,16 @@ void drawNotice(const Settings& s, float seconds) {
     ImGui::PopStyleVar();
 }
 
+void drawToast(const char* text) {
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(size.x * 0.5f, 48), ImGuiCond_Always, ImVec2(0.5f, 0));
+    ImGui::SetNextWindowBgAlpha(0.88f);
+    ImGui::Begin("##toast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::TextColored(kGreen, "%s", text);
+    ImGui::End();
+}
+
 void drawPerformance(const OverlayInfo& info, const Settings& s) {
     const ImVec2 size = ImGui::GetIO().DisplaySize;
     const float pad = 16.0f;
@@ -289,6 +309,15 @@ void drawPerformance(const OverlayInfo& info, const Settings& s) {
     } else {
         ImGui::TextColored(kGreen, "%.0f FPS", info.gameFps);
     }
+    if (info.frameTimes && info.frameTimeCount > 8) {
+        float top = 0;
+        for (int k = 0; k < info.frameTimeCount; ++k) top = std::max(top, info.frameTimes[k]);
+        ImGui::PushStyleColor(ImGuiCol_PlotLines, kGreen);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0.25f));
+        ImGui::PlotLines("##frametimes", info.frameTimes, info.frameTimeCount, 0, nullptr, 0.0f, std::max(top * 1.15f, 20.0f), ImVec2(190, 42));
+        ImGui::PopStyleColor(2);
+        ImGui::TextColored(kMuted, "frame times, up to %.1f ms", top);
+    }
     ImGui::End();
 }
 
@@ -299,11 +328,13 @@ void drawMenu(const OverlayInfo& info, Settings& s, bool& changed, UiState& stat
     ImGui::SetNextWindowSizeConstraints(ImVec2(420, 300), ImVec2(size.x, size.y));
     if (!ImGui::Begin("PushFPS Native", &open, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     if (ImGui::BeginTabBar("tabs")) {
-        if (ImGui::BeginTabItem("Frame generation")) { tabFrameGeneration(info, s, changed); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("HDR")) { tabHdr(info, s, changed); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Picture")) { tabPicture(s, changed); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Overlay")) { tabOverlay(s, changed, state); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("About")) { tabAbout(info, s, changed); ImGui::EndTabItem(); }
+        auto flags = [&](int tab) { return info.testTab == tab && !state.testTabSet ? ImGuiTabItemFlags_SetSelected : 0; };
+        if (ImGui::BeginTabItem("Frame generation", nullptr, flags(0))) { tabFrameGeneration(info, s, changed); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("HDR", nullptr, flags(1))) { tabHdr(info, s, changed); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Picture", nullptr, flags(2))) { tabPicture(s, changed); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Overlay", nullptr, flags(3))) { tabOverlay(s, changed, state); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("About", nullptr, flags(4))) { tabAbout(info, s, changed); ImGui::EndTabItem(); }
+        if (info.testTab >= 0) state.testTabSet = true;
         ImGui::EndTabBar();
     }
     ImGui::Separator();

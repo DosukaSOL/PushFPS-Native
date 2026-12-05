@@ -31,6 +31,9 @@ struct OverlayInfo {
     bool tearing = false;
     bool fullscreen = false;
     bool testMenu = false;           // tests: menu open from the first frame
+    int testTab = -1;                // tests: the tab it opens on
+    const float* frameTimes = nullptr;   // the last frames shown, milliseconds apart, oldest first
+    int frameTimeCount = 0;
 };
 
 class Overlay {
@@ -62,6 +65,10 @@ private:
     unsigned long long startTick_ = 0;
     unsigned long long lastTick_ = 0;
     bool keysDown_[256] = {};
+    bool toggleWasDown_ = false;
+    int lastMultiplier_ = 2;
+    unsigned long long toastUntil_ = 0;
+    char toast_[96] = {};
     struct UiState* ui_ = nullptr;
 };
 

@@ -156,14 +156,17 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --quiet pillow
-          $dir = "$env:RUNNER_TEMP\menu"
-          $env:PUSHFPS_NATIVE_TEST_DIR = $dir
           $env:PUSHFPS_NATIVE_TEST_FG = "2"
           $env:PUSHFPS_NATIVE_TEST_MENU = "1"
-          $env:PUSHFPS_NATIVE_TEST_PERF = "1"
-          & "$env:TESTS\TestGame11.exe" --frames 50 --size 1280x720 --no-resize
-          if ($LASTEXITCODE -ne 0) { throw "menu run" }
-          python scripts/raw_to_png.py $dir screenshots
+          foreach ($tab in 0, 1, 2, 3, 4) {
+            $dir = "$env:RUNNER_TEMP\menu-$tab"
+            $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+            $env:PUSHFPS_NATIVE_TEST_TAB = "$tab"
+            & "$env:TESTS\TestGame11.exe" --frames 32 --size 1280x720 --no-resize --pretty
+            if ($LASTEXITCODE -ne 0) { throw "menu run $tab" }
+            python scripts/raw_to_png.py $dir "screenshots" "tab$tab"
+          }
+          Get-ChildItem screenshots
 
       - name: Package
         shell: pwsh

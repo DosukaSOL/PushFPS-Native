@@ -12,7 +12,7 @@ struct PresentConstants {
     INT srcW, srcH;
     UINT inEncoding, outMode, hdrConvert, gammaMode;
     float sharpen, brightness, contrast, saturation;
-    float paperNits, peakNits, highlights, hdrSaturation, overlayNits, pad0;
+    float paperNits, peakNits, highlights, hdrSaturation, overlayNits, compareSplit;
 };
 static_assert(sizeof(PresentConstants) == 64, "the present pass's constants are 64 bytes, as in present.hlsl");
 

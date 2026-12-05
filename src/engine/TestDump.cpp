@@ -45,6 +45,7 @@ std::unique_ptr<TestDump> TestDump::fromEnvironment(ID3D11Device* device) {
     s.clamp();
     t->settings_ = s;
     t->menu_ = envFloat(L"PUSHFPS_NATIVE_TEST_MENU", 0) != 0;
+    t->tab_ = int(envFloat(L"PUSHFPS_NATIVE_TEST_TAB", -1));
     PFN_LOG("test mode: frames go to the test folder, frame generation %dX", s.fgMultiplier);
     return t;
 }

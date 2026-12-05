@@ -511,7 +511,8 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     int m = wanted;
     if (wanted > 1 && !test_ && refreshHz_ > 0 && pacer_.interval() > 0)
         m = std::clamp(int(std::lround(pacer_.interval() * double(refreshHz_))), 1, wanted);
-    const bool pair = m > 1 && held_ >= 0 && f.time - heldTime_ < FramePacer::kGap;
+    // A long gap (loading, alt-tab) is not bridged; tests on the software renderer are slow, not paused.
+    const bool pair = m > 1 && held_ >= 0 && (f.time - heldTime_ < FramePacer::kGap || test_);
     if (wanted > 1) {
         const int q = tsIndex_;
         if (!tsPending_[q]) {
@@ -567,6 +568,11 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         info.tearing = tearing_ && !fullscreen_.load();
         info.fullscreen = fullscreen_.load();
         info.testMenu = test_ && test_->menu();
+        info.testTab = test_ ? test_->tab() : -1;
+        for (int k = 0; k < frameTimeCount_; ++k)
+            frameTimesOrdered_[k] = frameTimes_[(frameTimeNext_ - frameTimeCount_ + k + kFrameTimes) % kFrameTimes];
+        info.frameTimes = frameTimesOrdered_;
+        info.frameTimeCount = frameTimeCount_;
         bool changed = false;
         Settings edit = s;
         overlay = overlay_->frame(info, edit, changed);
@@ -637,6 +643,7 @@ void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay
     c.highlights = s.highlights;
     c.hdrSaturation = s.hdrSaturation;
     c.overlayNits = encoding_ == 0 ? s.paperNits : 203.0f;
+    c.compareSplit = s.compare && on ? 0.5f : 0.0f;
     present_.draw(ctx_.Get(), src, backRtv_.Get(), width_, height_, c);
     if (overlay && overlay_) present_.overlay(ctx_.Get(), overlay_->srv(), backRtv_.Get(), width_, height_, c);
     if (test_ && overlay) test_->beforePresent(ctx_.Get(), swap_.Get());
@@ -646,6 +653,13 @@ void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay
     status_ = hr;
     ++presents_;
     ++fpsShown_;
+    const double t = now();
+    if (lastShown_ > 0 && t - lastShown_ < 1.0) {
+        frameTimes_[frameTimeNext_] = float((t - lastShown_) * 1000.0);
+        frameTimeNext_ = (frameTimeNext_ + 1) % kFrameTimes;
+        frameTimeCount_ = std::min(frameTimeCount_ + 1, kFrameTimes);
+    }
+    lastShown_ = t;
 }
 
 }  // namespace pfn
