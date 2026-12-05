@@ -108,8 +108,7 @@ int main(int argc, char** argv) {
 
     pfn::fg::Still still;
     double sumRef = 0, minRef = 99, sumGain = 0;
-    int count = 0, lastB = -1;
-    bool consecutive = true;
+    int count = 0, lastB = -1, gaps = 0, sinceGap = 0;
     double hudWorst = 0;
     for (const auto& [p, nameB] : pairs) {
         char nameA[128];
@@ -126,7 +125,14 @@ int main(int argc, char** argv) {
             check(false, "pair " + std::to_string(p) + ": its frames are the game's frames " + std::to_string(ka) + " and " + std::to_string(kb));
             continue;
         }
-        if (lastB >= 0 && ka != lastB) consecutive = false;
+        if (lastB >= 0 && ka != lastB) {
+            // A gap: the game resized its buffers in between (the test games do once, half way), and
+            // PushFPS Native starts again from the next pair, its history of still pixels cleared.
+            ++gaps;
+            still = pfn::fg::Still{};
+            sinceGap = 0;
+        }
+        ++sinceGap;
         lastB = kb;
         pfn::fg::updateStill(still, pfn::fg::fullLuma(A2, 0), pfn::fg::fullLuma(B2, 0));
         const auto an = pfn::fg::analyze(A2, B2, 0);
@@ -147,7 +153,7 @@ int main(int argc, char** argv) {
             sumRef += pRef;
             minRef = std::min(minRef, pRef);
             sumGain += pTruth - pBlend;
-            if (p > 8) hudWorst = std::max(hudWorst, hud);
+            if (sinceGap > 7) hudWorst = std::max(hudWorst, hud);       // the HUD is held once it stood still kStillPairs pairs
             ++count;
         }
     }
@@ -157,7 +163,7 @@ int main(int argc, char** argv) {
         check(minRef > 30.0, "no frame strays far from the reference (every frame above 30 dB)");
         check(sumGain / count > 5.0, "made frames are much closer to the truth than a blend (more than 5 dB on average)");
         check(hudWorst < 0.02, "the HUD stays put once it has stood still for a few frames");
-        check(consecutive, "no real frame was skipped between pairs");
+        check(gaps <= 1, "no real frame was skipped between pairs, apart from the one resize (" + std::to_string(gaps) + " gaps)");
     }
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

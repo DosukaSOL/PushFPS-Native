@@ -396,6 +396,7 @@ void frame(Ui& ui) {
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
     ImGui::Begin("##app", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
     ImGui::TextUnformatted("Push");
     ImGui::SameLine(0, 0);
@@ -405,7 +406,6 @@ void frame(Ui& ui) {
     ImGui::PopFont();
     ImGui::SameLine();
     ImGui::TextColored(kMuted, PFN_VERSION_STRING);
-    const float right = ImGui::GetContentRegionMax().x;
     ImGui::SameLine(right - 330 * ImGui::GetStyle().FontScaleDpi);
     if (primary("Add a game")) {
         const std::wstring exe = pickExe(ui.hwnd);

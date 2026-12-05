@@ -14,7 +14,7 @@ for spec in "fg_luma_cs g_fg_luma" "fg_down_cs g_fg_down" "fg_stats_cs g_fg_stat
 done
 flags=(-std=c++20 -O1 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -DUNICODE -D_UNICODE -DNOMINMAX -DWIN32_LEAN_AND_MEAN
        '-DPFN_VERSION_STRING="1.0.0"' -I"$here/src" -I"$out/shaders" -I"$here/third_party/minhook/include" -I"$here/third_party/imgui"
-       -I"$here/third_party/imgui/backends" -fms-extensions)
+       -I"$here/third_party/imgui/backends" -fms-extensions -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS)
 objs=()
 for f in "$@"; do :; done
 srcs=(src/core/Log.cpp src/core/Paths.cpp src/proxy/Proxy.cpp src/hooks/Hooks.cpp src/engine/Engine.cpp src/engine/FgPipeline.cpp

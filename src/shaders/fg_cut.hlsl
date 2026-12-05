@@ -26,7 +26,7 @@ void main(uint3 gtid : SV_GroupThreadID) {
     float s = 0;
     for (uint k = tid; k < n; k += 256) {
         const int2 p = int2(int(k % uint(size.x)), int(k / uint(size.x)));
-        const int2 b = clamp(p / kBlock, int2(0, 0), fieldSize - 1);
+        const int2 b = clamp(int2(uint2(p) / uint(kBlock)), int2(0, 0), fieldSize - 1);
         const int2 v = roundi2(Field.Load(int3(b, 0)));
         const int2 q = clamp(p + v, int2(0, 0), size - 1);
         s += abs((CoarseA.Load(int3(p, 0)) - ma) - (CoarseB.Load(int3(q, 0)) * g + o - mb));

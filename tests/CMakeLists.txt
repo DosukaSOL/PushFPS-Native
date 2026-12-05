@@ -19,7 +19,7 @@ add_executable(CheckFrames integration/CheckFrames.cpp)
 if(MSVC)
     foreach(t TestGame11 TestGame12 CheckFrames)
         target_compile_options(${t} PRIVATE /utf-8 /W3)
-        target_compile_definitions(${t} PRIVATE NOMINMAX UNICODE _UNICODE)
+        target_compile_definitions(${t} PRIVATE NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
     endforeach()
 endif()
 
