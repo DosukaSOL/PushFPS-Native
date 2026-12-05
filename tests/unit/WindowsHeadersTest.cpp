@@ -2,6 +2,8 @@
 // Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 // The pure headers after <windows.h>, which turns words such as near, far and small into macros:
 // this only has to compile (it did not once, with a variable called `near`).
+// Every Windows source of PushFPS Native defines NOMINMAX (min and max as functions, not macros).
+#define NOMINMAX
 #include <windows.h>
 
 #include "../../src/core/AntiCheat.h"

@@ -503,10 +503,16 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     hdrWanted_ = s.enabled && s.hdr && displayHdr_ && encoding_ == 0;
     ctx_->Wait(readyFence_.Get(), f.ready);
 
-    const int m = s.enabled ? s.fgMultiplier : 1;
+    const int wanted = s.enabled ? s.fgMultiplier : 1;
+    if (wanted > 1) pacer_.realFrame(f.time);
+    // As many frames as the screen can show in one of the game's frames, up to the multiplier chosen:
+    // a game at 40 FPS on a 120 Hz screen gets three frames per frame even at 4X, and one running at
+    // the screen's own rate gets none made (each would only replace the next real one).
+    int m = wanted;
+    if (wanted > 1 && !test_ && refreshHz_ > 0 && pacer_.interval() > 0)
+        m = std::clamp(int(std::lround(pacer_.interval() * double(refreshHz_))), 1, wanted);
     const bool pair = m > 1 && held_ >= 0 && f.time - heldTime_ < FramePacer::kGap;
-    if (m > 1) {
-        pacer_.realFrame(f.time);
+    if (wanted > 1) {
         const int q = tsIndex_;
         if (!tsPending_[q]) {
             ctx_->Begin(tsDisjoint_[q].Get());
@@ -548,7 +554,8 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         info.fgMs = fgMs_;
         info.multiplier = pair ? m : 1;
         info.fgRunning = pair;
-        info.fgWhyNot = m > 1 && !pair ? "Starting: frames are made from the next pair on." : "";
+        info.fgWhyNot = wanted > 1 && m == 1 && held_ >= 0 ? "The game already runs as fast as the screen refreshes: no frames are needed in between."
+                        : wanted > 1 && !pair ? "Starting: frames are made from the next pair on." : "";
         info.displayHdr = displayHdr_;
         info.displayPeak = displayPeak_;
         info.refreshHz = refreshHz_;
@@ -576,7 +583,7 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         }
         if (vrr) waitUntil(base + pacer_.dueAfter(m, m));
         show(slots_[f.slot].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0);
-    } else if (m > 1) {
+    } else if (wanted > 1) {
         show(slots_[f.slot].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0);
     } else {
         show(slots_[f.slot].srv.Get(), s, overlay, std::min(f.sync, 4u), (f.flags & DXGI_PRESENT_ALLOW_TEARING) ? tear : 0);
@@ -584,7 +591,7 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     if (test_) test_->onRealShown();
 
     if (held_ >= 0 && held_ != f.slot) releaseSlot(held_);
-    if (m > 1) {
+    if (wanted > 1) {
         held_ = f.slot;
         heldTime_ = f.time;
         std::lock_guard<std::mutex> lock(mutex_);
