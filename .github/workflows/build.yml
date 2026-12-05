@@ -142,12 +142,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the game did not run with a chained dxgi.dll" }
           if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log" -Pattern "dxgi.chain.dll beside the game" -Quiet)) { throw "the chained mod was not loaded" }
           if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log" -Pattern "^\[.*\] swapchain:" -Quiet)) { throw "PushFPS Native did not take the swapchain with a chained mod" }
-          Write-Host "kept mod: $((Get-Item "$game\dxgi.chain.dll").VersionInfo.ProductName)"
+          $other = (Get-FileHash "$env:TESTS\OtherMod.dll").Hash
+          if ((Get-FileHash "$game\dxgi.chain.dll").Hash -ne $other) { throw "dxgi.chain.dll is not the other mod's file" }
           Run 0 @("--remove", "`"$game\TestGame11.exe`"")
           Get-ChildItem $game | Format-Table Name, Length | Out-String | Write-Host
-          $back = if (Test-Path "$game\dxgi.dll") { (Get-Item "$game\dxgi.dll").VersionInfo.ProductName } else { "(none)" }
-          Write-Host "after removal: dxgi.dll is '$back'"
-          if ($back -ne "Another dxgi mod (test)" -or (Test-Path "$game\dxgi.chain.dll")) { throw "the other dxgi.dll was not put back" }
+          if (-not (Test-Path "$game\dxgi.dll") -or (Get-FileHash "$game\dxgi.dll").Hash -ne $other -or (Test-Path "$game\dxgi.chain.dll")) { throw "the other dxgi.dll was not put back" }
           New-Item -ItemType Directory -Force "$game\BattlEye" | Out-Null
           Remove-Item "$game\dxgi.dll"
           Run 3 @("--install", "`"$game\TestGame11.exe`"")

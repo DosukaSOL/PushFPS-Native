@@ -198,17 +198,25 @@ Result install(const std::wstring& exe, const std::wstring& ourDll, bool keepOth
 Result remove(const std::wstring& exe, std::wstring& message) {
     const Scan s = scan(exe);
     const std::wstring folder = folderOf(exe);
+    const std::wstring leftover = folder + L"\\dxgi.pushfps-native-removed.tmp";
+    DeleteFileW(leftover.c_str());                 // from an earlier removal, if a scanner held it then
     if (s.dxgi == Scan::Dxgi::Ours) {
-        if (!DeleteFileW((folder + L"\\dxgi.dll").c_str())) {
+        // Renamed first: a file another program has open (a virus scanner, for a moment) can still be
+        // renamed, and its name is then free at once for the other mod's file to come back.
+        if (!MoveFileExW((folder + L"\\dxgi.dll").c_str(), leftover.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             const DWORD e = GetLastError();
             message = e == ERROR_SHARING_VIOLATION || e == ERROR_ACCESS_DENIED ? L"The game may be running, or the folder needs administrator rights." : L"dxgi.dll could not be removed.";
             return e == ERROR_ACCESS_DENIED ? Result::AccessDenied : Result::Failed;
         }
+        DeleteFileW(leftover.c_str());
     } else if (s.dxgi == Scan::Dxgi::Other) {
         message = L"The dxgi.dll beside this game is not PushFPS Native's; it was left alone.";
         return Result::Failed;
     }
-    if (s.chain && !exists(folder + L"\\dxgi.dll")) MoveFileExW((folder + L"\\dxgi.chain.dll").c_str(), (folder + L"\\dxgi.dll").c_str(), 0);
+    if (s.chain && !exists(folder + L"\\dxgi.dll") && !MoveFileExW((folder + L"\\dxgi.chain.dll").c_str(), (folder + L"\\dxgi.dll").c_str(), 0)) {
+        message = L"PushFPS Native was removed, but the other mod's file could not get its name back: rename dxgi.chain.dll to dxgi.dll.";
+        return Result::Failed;
+    }
     message = L"Removed. The game is exactly as it was.";
     return Result::Ok;
 }
