@@ -41,6 +41,7 @@ struct Status {
     int compareLength = 0;        // 0: until stopped
     std::string lastSaved;        // the file name of the last file finished
     std::string note;             // the last thing worth knowing (no game sound, a file that failed)
+    unsigned notes = 0;           // how many notes there have been (the same words twice are two)
     unsigned dropped = 0;         // frames left out because the encoder fell behind
 };
 
@@ -107,6 +108,7 @@ private:
     bool available_ = true;
     std::string unavailable_;
     std::wstring testFolder_;
+    std::string testFaults_;         // test mode: what is to go wrong while files are finished
     double pieceSeconds_ = 10.0;
 };
 

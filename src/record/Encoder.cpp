@@ -290,6 +290,7 @@ bool Encoder::join(const std::vector<std::wstring>& parts, const std::vector<int
     std::map<DWORD, DWORD> streamOf;      // the parts' stream numbers -> the output's
     size_t streams = 0;
     int64_t written = 0;
+    int64_t first = 0;                    // the first part that could be read starts the file (parts before it left out)
     for (size_t p = 0; p < parts.size(); ++p) {
         ComPtr<IMFSourceReader> r;
         if (FAILED(m.createSourceReader(parts[p].c_str(), nullptr, &r))) { PFN_LOG("replay: a piece could not be read; left out"); continue; }
@@ -304,18 +305,19 @@ bool Encoder::join(const std::vector<std::wstring>& parts, const std::vector<int
             ComPtr<IMFAttributes> a;
             m.createAttributes(&a, 1);
             a->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
-            if (FAILED(m.createSinkWriter(out.c_str(), nullptr, a.Get(), &w))) { why = "the replay file could not be made"; return false; }
+            if (FAILED(m.createSinkWriter(out.c_str(), nullptr, a.Get(), &w))) { why = "the file could not be created"; return false; }
             for (DWORD i = 0; i < count; ++i) {
                 ComPtr<IMFMediaType> t;
                 DWORD o = 0;
                 if (FAILED(r->GetNativeMediaType(i, 0, &t)) || FAILED(w->AddStream(t.Get(), &o)) || FAILED(w->SetInputMediaType(o, t.Get(), nullptr))) {
-                    why = "a stream of the replay could not be copied";
+                    why = "one of its streams could not be copied";
                     return false;
                 }
                 streamOf[i] = o;
             }
             streams = count;
-            if (FAILED(w->BeginWriting())) { why = "the replay file could not be written"; return false; }
+            first = offsets[p];
+            if (FAILED(w->BeginWriting())) { why = "the file could not be started"; return false; }
         } else if (count != streams) {
             PFN_LOG("replay: a piece has other streams; left out");
             continue;
@@ -339,13 +341,68 @@ bool Encoder::join(const std::vector<std::wstring>& parts, const std::vector<int
             if (!s) continue;
             auto it = streamOf.find(index);
             if (it == streamOf.end()) continue;
-            s->SetSampleTime(ts + offsets[p]);
-            if (SUCCEEDED(w->WriteSample(it->second, s.Get()))) ++written;
+            s->SetSampleTime(ts + offsets[p] - first);
+            // A sample that cannot be written is the end of this file: one with a hole in it is not a copy.
+            const HRESULT hr = w->WriteSample(it->second, s.Get());
+            if (FAILED(hr)) {
+                PFN_LOG("recording: a sample could not be written (0x%08lx)", static_cast<unsigned long>(hr));
+                why = "it could not be written (is the disk full?)";
+                return false;
+            }
+            ++written;
         }
     }
-    if (!w || written == 0) { why = "nothing could be read from the replay's pieces"; return false; }
-    if (FAILED(w->Finalize())) { why = "the replay file could not be finished"; return false; }
+    if (!w || written == 0) { why = "nothing could be read from what was written"; return false; }
+    const HRESULT hr = w->Finalize();
+    if (FAILED(hr)) {
+        PFN_LOG("recording: the file could not be finished (0x%08lx)", static_cast<unsigned long>(hr));
+        why = "the file could not be finished (is the disk full?)";
+        return false;
+    }
     return true;
+}
+
+bool Encoder::plays(const std::wstring& path, std::string& why) {
+    if (!mediaFoundation(why)) return false;
+    Mf& m = mf();
+    ComPtr<IMFSourceReader> r;
+    const HRESULT open = m.createSourceReader(path.c_str(), nullptr, &r);
+    if (FAILED(open)) {
+        PFN_LOG("recording: a file does not open (0x%08lx)", static_cast<unsigned long>(open));
+        why = "Windows cannot open it as a video";
+        return false;
+    }
+    // Its picture's stream.
+    DWORD video = 0;
+    bool found = false;
+    for (DWORD i = 0; i < 16 && !found; ++i) {
+        ComPtr<IMFMediaType> t;
+        GUID major{};
+        if (FAILED(r->GetNativeMediaType(i, 0, &t))) break;
+        if (SUCCEEDED(t->GetGUID(MF_MT_MAJOR_TYPE, &major)) && major == MFMediaType_Video) {
+            video = i;
+            found = true;
+        }
+    }
+    if (!found) { why = "it has no picture"; return false; }
+    r->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+    r->SetStreamSelection(video, TRUE);
+    // Its first frame, as it is stored.
+    for (int tries = 0; tries < 16; ++tries) {
+        DWORD index = 0, flags = 0;
+        LONGLONG ts = 0;
+        ComPtr<IMFSample> s;
+        const HRESULT hr = r->ReadSample(video, 0, &index, &flags, &ts, &s);
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) {
+            PFN_LOG("recording: a file's first frame cannot be read (0x%08lx)", static_cast<unsigned long>(hr));
+            why = "its first frame cannot be read";
+            return false;
+        }
+        if (s) return true;
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+    }
+    why = "it holds no frame";
+    return false;
 }
 
 }  // namespace pfn::rec

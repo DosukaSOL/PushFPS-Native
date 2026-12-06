@@ -186,7 +186,9 @@ as you see it, made frames, sharpening and colour included, never the menu.
 - **Instant replay** records all the time into short pieces on your drive (in PushFPS Native's own
   folder) and joins the newest into one video when you save. Turning it off deletes the pieces.
 - A recording is written so that it stays playable even if the game crashes, and is made a standard MP4
-  when it stops.
+  when it stops. "Saved" is only said of a file that is there and opens; when a step fails, what was
+  recorded is kept and the game tells you its name and why ([how a file is finished](docs/RECORDING.md)).
+  A file is never written over: a name that is taken gets "(2)".
 - Encoding uses Windows' Media Foundation: your graphics card's encoder where Windows offers one, else
   Windows' own. Windows "N" editions need the Media Feature Pack for it.
 - Videos are SDR, also of a game played in HDR. When a game changes its resolution, a recording goes on in a

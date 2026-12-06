@@ -45,9 +45,13 @@ public:
     int64_t lastVideoTime() const { return lastVideo_; }
     unsigned framesWritten() const { return frames_; }
 
-    // Joins finished files of the same kind into one, without encoding again (the instant replay):
-    // each file's samples are moved by `offsets[i]` (100 ns).
+    // Joins finished files of the same kind into one, without encoding again (the instant replay; one
+    // file alone becomes a standard MP4): each file's samples are moved by `offsets[i]` (100 ns). `out`
+    // must be a name nothing has (a file there would be replaced). When it fails, part of `out` may be
+    // left behind: the caller takes it away.
     static bool join(const std::vector<std::wstring>& parts, const std::vector<int64_t>& offsets, const std::wstring& out, std::string& why);
+    // Whether a finished file opens as a video and its first frame can be read (nothing is decoded).
+    static bool plays(const std::wstring& path, std::string& why);
 
 private:
     bool openWith(const std::wstring& path, const Video& v, int soundTracks, bool hevc, bool hardware, std::string& why);

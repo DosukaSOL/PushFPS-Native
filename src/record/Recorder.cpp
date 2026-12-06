@@ -13,6 +13,7 @@
 #include "../core/Paths.h"
 #include "Encoder.h"
 #include "Labels.h"
+#include "RecordFinish.h"
 #include "RecordPlan.h"
 #include "SoundCapture.h"
 #include "rec_compose_cs.h"
@@ -62,12 +63,44 @@ std::wstring datedName(const char* kind) {
     return paths::widen(fileName(kind, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, gameName()));
 }
 
-// A name not taken yet in `folder` (two files in the same second get " (2)").
+// The recordings folder as the steps in RecordFinish.h need it. A rename never replaces a file.
+struct DiskFs : FinishFs {
+    bool failMoves = false;          // test mode: a folder that lets nothing be renamed
+    bool exists(const std::wstring& p) override { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+    unsigned long long size(const std::wstring& p) override {
+        WIN32_FILE_ATTRIBUTE_DATA fa{};
+        if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fa)) return 0;
+        return (static_cast<unsigned long long>(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow;
+    }
+    bool moveNew(const std::wstring& from, const std::wstring& to) override { return !failMoves && MoveFileExW(from.c_str(), to.c_str(), 0) != 0; }
+    bool remove(const std::wstring& p) override { return DeleteFileW(p.c_str()) != 0; }
+    bool plays(const std::wstring& p, std::string& why) override { return Encoder::plays(p, why); }
+};
+
+// A name in `folder` that neither a file nor a recording in progress has (two files in the same second
+// get " (2)"). Empty when a hundred of them are taken.
 std::wstring freePath(const std::wstring& folder, const std::wstring& name) {
-    std::wstring p = folder + L"\\" + name;
-    for (int k = 2; GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES && k < 100; ++k)
-        p = folder + L"\\" + withoutMp4(name) + L" (" + std::to_wstring(k) + L").mp4";
-    return p;
+    DiskFs fs;
+    return freeStart(fs, folder + L"\\" + name);
+}
+
+// Test mode only (PUSHFPS_NATIVE_TEST_RECORD_FAULT, a list): what goes wrong while a file is finished.
+struct Faults {
+    bool standard = false;      // the standard MP4 fails half way, leaving half a file (a full disk)
+    bool damaged = false;       // the standard MP4 is "made" and does not open
+    bool rename = false;        // nothing can be renamed
+    bool close = false;         // the encoder reports that it could not finish the file
+    bool taken = false;         // another program's file appears under the recording's name while it records
+    bool piece = false;         // the replay's first piece is damaged before the save
+};
+
+void cutShort(const std::wstring& path, unsigned long long keep) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER at{};
+    at.QuadPart = LONGLONG(keep);
+    if (SetFilePointerEx(f, at, nullptr, FILE_BEGIN)) SetEndOfFile(f);
+    CloseHandle(f);
 }
 
 bool processAlive(DWORD pid) {
@@ -123,10 +156,11 @@ public:
     struct Shared {
         std::mutex mutex;
         std::string lastSaved, note;
+        unsigned notes = 0;                 // counts every note, so the same words twice are two notes
         double replaySeconds = 0;
     };
 
-    Writer(ComPtr<ID3D11DeviceContext> ctx) : ctx_(std::move(ctx)) {
+    Writer(ComPtr<ID3D11DeviceContext> ctx, const Faults& faults) : ctx_(std::move(ctx)), faults_(faults) {
         shared_ = std::make_shared<Shared>();
         files_ = std::thread([this] { fileMain(); });
         thread_ = std::thread([this] { main(); });
@@ -167,10 +201,33 @@ public:
         PFN_LOG("recording: %s", n.c_str());
         std::lock_guard<std::mutex> lock(shared_->mutex);
         shared_->note = n;
+        ++shared_->notes;
     }
     void saved(const std::wstring& path) {
         std::lock_guard<std::mutex> lock(shared_->mutex);
         shared_->lastSaved = paths::narrow(baseName(path));
+    }
+    // What became of a file, told as it is: "saved" only of one that is there and opens (RecordFinish.h),
+    // and anything else with the name the file has now and the reason.
+    void report(const Finished& r, const char* what) {
+        const std::string name = paths::narrow(baseName(r.path));
+        switch (r.kind) {
+        case Finished::Kind::Standard:
+            saved(r.path);
+            PFN_LOG("%s: saved %s", what, name.c_str());
+            break;
+        case Finished::Kind::AsWritten:
+            saved(r.path);
+            note(std::string("the ") + what + " is saved as it was written (a fragmented MP4: players open it, some editors do not), because " +
+                 (r.why.empty() ? std::string("it could not be made a standard MP4") : r.why) + ": " + name);
+            break;
+        case Finished::Kind::Unfinished:
+            note(std::string("the ") + what + " was not saved: " + r.why + ". The file is " + name);
+            break;
+        default:
+            note(std::string("the ") + what + " was not saved: " + r.why);
+            break;
+        }
     }
 
     // ---- On the writer thread (posted).
@@ -191,7 +248,7 @@ public:
         o->target = std::move(target);
         o->start = start;
         o->final = final;
-        o->file = kind == kPiece ? final : withoutMp4(final) + L" (recording).mp4";
+        o->file = kind == kPiece ? final : writingName(final);
         int tracks = 0;
         if (game && sound(game_, SoundCapture::Source::Game, start)) o->gameTrack = tracks++;
         if (mic && sound(mic_, SoundCapture::Source::Microphone, start)) o->micTrack = tracks++;
@@ -434,27 +491,30 @@ private:
             if (replay_.saveWanted) startSave();
             return;
         }
-        postFile([enc, file, final, self] {
-            const bool ok = enc && enc->close();
-            if (!ok) {
-                DeleteFileW(file.c_str());
-                self->note("the recording could not be finished");
-                return;
-            }
-            // A standard MP4 (every editor reads it); the fragmented one is kept if that fails, and when the
-            // game is closing with a large recording (copying it would hold the game open for long).
-            std::string why = "the game is closing";
-            WIN32_FILE_ATTRIBUTE_DATA fa{};
-            const bool large = GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &fa) && (fa.nFileSizeHigh > 0 || fa.nFileSizeLow > 512u * 1024 * 1024);
-            if (!(self->shuttingDown_.load() && large) && Encoder::join({file}, {0}, final, why)) {
-                DeleteFileW(file.c_str());
-            } else {
-                PFN_LOG("recording: kept as fragmented MP4 (%s)", why.c_str());
-                DeleteFileW(final.c_str());
-                MoveFileW(file.c_str(), final.c_str());
-            }
-            self->saved(final);
-            PFN_LOG("recording: saved %ls", baseName(final).c_str());
+        postFile([enc, file, final, self, kind] {
+            const Faults faults = self->faults_;
+            const unsigned frames = enc ? enc->framesWritten() : 0;
+            bool closed = enc && enc->close();
+            if (faults.close) closed = false;
+            DiskFs fs;
+            fs.failMoves = faults.rename;
+            if (faults.taken && !fs.exists(final)) paths::writeFileAtomically(final, "another program's file, under the name this recording wanted\n");
+            // A standard MP4 (every editor reads it) is made from what the encoder wrote, opened, and only
+            // then given the recording's name; the fragmented file goes only after that. It is what is kept
+            // when any of that fails, and when the game is closing with a large recording (copying it would
+            // hold the game open for long). Every step and what it does when it fails: RecordFinish.h.
+            const bool standardWanted = !(self->shuttingDown_.load() && fs.size(file) > 512ull * 1024 * 1024);
+            const Finished r = finishRecording(fs, file, final, frames, closed, standardWanted, [&](const std::wstring& to, std::string& why) {
+                const bool ok = Encoder::join({file}, {0}, to, why);
+                if (ok && faults.standard) {
+                    cutShort(to, fs.size(to) / 2);
+                    why = "made to fail by the test";
+                    return false;
+                }
+                if (ok && faults.damaged) cutShort(to, 1000);
+                return ok;
+            });
+            self->report(r, kind == kCompare ? "comparison clip" : "recording");
         });
     }
 
@@ -474,14 +534,25 @@ private:
         const std::wstring out = replay_.savePath;
         Writer* self = this;
         postFile([parts, offsets, out, self] {
-            std::string why;
-            if (Encoder::join(parts, offsets, out, why)) {
-                self->saved(out);
-                PFN_LOG("replay: saved %ls (%zu pieces)", baseName(out).c_str(), parts.size());
-            } else {
-                DeleteFileW(out.c_str());
-                self->note("the replay could not be saved: " + why);
-            }
+            const Faults faults = self->faults_;
+            DiskFs fs;
+            fs.failMoves = faults.rename;
+            PFN_LOG("replay: joining %zu pieces", parts.size());
+            if (faults.piece) cutShort(parts[0], 64);
+            if (faults.taken && !fs.exists(out)) paths::writeFileAtomically(out, "another program's file, under the name this replay wanted\n");
+            // Made under a working name, opened, then given its name: never over a file that is there. The
+            // pieces it is made from are not touched, so a save that fails can be asked for again.
+            const Finished r = finishMade(fs, out, [&](const std::wstring& to, std::string& why) {
+                const bool ok = Encoder::join(parts, offsets, to, why);
+                if (ok && faults.standard) {
+                    cutShort(to, fs.size(to) / 2);
+                    why = "made to fail by the test";
+                    return false;
+                }
+                if (ok && faults.damaged) cutShort(to, 1000);
+                return ok;
+            });
+            self->report(r, "replay");
         });
     }
 
@@ -508,6 +579,7 @@ private:
     std::condition_variable cv_, fileCv_;
     std::deque<std::function<void()>> queue_, fileQueue_;
     bool quit_ = false, fileQuit_ = false;
+    const Faults faults_;                  // test mode only; all false otherwise
     bool quitting_ = false;                // set by the last job: everything before it is done
     std::atomic<bool> shuttingDown_{false};
     std::vector<std::unique_ptr<Output>> outputs_;
@@ -560,6 +632,10 @@ Recorder::~Recorder() {
 void Recorder::setTest(const std::wstring& folder, double pieceSeconds) {
     testFolder_ = folder;
     pieceSeconds_ = std::max(pieceSeconds, 0.2);
+    // What is to go wrong while files are finished (the engine calls this only in test mode).
+    wchar_t list[128] = {};
+    const DWORD n = GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_RECORD_FAULT", list, 128);
+    testFaults_ = n > 0 && n < 128 ? paths::narrow(list) : std::string();
 }
 
 std::wstring Recorder::folder() const {
@@ -803,7 +879,18 @@ std::string Recorder::startOf() {
     }
     if (!available_) return "Recording is not available: " + unavailable_;
     if (gameW_ < 16 || gameH_ < 16) return "Nothing to record yet";
-    if (!writer_) writer_ = std::make_unique<Writer>(ctx_);
+    if (!writer_) {
+        Faults faults;
+        auto has = [&](const char* word) { return ("," + testFaults_ + ",").find(std::string(",") + word + ",") != std::string::npos; };
+        faults.standard = has("standard");
+        faults.damaged = has("damaged");
+        faults.rename = has("rename");
+        faults.close = has("close");
+        faults.taken = has("taken");
+        faults.piece = has("piece");
+        if (!testFaults_.empty()) PFN_LOG("recording: test faults: %s", testFaults_.c_str());
+        writer_ = std::make_unique<Writer>(ctx_, faults);
+    }
     if (!protectedDevice_) {
         // The writer thread maps the copies: the engine's device takes its own lock from now on.
         ComPtr<ID3D11Multithread> mt;
@@ -879,6 +966,7 @@ std::string Recorder::act(Action a) {
             main_ = fresh;
         }
         const std::wstring final = freePath(folder(), datedName(""));
+        if (final.empty()) return "Recording could not start (no file name is free in the recordings folder)";
         auto target = main_;
         const bool game = settings_.recordGameSound, mic = settings_.recordMic;
         Writer* w = writer_.get();
@@ -908,6 +996,11 @@ std::string Recorder::act(Action a) {
         compare_->start = now;
         const char* kinds[] = {"comparison", "comparison side by side", "comparison vertical", "comparison reveal"};
         const std::wstring final = freePath(folder(), datedName(kinds[std::clamp(settings_.compareLayout, 0, 3)]));
+        if (final.empty()) {
+            compare_.reset();
+            original_ = Picture{};
+            return "The comparison clip could not start (no file name is free in the recordings folder)";
+        }
         auto target = compare_;
         const bool game = settings_.recordGameSound;
         Writer* w = writer_.get();
@@ -924,6 +1017,7 @@ std::string Recorder::act(Action a) {
     case Action::SaveReplay: {
         if (!replay_ || !writer_) return available_ ? "Instant replay is off (turn it on in the menu's Recording tab)" : "Recording is not available: " + unavailable_;
         const std::wstring out = freePath(folder(), datedName("replay"));
+        if (out.empty()) return "The replay could not be saved (no file name is free in the recordings folder)";
         Writer* w = writer_.get();
         writer_->post([w, out] { w->saveReplay(out); });
         return "Saving the replay";
@@ -956,6 +1050,7 @@ Status Recorder::status() const {
         std::lock_guard<std::mutex> lock(sh->mutex);
         s.lastSaved = sh->lastSaved;
         s.note = sh->note;
+        s.notes = sh->notes;
         s.replaySeconds = sh->replaySeconds;
     }
     return s;

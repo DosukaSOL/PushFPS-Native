@@ -73,7 +73,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -402,6 +402,117 @@ jobs:
           }
           foreach ($v in @("DIR", "FG", "RECORD", "COMPARE_LAYOUT", "REPLAY", "PIECE")) { Remove-Item "Env:PUSHFPS_NATIVE_TEST_$v" -ErrorAction SilentlyContinue }
           if ($failed) { throw "$failed recording checks failed" }
+
+      - name: A recording is called saved only when it is there and opens (finishing a file, broken at each step)
+        shell: pwsh
+        run: |
+          . .\tests\ci\Native.ps1
+          Install-Native "$env:TESTS\TestGame11.exe"
+          $log = "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log"
+          $planted = "another program's file"
+          $failed = 0
+          function Fail([string]$what) { Write-Host "::error::$what"; $script:failed++ }
+          function Plays([string]$file, [string]$kind) {
+            # (Everything a function writes is its answer: the checker's lines go to the screen, not into it.)
+            & "$env:TESTS\CheckRecording.exe" $file $kind 320 184 | Select-String "FAIL|frames," | Out-Host
+            return $LASTEXITCODE -eq 0
+          }
+          # One run of the test game with something made to go wrong while its file is finished.
+          function Record([string]$fault, [string]$script, [int]$frames, [int]$replay) {
+            $dir = "$env:RUNNER_TEMP\recfault-$fault-$replay"
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+            $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+            $env:PUSHFPS_NATIVE_TEST_FG = "2"
+            $env:PUSHFPS_NATIVE_TEST_RECORD = $script
+            $env:PUSHFPS_NATIVE_TEST_REPLAY = "$replay"
+            $env:PUSHFPS_NATIVE_TEST_PIECE = "0.5"
+            $env:PUSHFPS_NATIVE_TEST_RECORD_FAULT = $fault
+            Write-Host "=== $fault ($script, replay $replay)"
+            & "$env:TESTS\TestGame11.exe" --frames $frames --no-resize | Out-Host
+            if ($LASTEXITCODE -ne 0) { Fail "${fault}: the test game failed" }
+            Get-Content $log -ErrorAction SilentlyContinue | Select-String "record|replay" | Out-Host
+            Get-ChildItem $dir -Filter *.mp4 | Format-Table Name, Length | Out-Host
+            return $dir
+          }
+          function Names([string]$dir) { @(Get-ChildItem $dir -Filter *.mp4 | ForEach-Object Name) }
+          function Said([string]$pattern) { [bool](Select-String -Path $log -Pattern $pattern -Quiet) }
+
+          # The standard MP4 fails half way (as on a full disk): its half is taken away, the recording is saved as
+          # the encoder wrote it, under its own name, and it plays.
+          $d = Record "standard" "R3" 60 0
+          $n = @(Names $d)
+          if ($n.Count -ne 1 -or $n[0] -notmatch "TestGame11\.mp4$") { Fail "standard: the folder holds: $($n -join ', ')" }
+          elseif (-not (Plays "$d\$($n[0])" "record")) { Fail "standard: the file kept does not play" }
+          if (-not (Said "recording is saved as it was written .* because made to fail by the test")) { Fail "standard: the log does not say how it was saved, and why" }
+          if (Said "recording: saved ") { Fail "standard: called a standard MP4" }
+
+          # The standard MP4 is made without an error and is damaged: found by opening it, with Windows' own reader.
+          $d = Record "damaged" "R3" 60 0
+          $n = @(Names $d)
+          if ($n.Count -ne 1 -or $n[0] -notmatch "TestGame11\.mp4$") { Fail "damaged: the folder holds: $($n -join ', ')" }
+          elseif (-not (Plays "$d\$($n[0])" "record")) { Fail "damaged: the file kept does not play" }
+          if (-not (Said "recording is saved as it was written")) { Fail "damaged: a damaged standard file was not noticed" }
+          if (Said "recording: saved ") { Fail "damaged: a damaged file was called saved" }
+
+          # Nothing can be renamed: the standard MP4 is there under its working name, and that is the name told.
+          $d = Record "rename" "R3" 60 0
+          $n = @(Names $d)
+          if ($n.Count -ne 1 -or $n[0] -notmatch "TestGame11 \(finishing\)\.mp4$") { Fail "rename: the folder holds: $($n -join ', ')" }
+          elseif (-not (Plays "$d\$($n[0])" "record")) { Fail "rename: the file does not play" }
+          if (-not (Said "recording: saved .*TestGame11 \(finishing\)\.mp4")) { Fail "rename: the log does not name the file as it is" }
+
+          # The encoder says it could not finish the file: nothing is called saved, and what it wrote is kept.
+          $d = Record "close" "R3" 60 0
+          $n = @(Names $d)
+          if ($n.Count -ne 1 -or $n[0] -notmatch "TestGame11 \(unfinished\)\.mp4$") { Fail "close: the folder holds: $($n -join ', ')" }
+          if (Said "recording: saved |is saved as it was written") { Fail "close: a file the encoder could not finish was called saved" }
+          if (-not (Said "recording was not saved: the recording could not be finished.*The file is .*\(unfinished\)\.mp4")) { Fail "close: the log does not say what was kept, and where" }
+
+          # Another program's file appears under the recording's name while it records: it is not touched, and the
+          # recording gets the next name.
+          $d = Record "taken" "R3" 60 0
+          $n = @(Names $d)
+          $other = $n | Where-Object { $_ -match "TestGame11\.mp4$" }
+          $ours = $n | Where-Object { $_ -match "TestGame11 \(2\)\.mp4$" }
+          if ($n.Count -ne 2 -or -not $other -or -not $ours) { Fail "taken: the folder holds: $($n -join ', ')" }
+          else {
+            if ((Get-Content "$d\$other" -Raw) -notmatch $planted) { Fail "taken: the other program's file was changed" }
+            if (-not (Plays "$d\$ours" "record")) { Fail "taken: the recording does not play" }
+          }
+
+          # A comparison clip goes the same way.
+          $d = Record "standard" "C3" 40 0
+          $n = @(Names $d)
+          if ($n.Count -ne 1 -or $n[0] -notmatch "comparison\.mp4$") { Fail "a clip, standard: the folder holds: $($n -join ', ')" }
+          elseif (-not (Plays "$d\$($n[0])" "split")) { Fail "a clip, standard: the file kept does not play" }
+          if (-not (Said "comparison clip is saved as it was written")) { Fail "a clip, standard: the log does not say how it was saved" }
+
+          # The replay. Its first piece damaged: left out, the rest saved and playing.
+          $d = Record "piece" "S110" 130 1
+          $n = @(Names $d)
+          if ($n.Count -ne 1 -or $n[0] -notmatch "replay\.mp4$") { Fail "piece: the folder holds: $($n -join ', ')" }
+          elseif (-not (Plays "$d\$($n[0])" "replay")) { Fail "piece: the replay does not play" }
+          if (-not (Said "a piece could not be read; left out")) { Fail "piece: the damaged piece was not left out" }
+          # The join fails half way: nothing is called saved and nothing half-made stays.
+          $d = Record "standard" "S110" 130 1
+          $n = @(Names $d)
+          if ($n.Count -ne 0) { Fail "a replay, standard: the folder holds: $($n -join ', ')" }
+          if (-not (Said "replay was not saved: made to fail by the test")) { Fail "a replay, standard: the log does not say it was not saved" }
+          if (Said "replay: saved ") { Fail "a replay, standard: called saved" }
+          # A file under the replay's name: not touched.
+          $d = Record "taken" "S110" 130 1
+          $n = @(Names $d)
+          $other = $n | Where-Object { $_ -match "replay\.mp4$" }
+          $ours = $n | Where-Object { $_ -match "replay \(2\)\.mp4$" }
+          if ($n.Count -ne 2 -or -not $other -or -not $ours) { Fail "a replay, taken: the folder holds: $($n -join ', ')" }
+          else {
+            if ((Get-Content "$d\$other" -Raw) -notmatch $planted) { Fail "a replay, taken: the other program's file was changed" }
+            if (-not (Plays "$d\$ours" "replay")) { Fail "a replay, taken: the replay does not play" }
+          }
+
+          foreach ($v in @("DIR", "FG", "RECORD", "REPLAY", "PIECE", "RECORD_FAULT")) { Remove-Item "Env:PUSHFPS_NATIVE_TEST_$v" -ErrorAction SilentlyContinue }
+          if ($failed) { throw "$failed checks of finishing a recording failed" }
+          exit 0
 
       - name: Older games and other libraries through PushFPS Native (WARP, Mesa's software Vulkan)
         shell: pwsh

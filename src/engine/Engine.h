@@ -226,6 +226,7 @@ private:
     std::unique_ptr<rec::Recorder> recorder_;
     std::unique_ptr<enhance::Enhancer> enhancer_;     // AI picture enhancement; null where it cannot exist (32-bit)
     std::string lastSaved_;
+    unsigned recordNotes_ = 0;       // how many of the recorder's notes have been shown
     int realFrames_ = 0;
     std::unique_ptr<TestDump> test_;
     HWND hwnd_ = nullptr;

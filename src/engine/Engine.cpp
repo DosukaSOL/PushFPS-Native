@@ -1220,6 +1220,11 @@ void Engine::process(const Frame& f, const Settings& sIn) {
             lastSaved_ = st.lastSaved;
             if (overlay_) overlay_->toast("Saved: " + st.lastSaved, 4000);
         }
+        // A file that was not saved, or not as asked, is told where the player looks, not only in the menu.
+        if (st.notes != recordNotes_) {
+            recordNotes_ = st.notes;
+            if (overlay_ && !st.note.empty()) overlay_->toast("Recording: " + st.note, 8000);
+        }
     }
 
     const bool vrr = s.pacing == 1;
