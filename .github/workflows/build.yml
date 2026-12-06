@@ -223,8 +223,8 @@ jobs:
           $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
           # Each run in a folder of its own: the game, and PushFPS Native's DLL under the name it loads.
           $runs = @(
-            @{ arch = "x64"; game = "TestGame10"; as = "dxgi"; args = @(); fg = 2; extra = @(); log = "swapchain: Direct3D 10" },
-            @{ arch = "x86"; game = "TestGame10"; as = "dxgi"; args = @("--bgra"); fg = 3; extra = @("--bgra"); log = "swapchain: Direct3D 10" },
+            @{ arch = "x64"; game = "TestGame10"; as = "dxgi"; args = @("--hardware"); fg = 2; extra = @(); log = "swapchain: Direct3D 10" },
+            @{ arch = "x86"; game = "TestGame10"; as = "dxgi"; args = @("--bgra", "--hardware"); fg = 3; extra = @("--bgra"); log = "swapchain: Direct3D 10" },
             @{ arch = "x86"; game = "TestGame11"; as = "dxgi"; args = @(); fg = 2; extra = @(); log = "swapchain: Direct3D 11" },
             @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @(); fg = 2; extra = @("--bgra"); log = "Direct3D 9 device:" },
             @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @("--ex"); fg = 3; extra = @("--bgra"); log = "Direct3D 9 device:" },
@@ -256,6 +256,19 @@ jobs:
             & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
             if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $name"; $failed++ }
           }
+          # A Direct3D 10 device on WARP itself cannot open the engine's shared frames: the game must then get
+          # its own swapchain and run untouched.
+          $folder = "$env:RUNNER_TEMP\api-TestGame10-warp"
+          New-Item -ItemType Directory -Force $folder | Out-Null
+          Copy-Item "build\tests\Release\TestGame10.exe" $folder
+          Copy-Item "build\Release\pushfps-native.dll" "$folder\dxgi.dll"
+          Write-Host "=== TestGame10 (x64) on WARP itself: handed back untouched"
+          Remove-Item "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
+          & "$folder\TestGame10.exe" --frames 20
+          $code = $LASTEXITCODE
+          Get-Content "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
+          if ($code -ne 0) { Write-Host "::error::the Direct3D 10 game on WARP failed"; $failed++ }
+          elseif (-not (Select-String -Path "$logs\TestGame10.exe.log" -Pattern "swapchain: Direct3D 10", "The game gets its own swapchain" -SimpleMatch -Quiet)) { Write-Host "::error::no log of the Direct3D 10 game on WARP"; $failed++ }
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           if ($failed) { throw "$failed runs failed" }
 

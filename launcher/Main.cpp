@@ -2,8 +2,8 @@
 // Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 //
 // The PushFPS Native app: the games PushFPS Native is installed in, their settings, and the safety
-// notice. It never runs a game, never reads a game's memory and never connects to the internet; its
-// links open in the browser. From a command line (for scripts and tests):
+// notice. It never runs a game and never reads a game's memory; its only connection is its own signed
+// update (Update.h), and its links open in the browser. From a command line (for scripts and tests):
 //   "PushFPS Native.exe" --check <game.exe>      what it finds (exit 0 fine, 3 blocked, 4 not an x64 or
 //                                                 x86 program, 7 a program of the other architecture beside
 //                                                 it that loads the same library, 8 online play too)
@@ -12,6 +12,9 @@
 //       --as: dxgi.dll, d3d9.dll, d3d8.dll, opengl32.dll or vulkan-1.dll instead of the one read from the game
 //   "PushFPS Native.exe" --check <game.exe> --json  the same, as one line of JSON (for PushFPS's Native mode)
 //   "PushFPS Native.exe" --remove <game.exe>
+//   "PushFPS Native.exe" --install-app [--no-start]   installs the app for this Windows account
+//   "PushFPS Native.exe" --uninstall-app [--quiet]    removes it (Windows' list of apps runs this)
+//   "PushFPS Native.exe" --verify-signature <file> <file.sig>   checks a release's signature with the app's key
 #include <windows.h>
 #include <commdlg.h>
 #include <d3d11.h>

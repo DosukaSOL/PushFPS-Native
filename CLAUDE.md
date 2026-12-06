@@ -97,6 +97,13 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
 - fxc runs with `/WX`: an integer division in a shader is a warning, so an error, and so is a
   function whose paths return early in a way fxc cannot follow (X4000): one return per path. `line`,
   `point` and `triangle` are HLSL keywords, never names.
+- A texture still bound as a render target reads as black through a shader resource view (Direct3D
+  replaces the view with nothing): let go of the targets before reading what was drawn. The recorder's first
+  clips were black on every other frame.
+- Direct3D 9 (not 9Ex) resets only once every default-pool object is gone, PushFPS Native's own event query
+  included: release it before Reset, make it again after.
+- A 32-bit test game computes its scene with the 32-bit runtime's float functions, a step off the 64-bit
+  checker's in a few pixels: CheckFrames matches frames within 3/255.
 - Gather returns (x0,y1), (x1,y1), (x1,y0), (x0,y0) in x, y, z, w; it is taken at the four texels' shared
   corner so the hardware picks exactly them.
 

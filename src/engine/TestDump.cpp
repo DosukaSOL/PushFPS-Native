@@ -86,13 +86,15 @@ std::vector<int> TestDump::recordActions(int realFrame) const {
     return a;
 }
 
+// Written whole or not at all: the game may close while a pair is being written.
 void TestDump::write(const std::wstring& name, const void* data, size_t bytes) {
-    const std::wstring path = dir_ + L"\\" + name;
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const std::wstring path = dir_ + L"\\" + name, part = path + L".part";
+    HANDLE f = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
     DWORD w = 0;
-    WriteFile(f, data, DWORD(bytes), &w, nullptr);
+    const bool ok = WriteFile(f, data, DWORD(bytes), &w, nullptr) && w == bytes;
     CloseHandle(f);
+    if (!ok || !MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileW(part.c_str());
 }
 
 void TestDump::dumpTexture(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const wchar_t* prefix, int index) {
@@ -121,7 +123,6 @@ void TestDump::onGenerated(ID3D11DeviceContext* ctx, ComPtr<ID3D11Texture2D>* fr
     ++pairs_;
     if (pairs_ > 64) return;
     dumpTexture(ctx, realA, L"realA", pairs_);
-    dumpTexture(ctx, realB, L"realB", pairs_);
     if (depthMode && depthA && depthB) {
         dumpDepth(ctx, depthA, L"depthA", pairs_, depthMode);
         dumpDepth(ctx, depthB, L"depthB", pairs_, depthMode);
@@ -165,6 +166,7 @@ void TestDump::onGenerated(ID3D11DeviceContext* ctx, ComPtr<ID3D11Texture2D>* fr
             }
         }
     }
+    dumpTexture(ctx, realB, L"realB", pairs_);     // last: the checker finds a pair by this file
 }
 
 // A depth twin as 32-bit floats (the values the shaders read), named with its convention.
