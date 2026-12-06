@@ -356,6 +356,9 @@ jobs:
           $ready = @("the game's copy of a frame did not finish", "1 copy not finished")
           $free = @("the last reading of a frame texture was not finished in time", "a frame texture that had been set aside is in use again", "1 textures taken back into use")
           $lost = @("the graphics device is gone", "device gone")
+          # A game that ends without releasing its device (the Direct3D 9 and Vulkan test games, told that the
+          # device is gone, do) never reaches the session's last line: the line written at the moment is enough.
+          $lostAtOnce = @("the graphics device is gone")
           $throw = @("presenter stopped by exception 0xe0504e01")
           $twice = @("presenter stopped by exception 0xe0504e01", "stopped by exception 0xe0504e02 as well")
           $runs = @(
@@ -372,12 +375,12 @@ jobs:
             @{ arch = "x64"; game = "TestGame12"; as = "dxgi"; args = @("--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
             @{ arch = "x64"; game = "TestGame12"; as = "dxgi"; args = @(); fault = "throw@9"; log = $throw },
             @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @(); fault = "ready@7,free@5"; log = $ready[0], $free[0] },
-            @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @("--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
-            @{ arch = "x86"; game = "TestGame9"; as = "d3d9"; args = @("--ex", "--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
+            @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @("--expect-lost"); fault = "lost@8"; log = $lostAtOnce; told = $true },
+            @{ arch = "x86"; game = "TestGame9"; as = "d3d9"; args = @("--ex", "--expect-lost"); fault = "lost@8"; log = $lostAtOnce; told = $true },
             @{ arch = "x86"; game = "TestGame9"; as = "d3d9"; args = @(); fault = "throw@9"; log = $throw },
             @{ arch = "x64"; game = "TestGameGL"; as = "opengl32"; args = @(); fault = "lost@8"; log = $lost },
             @{ arch = "x64"; game = "TestGameGL"; as = "opengl32"; args = @(); fault = "throw@9"; log = $throw },
-            @{ arch = "x64"; game = "TestGameVk"; as = "vulkan-1"; args = @("--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
+            @{ arch = "x64"; game = "TestGameVk"; as = "vulkan-1"; args = @("--expect-lost"); fault = "lost@8"; log = $lostAtOnce; told = $true },
             @{ arch = "x64"; game = "TestGameVk"; as = "vulkan-1"; args = @(); fault = "throw@9"; log = $throw },
             @{ arch = "x64"; game = "TestGame10"; as = "dxgi"; args = @("--hardware", "--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
             @{ arch = "x64"; game = "TestGame10"; as = "dxgi"; args = @("--hardware"); fault = "throw@9"; log = $throw },
@@ -385,7 +388,7 @@ jobs:
             # with failures on top.
             @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @("--stress", "--frames", "90"); fault = ""; log = @() },
             @{ arch = "x86"; game = "TestGame11"; as = "dxgi"; args = @("--stress", "--frames", "90", "--waitable"); fault = ""; log = @() },
-            @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @("--stress", "--frames", "90"); fault = "ready@10,free@6,ready@31,free@40,throw@70"; log = $ready[0], $free[0], $throw[0] }
+            @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @("--stress", "--frames", "90"); fault = "ready@10,free@6,ready@31,free@40,throw@50"; log = $ready[0], $free[0], $throw[0] }
           )
           $failed = 0
           $n = 0
