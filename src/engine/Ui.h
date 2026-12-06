@@ -10,6 +10,7 @@ namespace pfn {
 struct UiState {
     bool capturingKey = false;
     bool testTabSet = false;
+    int testFolded = -1;             // tests: which cards are folded (-1: as the settings say)
     int action = -1;                  // a recording button pressed (rec::Recorder::Action)
     int scrollTo = -1;                // a card asked for by the list at the left: it opens and comes to the top
     int current = 0;                  // the card at the top of the page

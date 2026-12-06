@@ -117,6 +117,9 @@ GameFiles gameFiles(const std::wstring& exePath) {
     if (!c.keepFor.empty()) f.keepAs = games + widen(profile::ownStem(exe, c.keepFor)) + L".ini";
     f.settings = games + (c.own ? own : plain) + L".ini";
     f.log = logs + (c.own ? own : plain) + L".log";
+    // Always under the game's own name, in a folder of its own: it never changes with which game holds the
+    // plain names, and is never taken for a settings file.
+    f.session = dataFolder() + L"\\sessions\\" + own + L".ini";
     f.readFrom = f.settings;
     if (c.own && !found.ownThere) {
         // No file of its own yet, and the plain one is another game's. Was this game moved? Then one game of

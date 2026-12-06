@@ -435,7 +435,32 @@ inline bool comboRow(const char* label, int* v, const char* const* items, int n,
     place(r, w, ImGui::GetFrameHeight());
     ImGui::SetNextItemWidth(w);
     ImGui::PushID(label);
-    const bool changed = ImGui::Combo("##c", v, items, n);
+    // The field with a chevron of its own inside it (Dear ImGui's arrow is a button beside the field).
+    bool changed = false;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const char* shown = *v >= 0 && *v < n ? items[*v] : "";
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12), ImGui::GetStyle().FramePadding.y));
+    if (ImGui::BeginCombo("##c", "", ImGuiComboFlags_NoArrowButton)) {
+        for (int k = 0; k < n; ++k) {
+            const bool chosen = k == *v;
+            if (ImGui::Selectable(items[k], chosen) && !chosen) {
+                *v = k;
+                changed = true;
+            }
+            if (chosen) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopStyleVar();
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float h = ImGui::GetFrameHeight(), mid = p.y + h * 0.5f, cx = p.x + w - px(16), s = px(4);
+        dl->PushClipRect(p, ImVec2(p.x + w - px(30), p.y + h), true);
+        dl->AddText(ImVec2(p.x + px(12), p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), col(kText), shown);
+        dl->PopClipRect();
+        const ImVec2 pts[3] = {ImVec2(cx - s, mid - s * 0.5f), ImVec2(cx, mid + s * 0.5f), ImVec2(cx + s, mid - s * 0.5f)};
+        dl->AddPolyline(pts, 3, col(kMuted), std::max(1.0f, px(1.5f)), 0);
+    }
     ImGui::PopID();
     endRow(r);
     return changed;

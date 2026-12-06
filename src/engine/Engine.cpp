@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "../core/Log.h"
+#include "../core/Paths.h"
 #include "../core/Session.h"
 #include "../hooks/Hooks.h"
 #include "../proxy/Proxy.h"
@@ -84,6 +85,14 @@ bool Engine::start(const Init& init, std::string& why) {
     factory_ = f4;
     Com<IDXGIAdapter1> adapter;
     if (FAILED(f4->EnumAdapterByLuid(init.luid, IID_PPV_ARGS(&adapter)))) { why = "the game's graphics card was not found"; return false; }
+    {
+        DXGI_ADAPTER_DESC1 card{};
+        if (SUCCEEDED(adapter->GetDesc1(&card))) {
+            sessionFacts_.card = paths::narrow(card.Description);
+            sessionFacts_.vendor = card.VendorId;
+            sessionFacts_.memoryMb = unsigned(card.DedicatedVideoMemory >> 20);
+        }
+    }
     Com<IDXGIFactory5> f5;
     BOOL tearing = FALSE;
     if (SUCCEEDED(f4.As(&f5))) f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof tearing);
@@ -799,11 +808,83 @@ void Engine::presenterMain() {
             lost_ = true;
         }
     }
+    // What the session ran at, a last time (a fault in that is not the game's concern).
+    unsigned long ignored = 0;
+    guarded(&Engine::writeSessionAtEnd, ignored);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         ended_ = true;
     }
     cv_.notify_all();
+}
+
+// One second of the game, for the report of the session (the presenter, where the frame rates are worked out).
+void Engine::sampleSession(double now) {
+    if (session::shutOff.load(std::memory_order_relaxed)) return;
+    session_report::Sample s;
+    s.gameFps = gameFps_;
+    s.shownFps = shownFps_;
+    s.fgRunning = sessionPair_;
+    s.multiplier = sessionMultiplier_;
+    s.adaptive = sessionAdaptive_;
+    s.fgMs = fgMs_;
+    if (enhancer_) {
+        const enhance::Status st = enhancer_->status();
+        s.enhanceRunning = st.why == enhance::Why::Ok;
+        s.enhanceMs = st.ms;
+        s.modelWidth = st.modelW;
+        s.modelHeight = st.modelH;
+    }
+    s.hdrOn = sessionHdr_;
+    session_.second(s);
+    if (now - sessionWrittenAt_ >= 30.0) {
+        sessionWrittenAt_ = now;
+        writeSession(false);
+    }
+}
+
+// The session so far, into the game's own file in PushFPS Native's data folder. While the game runs the
+// file is written by a short thread of its own (a disk is never waited for by the presenter); at the end
+// by the presenter itself. A session too short to say anything replaces no older one.
+void Engine::writeSession(bool atEnd) {
+    if (session::shutOff.load(std::memory_order_relaxed)) return;
+    if (session_.seconds() < session_report::kWorthKeeping) return;
+    session_report::Report r = sessionFacts_;
+    session_.summarise(r);
+    r.version = PFN_VERSION_STRING;
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    const unsigned long long ticks = (static_cast<unsigned long long>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+    r.when = ticks > 116444736000000000ull ? (ticks - 116444736000000000ull) / 10000000ull : 0;
+    r.api = api_ ? api_ : "";
+    r.width = width_;
+    r.height = height_;
+    r.gameHdr = encoding_ != 0;
+    r.fullscreen = fullscreen_.load();
+    r.refreshHz = refreshHz_;
+    r.displayHdr = displayHdr_;
+    r.displayPeak = displayPeak_;
+    hooks::ownGraphicsLibraries(r.ownDlss, r.ownFsr, r.ownXess, r.ownFrameGen);
+    const std::wstring file = paths::ownGameFiles().session;
+    const std::string text = session_report::write(r);
+    const auto write = [file, text] {
+        const size_t slash = file.find_last_of(L'\\');
+        if (slash != std::wstring::npos) CreateDirectoryW(file.substr(0, slash).c_str(), nullptr);
+        paths::writeFileAtomically(file, text);
+    };
+    const std::shared_ptr<std::atomic<bool>> writing = sessionWriting_;
+    if (atEnd) {
+        // An earlier write may still be under way (it holds the same temporary name): give it a moment.
+        for (int k = 0; k < 50 && writing->load(); ++k) Sleep(10);
+        write();
+        PFN_LOG("session: %u s measured, the game at %.0f FPS (slow moments %.0f); written for the app", r.seconds, double(r.gameFps), double(r.gameFpsLow));
+        return;
+    }
+    if (writing->exchange(true)) return;      // the write before this one has not come back: this one is left out
+    std::thread([write, writing] {
+        write();
+        writing->store(false);
+    }).detach();
 }
 
 // The menu gives the game its keys and mouse back, and a recording in progress is finished and closed.
@@ -1194,6 +1275,12 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         pacer_.reset();
     }
 
+    // For this second's sample of the session: what ran for this frame.
+    sessionPair_ = pair;
+    sessionMultiplier_ = pair ? std::clamp(adaptive ? tickCount : m, 1, 4) : 1;
+    sessionAdaptive_ = pair && adaptive;
+    sessionHdr_ = s.hdr && displayHdr_ && encoding_ == 0;
+
     // The menu and readout, drawn once a real frame and laid over every frame shown for it.
     bool overlay = false;
     if (overlay_) {
@@ -1305,6 +1392,7 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         if (fpsWindowStart_ > 0 && span < 3.0) {
             gameFps_ = float(fpsGameFrames_ / span);
             shownFps_ = float(fpsShown_ / span);
+            sampleSession(t0);
         }
         fpsWindowStart_ = t0;
         fpsGameFrames_ = 0;

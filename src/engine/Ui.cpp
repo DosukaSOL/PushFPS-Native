@@ -85,9 +85,6 @@ struct Page {
 };
 
 // A whole-number setting as a percentage. `neutral`: the value that changes nothing, shown in words.
-bool percentRow(const char* label, int& value, int low, int high, int neutral, const char* neutralText, const char* help = nullptr) {
-    return sliderRow(label, &value, low, high, value == neutral && neutralText ? neutralText : "%d %%", help);
-}
 
 void cardFrameGeneration(Page& page, const OverlayInfo& info) {
     Settings& s = page.s;
@@ -279,29 +276,7 @@ void cardEnhance(Page& page, const OverlayInfo& info) {
             endRow(r);
         }
         if (page.state.fineTune) {
-            if (percentRow("Strength", s.look.total, 0, 200, 100, "As the model made it", "How much of the model's change is kept. 0 shows the game's own picture.")) changed = true;
-            if (percentRow("Brightening", s.look.brighten, 0, 200, 100, "100 %")) changed = true;
-            if (percentRow("Darkening", s.look.darken, 0, 200, 100, "100 %")) changed = true;
-            if (percentRow("Colour", s.look.color, 0, 200, 100, "100 %",
-                           "How far the model may change how strong colours are. Above 100 % small changes are strengthened and large ones held back."))
-                changed = true;
-            if (percentRow("Shadows", s.look.shadows, 0, 200, 100, "100 %")) changed = true;
-            if (percentRow("Midtones", s.look.midtones, 0, 200, 100, "100 %")) changed = true;
-            if (percentRow("Highlights", s.look.highlights, 0, 200, 100, "100 %", "How much of the change is kept in the dark, middle and bright parts of the picture.")) changed = true;
-            if (percentRow("Hue", s.look.hue, 0, 200, 100, "100 %", "How far the model may turn a colour towards another (0 keeps every hue the game's).")) changed = true;
-            if (percentRow("Brightening limit", s.look.maxBrighten, 0, 100, 0, "None")) changed = true;
-            if (percentRow("Darkening limit", s.look.maxDarken, 0, 100, 0, "None",
-                           "The most any place may be brightened or darkened, as a share of the way from black to white. The limit is soft."))
-                changed = true;
-            buttonsRow("Back to the model's own", buttonWidth("Reset fine-tuning"), [&] {
-                if (button("Reset fine-tuning")) {
-                    const int tone = s.look.tone, detail = s.look.detail;
-                    s.look = enhance::Controls{};
-                    s.look.tone = tone;
-                    s.look.detail = detail;
-                    changed = true;
-                }
-            });
+            fineTuneRows(s, changed);
         }
         if (never) ImGui::EndDisabled();
         noteRow(kMuted, "A neural model goes over every frame the game makes: light, materials and skin come out closer to a filmed picture. The model is "
@@ -772,17 +747,19 @@ void drawMenu(const OverlayInfo& info, Settings& s, bool& changed, UiState& stat
         state.testTabSet = true;
         if (info.testTab < int(sizeof kTestTabCard / sizeof kTestTabCard[0])) {
             const int card = kTestTabCard[info.testTab];
-            s.menuFolded = 0x7F & ~(1 << card);
+            state.testFolded = 0x7F & ~(1 << card);
             state.scrollTo = card;
             if (card == kAi) state.fineTune = true;
         } else if (info.testTab == 7) {
-            s.menuFolded = 0x7F;
+            state.testFolded = 0x7F;
         } else if (info.testTab == 8) {
             state.sheet = 1;
         } else if (info.testTab == 9) {
             state.sheet = 2;
         }
     }
+    // (A test's settings are not kept from frame to frame: what it folded is put back each frame.)
+    if (state.testFolded >= 0) s.menuFolded = state.testFolded;
     if (!state.sheetOnly) {
         const ImVec2 size(std::min(px(1040), display.x - px(32)), std::min(px(700), display.y - px(32)));
         ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));

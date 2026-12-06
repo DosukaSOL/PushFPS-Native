@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "../core/Pacing.h"
+#include "../core/SessionReport.h"
 #include "../core/Settings.h"
 #include "../core/SlotOwnership.h"
 #include "../enhance/Enhancer.h"
@@ -282,6 +283,17 @@ private:
     double fpsWindowStart_ = 0;
     int fpsGameFrames_ = 0, fpsShown_ = 0;
     float gameFps_ = 0, shownFps_ = 0;
+    // What this session ran at, for the app's page of the game and "Optimise this game" (SessionReport.h):
+    // a sample a second (the presenter), written every half minute and when the presenter ends.
+    session_report::Collector session_;
+    session_report::Report sessionFacts_;      // the card (read once at the start)
+    double sessionWrittenAt_ = 0;
+    bool sessionPair_ = false, sessionAdaptive_ = false, sessionHdr_ = false;
+    int sessionMultiplier_ = 1;
+    std::shared_ptr<std::atomic<bool>> sessionWriting_ = std::make_shared<std::atomic<bool>>(false);
+    void sampleSession(double now);
+    void writeSession(bool atEnd);
+    void writeSessionAtEnd() { writeSession(true); }
     Com<ID3D11Query> tsDisjoint_[4], tsStart_[4], tsEnd_[4];
     Com<ID3D11Query> tsAnalysed_[4], tsMaking_[4];   // the end of the motion analysis, and the start of the frames made after the model
     int tsIndex_ = 0;

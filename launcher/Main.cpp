@@ -44,10 +44,13 @@
 #include "../src/ui/Kit.h"
 #include "../src/ui/Rows.h"
 #include "../src/core/GameSources.h"
+#include "../src/core/Optimizer.h"
 #include "../src/core/Paths.h"
+#include "../src/core/SessionReport.h"
 #include "../src/core/Settings.h"
 #include "../src/core/SteamLookup.h"
 #include "Discover.h"
+#include "Hardware.h"
 #include "Install.h"
 #include "Update.h"
 
@@ -279,6 +282,108 @@ int commandLine(int argc, wchar_t** argv) {
         }
         return 0;
     }
+    if (cmd == L"--pc") {
+        // This PC as "Optimise this game" reads it: the card, the processor, the memory, the main screen.
+        bool json = false;
+        for (int i = 2; i < argc; ++i) json = json || std::wstring(argv[i]) == L"--json";
+        const optimize::Pc pc = readPc();
+        if (json) {
+            out(paths::widen("{\"schema\":1,\"card\":" + jsonText(pc.card) + ",\"vendor\":" + std::to_string(pc.vendor) + ",\"memoryMb\":" + std::to_string(pc.memoryMb) +
+                             ",\"rtxGeneration\":" + std::to_string(pc.rtxGeneration) + ",\"processor\":" + jsonText(pc.processor) + ",\"threads\":" + std::to_string(pc.threads) +
+                             ",\"ramMb\":" + std::to_string(pc.ramMb) + ",\"screenWidth\":" + std::to_string(pc.screenWidth) + ",\"screenHeight\":" + std::to_string(pc.screenHeight) +
+                             ",\"refreshHz\":" + std::to_string(int(pc.refreshHz + 0.5f)) + ",\"hdrOn\":" + (pc.hdrOn ? "true" : "false") + ",\"peakNits\":" +
+                             std::to_string(int(pc.peakNits + 0.5f)) + "}"));
+        } else {
+            out(paths::widen("Card: " + (pc.card.empty() ? std::string("not known") : pc.card) + " (" + std::to_string(pc.memoryMb) + " MB)"));
+            out(paths::widen("Processor: " + (pc.processor.empty() ? std::string("not known") : pc.processor) + " (" + std::to_string(pc.threads) + " threads), " + std::to_string(pc.ramMb) + " MB of memory"));
+            out(paths::widen("Screen: " + std::to_string(pc.screenWidth) + " x " + std::to_string(pc.screenHeight) + " at " + std::to_string(int(pc.refreshHz + 0.5f)) + " Hz, " +
+                             (pc.hdrOn ? "in HDR" : "SDR")));
+        }
+        return 0;
+    }
+    if ((cmd == L"--session" || cmd == L"--optimise" || cmd == L"--optimize") && argc >= 3) {
+        // --session: what the game ran at in its last session, as PushFPS Native measured it inside the game.
+        // --optimise: the settings "Optimise this game" proposes (--goal lower-delay|balanced|quality), each
+        // change with the value now, the one proposed and why; --apply writes them. Exit code 1 for --session
+        // when there is no session yet.
+        bool json = false, apply = false;
+        int goal = 1;
+        for (int i = 3; i < argc; ++i) {
+            const std::wstring a = argv[i];
+            json = json || a == L"--json";
+            apply = apply || a == L"--apply";
+            if (a == L"--goal" && i + 1 < argc) {
+                const std::wstring g = argv[++i];
+                goal = g == L"lower-delay" ? 0 : g == L"quality" ? 2 : 1;
+            }
+        }
+        const std::wstring exe = argv[2];
+        const paths::GameFiles files = paths::gameFiles(exe);
+        session_report::Report r;
+        std::string text;
+        if (paths::readFile(files.session, text, 64 * 1024)) r = session_report::parse(text);
+        if (cmd == L"--session") {
+            if (json) {
+                char b[1400];
+                std::snprintf(b, sizeof b,
+                              "{\"schema\":1,\"have\":%s,\"seconds\":%u,\"written\":%llu,\"api\":%s,\"width\":%u,\"height\":%u,\"gameHdr\":%s,\"fullscreen\":%s,\"gameFps\":%.1f,"
+                              "\"gameFpsLow\":%.1f,\"refreshHz\":%.2f,\"displayHdr\":%s,\"displayPeak\":%.0f,\"card\":%s,\"memoryMb\":%u,\"multiplier\":%d,\"adaptive\":%s,"
+                              "\"fgMs\":%.2f,\"shownFps\":%.1f,\"enhanceRan\":%s,\"enhanceMs\":%.1f,\"modelWidth\":%u,\"modelHeight\":%u,\"nativeHdr\":%s,\"ownDlss\":%s,"
+                              "\"ownFsr\":%s,\"ownXess\":%s,\"ownFrameGen\":%s}",
+                              r.have() ? "true" : "false", r.seconds, r.when, jsonText(r.api).c_str(), r.width, r.height, r.gameHdr ? "true" : "false", r.fullscreen ? "true" : "false",
+                              double(r.gameFps), double(r.gameFpsLow), double(r.refreshHz), r.displayHdr ? "true" : "false", double(r.displayPeak), jsonText(r.card).c_str(), r.memoryMb,
+                              r.multiplier, r.adaptive ? "true" : "false", double(r.fgMs), double(r.shownFps), r.enhanceRan ? "true" : "false", double(r.enhanceMs), r.modelWidth,
+                              r.modelHeight, r.hdrOn ? "true" : "false", r.ownDlss ? "true" : "false", r.ownFsr ? "true" : "false", r.ownXess ? "true" : "false",
+                              r.ownFrameGen ? "true" : "false");
+                out(paths::widen(b));
+            } else if (!r.have()) {
+                out(L"This game has not been played with PushFPS Native yet (or only for a moment).");
+            } else {
+                char b[400];
+                std::snprintf(b, sizeof b, "%s, %u x %u, %s: the game itself at %.0f FPS (slow moments %.0f) over %s; frame generation %s; AI picture enhancement %s.", r.api.c_str(),
+                              r.width, r.height, r.gameHdr ? "HDR" : "SDR", double(r.gameFps), double(r.gameFpsLow), session_report::lasted(r.seconds).c_str(),
+                              r.multiplier > 1 ? (std::to_string(r.multiplier) + "X").c_str() : "off", r.enhanceRan ? "ran" : "did not run");
+                out(paths::widen(b));
+            }
+            return r.have() ? 0 : 1;
+        }
+        if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            out(L"There is no such program: " + exe);
+            return 1;
+        }
+        const Scan scanned = scan(exe);
+        optimize::Game game;
+        game.x64 = scanned.x64 || !scanned.x86;
+        game.api = r.have() && !r.api.empty() ? r.api : scanned.apiSummary();
+        game.direct3d11 = game.api == "Direct3D 11";
+        const Settings now = paths::loadGameSettings(files);
+        const optimize::Plan plan = optimize::optimise(readPc(), game, r, now, optimize::Goal(goal));
+        bool applied = false;
+        if (apply && !plan.changes.empty()) {
+            applied = saveSettings(exe, plan.after);
+            appLog(L"optimise", exe, applied ? 0 : 1, applied ? L"Optimised from the command line." : L"The optimised settings could not be written.");
+        }
+        if (json) {
+            std::string j = std::string("{\"schema\":1,\"measured\":") + (plan.measured ? "true" : "false") + ",\"goal\":" + jsonText(goal == 0 ? "lower-delay" : goal == 2 ? "quality" : "balanced") +
+                            ",\"basis\":" + jsonText(plan.basis) + ",\"changes\":[";
+            for (size_t k = 0; k < plan.changes.size(); ++k) {
+                const optimize::Change& c = plan.changes[k];
+                j += std::string(k ? "," : "") + "{\"key\":" + jsonText(c.key) + ",\"label\":" + jsonText(c.label) + ",\"from\":" + jsonText(c.from) + ",\"to\":" + jsonText(c.to) +
+                     ",\"why\":" + jsonText(c.why) + "}";
+            }
+            j += "],\"advice\":[";
+            for (size_t k = 0; k < plan.advice.size(); ++k) j += std::string(k ? "," : "") + jsonText(plan.advice[k]);
+            j += std::string("],\"applied\":") + (applied ? "true" : "false") + "}";
+            out(paths::widen(j));
+        } else {
+            out(paths::widen(plan.basis));
+            if (plan.changes.empty()) out(L"Nothing to change: PushFPS Native's settings for this game already fit.");
+            for (const optimize::Change& c : plan.changes) out(paths::widen(c.label + ": " + c.from + " -> " + c.to + ". " + c.why));
+            for (const std::string& a : plan.advice) out(paths::widen("Advice: " + a));
+            if (apply) out(applied ? L"Applied." : plan.changes.empty() ? L"Nothing was changed." : L"The settings could not be written: nothing was changed.");
+        }
+        return apply && !plan.changes.empty() && !applied ? 1 : 0;
+    }
     if (cmd == L"--find-program" && argc >= 3) {
         // The programs in a game's folder that can be the game, the likeliest first (what Steam starts for it,
         // and the game's own program where that is only a starter). Exit code 1 when nothing can be told.
@@ -382,6 +487,7 @@ struct AppData {
     std::vector<std::wstring> games;
     int folded = 0x3FC;           // which of a game's cards are folded, a bit each (AppCard): the first two open
     bool findGames = true;        // the list also shows the games found on this PC (the stores' records)
+    int goal = 1;                 // "Optimise this game": 0 lower delay, 1 balanced, 2 quality
     std::vector<std::wstring> hidden;   // found games the person does not want in the list: a program, or a game's folder
 };
 
@@ -402,6 +508,7 @@ AppData loadData() {
         if (line == "AcceptedSafetyNotice=1") d.accepted = true;
         else if (line.rfind("Folded=", 0) == 0) d.folded = std::atoi(line.c_str() + 7) & 0x3FF;
         else if (line == "FindGames=0") d.findGames = false;
+        else if (line.rfind("Goal=", 0) == 0) d.goal = std::clamp(std::atoi(line.c_str() + 5), 0, 2);
         else if (line.rfind("Game=", 0) == 0 && line.size() > 5 && d.games.size() < 500) d.games.push_back(paths::widen(line.substr(5)));
         else if (line.rfind("Hidden=", 0) == 0 && line.size() > 7 && d.hidden.size() < 2000) d.hidden.push_back(paths::widen(line.substr(7)));
     }
@@ -415,6 +522,7 @@ void saveData(const AppData& d) {
     if (d.accepted) text += "AcceptedSafetyNotice=1\n";
     text += "Folded=" + std::to_string(d.folded) + "\n";
     if (!d.findGames) text += "FindGames=0\n";
+    text += "Goal=" + std::to_string(d.goal) + "\n";
     for (const auto& g : d.games) text += "Game=" + paths::narrow(g) + "\n";
     for (const auto& g : d.hidden) text += "Hidden=" + paths::narrow(g) + "\n";
     paths::writeFileAtomically(dataFile(), text);
@@ -663,6 +771,17 @@ GameState stateOf(const std::wstring& exe, const Scan& s, bool enabled, bool sta
     else if (starter) { g.attention = true; g.text = "Only starts the game"; }
     else { g.text = s.onlineToo ? "Not installed  \xc2\xb7  has online play" : "Not installed"; }
     return g;
+}
+
+// A path as the window shows it: the Windows user's own folder is written as %USERPROFILE%, as in the logs
+// (a picture of the app then names nobody).
+std::string shownPath(const std::wstring& path) {
+    static const std::string profile = [] {
+        wchar_t p[MAX_PATH] = {};
+        const DWORD n = GetEnvironmentVariableW(L"USERPROFILE", p, MAX_PATH);
+        return n > 0 && n < MAX_PATH ? paths::narrow(p) : std::string();
+    }();
+    return redact::withoutUserFolder(paths::narrow(path), profile);
 }
 
 bool samePath(const std::wstring& a, const std::wstring& b) { return CompareStringOrdinal(a.c_str(), int(a.size()), b.c_str(), int(b.size()), TRUE) == CSTR_EQUAL; }
@@ -993,6 +1112,39 @@ struct Ui {
     Settings settings;
     std::wstring message;
     bool messageBad = false;
+
+    // "Optimise this game": this PC (asked of Windows once), the selected game's last session as PushFPS
+    // Native measured it inside the game, and the proposal on show.
+    optimize::Pc pc;
+    bool pcRead = false;
+    session_report::Report session;
+    std::wstring sessionFile;
+    unsigned long long sessionStamp = 0;
+    bool optimiseOpen = false;
+    optimize::Plan plan;
+    bool fineTune = false;        // the fine-tuning rows of AI picture enhancement are shown
+    // What "Optimise" last changed, to put back: the settings as they were, for that one game.
+    std::wstring undoFor;
+    Settings undoSettings;
+
+    const optimize::Pc& thePc() {
+        if (!pcRead) {
+            pc = readPc();
+            pcRead = true;
+        }
+        return pc;
+    }
+    optimize::Game gameFacts() const {
+        optimize::Game g;
+        g.x64 = scan.x64 || !scan.x86;
+        g.api = session.have() && !session.api.empty() ? session.api : scan.apiSummary();
+        g.direct3d11 = g.api == "Direct3D 11";
+        return g;
+    }
+    void makePlan() { plan = optimize::optimise(thePc(), gameFacts(), session, settings, optimize::Goal(data.goal)); }
+    bool canUndo() const { return chosen() && !undoFor.empty() && samePath(undoFor, exe()); }
+    void applyPlan();
+    void undoPlan();
     bool keepOther = false;
     bool playsOffline = false;
     bool singlePlayer = false;    // the player's word for a game nobody could check
@@ -1090,6 +1242,15 @@ struct Ui {
         settings = paths::loadGameSettings(f);
         settingsFile = f.settings;
         settingsStamp = stampOf(settingsFile);
+        sessionFile = f.session;
+        readSession();
+    }
+    // What the game ran at in its last session, as PushFPS Native inside it wrote it down.
+    void readSession() {
+        session = session_report::Report{};
+        sessionStamp = stampOf(sessionFile);
+        std::string text;
+        if (!sessionFile.empty() && paths::readFile(sessionFile, text, 64 * 1024)) session = session_report::parse(text);
     }
     void writeSettings() {
         const std::wstring written = paths::saveGameSettings(exe(), settings, 2000);
@@ -1105,6 +1266,7 @@ struct Ui {
         if (!chosen() || now - settingsLooked < 1000) return;
         settingsLooked = now;
         if (stampOf(settingsFile) != settingsStamp) readSettings();
+        else if (stampOf(sessionFile) != sessionStamp) readSession();      // a game that is running writes it every half minute
     }
 
     void select(int i) {
@@ -1304,9 +1466,21 @@ void drawSettings(Ui& ui) {
                               "so the game stays as sharp as it was. The model's work grows with the size: at a 4K game's own size it is four times that "
                               "of \"Up to 1080p\".",
                               s.enhanceSize > 0 ? "Larger costs more" : nullptr, kAmber);
+            const char* models[] = {"Faster", "Fuller"};
+            changed |= segRow("Model", &s.enhanceModel, models, 2, "On RTX 20, 30 and 40 the model's file holds two: a faster one and a fuller one. On RTX 50 there is one.");
+            {
+                // The fine-tuning folds on its own: ten controls most people never touch.
+                const Row r = beginRow(ui.fineTune ? "Fine-tune  \xe2\x80\x93" : "Fine-tune  +");
+                ImGui::SetCursorScreenPos(r.min);
+                if (ImGui::InvisibleButton("##fine", ImVec2(r.right - r.min.x, r.h))) ui.fineTune = !ui.fineTune;
+                rowNote(r, 0, rows::fineTuned(s) ? "Changed from the model's own" : "Strength, brightening, darkening, colour, shadows, midtones, highlights, hue, limits",
+                        rows::fineTuned(s) ? kText : kMuted);
+                endRow(r);
+            }
+            if (ui.fineTune) rows::fineTuneRows(s, changed);
             noteRow(kMuted, "For 64-bit games on NVIDIA RTX cards. The model is NVIDIA's. PushFPS Native brings no copy of it and downloads none: it uses the one an "
-                            "installed PushFPS has (on RTX 20, 30 and 40 that is one of PushFPS's optional extras). The fine-tuning is in the menu inside the game, "
-                            "which also says whether it runs and what it costs.");
+                            "installed PushFPS has (on RTX 20, 30 and 40 that is one of PushFPS's optional extras). The menu inside the game says whether it runs "
+                            "and what it costs, and has a split view for comparing while you tune.");
         }
         endCard();
     }
@@ -1354,7 +1528,7 @@ void drawSettings(Ui& ui) {
         if (ui.card(cRecording, "Recording and comparison clips", summary)) {
             {
                 const std::wstring folder = recordingsFolder(s);
-                const std::string shown = paths::narrow(folder);
+                const std::string shown = shownPath(folder);
                 float w = buttonWidth("Choose\xe2\x80\xa6") + px(8) + buttonWidth("Open");
                 if (!s.recordFolder.empty()) w += px(8) + buttonWidth("Videos folder");
                 const Row r = beginRow("Saved in");
@@ -1394,14 +1568,14 @@ void drawSettings(Ui& ui) {
 
     // ---- The menu and the readout
     {
-        std::snprintf(summary, sizeof summary, "Readout %s  \xc2\xb7  the menu opens with Ctrl+Shift+N unless you changed it in the game", s.perfOverlay ? "on" : "off");
-        if (ui.card(cMenu, "Menu and readout", summary)) {
+        std::snprintf(summary, sizeof summary, "Readout %s  \xc2\xb7  the menu opens with %s", s.perfOverlay ? "on" : "off", rows::menuKeyText(s).c_str());
+        if (ui.card(cMenu, "Menu, readout and keys", summary)) {
             changed |= toggleRow("Show frame rates on screen", &s.perfOverlay);
             const char* corners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
             changed |= segRow("Corner", &s.perfCorner, corners, 4);
             changed |= toggleRow("Say how to open the menu when the game starts", &s.startupNotice);
             changed |= sliderRow("Menu size", &s.menuScale, 0.75f, 2.0f, "%.2f", "The menu already grows with the game's resolution; this is on top of that.");
-            noteRow(kMuted, "The menu's key is changed in the menu itself, under Readout and keys.");
+            rows::menuKeyRows(s, changed);
         }
         endCard();
     }
@@ -1466,6 +1640,157 @@ void drawIcon(ImDrawList* dl, const Entry& e, const ImVec2& p, float size) {
     dl->AddRect(ImVec2(p.x - t, p.y - t), ImVec2(q.x + t, q.y + t), col(ring, e.looked ? 0.95f : 0.35f), round + t, t);
 }
 
+void Ui::applyPlan() {
+    if (!chosen()) return;
+    // From the settings as they are this moment (the game's own menu may have changed them since the
+    // proposal was shown): what is written is that proposal for these settings.
+    makePlan();
+    if (plan.changes.empty()) return;
+    undoFor = exe();
+    undoSettings = settings;
+    const size_t count = plan.changes.size();
+    settings = plan.after;
+    writeSettings();
+    lookAtSelected();
+    message = L"Optimised: " + std::to_wstring(count) + (count == 1 ? L" setting changed." : L" settings changed.") + L" \"Undo\" puts them back as they were.";
+    messageBad = false;
+    appLog(L"optimise", exe(), 0, message);
+    makePlan();
+}
+void Ui::undoPlan() {
+    if (!canUndo()) return;
+    settings = undoSettings;
+    undoFor.clear();
+    writeSettings();
+    lookAtSelected();
+    message = L"The settings are as they were before optimising.";
+    messageBad = false;
+    appLog(L"optimise undone", exe(), 0, message);
+}
+
+// A filled band with rounded corners behind what `draw` puts down (it is measured first, then laid behind).
+template <typename Draw>
+void panel(const ImVec4& edge, Draw&& draw) {
+    using namespace kit;
+    const float w = ImGui::GetContentRegionAvail().x, padX = px(16), padY = px(12);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImDrawListSplitter split;
+    split.Split(dl, 2);
+    split.SetCurrentChannel(dl, 1);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + padX, p.y + padY));
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - padX * 2);
+    draw(w - padX * 2);
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+    const float bottom = ImGui::GetItemRectMax().y + padY;
+    split.SetCurrentChannel(dl, 0);
+    dl->AddRectFilled(p, ImVec2(p.x + w, bottom), col(kPanel), px(10));
+    dl->AddRect(p, ImVec2(p.x + w, bottom), col(edge), px(10));
+    split.Merge(dl);
+    ImGui::SetCursorScreenPos(ImVec2(p.x, bottom));
+    ImGui::Dummy(ImVec2(w, px(10)));
+}
+
+// "Optimise this game": what it goes by, the goal, the button; and the way back after it was used.
+void drawOptimise(Ui& ui) {
+    using namespace kit;
+    panel(kLineStrong, [&](float w) {
+        const float buttons = buttonWidth("Optimise this game") + (ui.canUndo() ? px(8) + buttonWidth("Undo") : 0);
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        {
+            TitleFont heavy(19.0f);
+            ImGui::TextUnformatted("Optimise this game");
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, kit::kMuted);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(w - buttons - px(16), px(160)));
+        if (ui.session.have() && ui.session.seconds >= optimize::kSessionEnough)
+            ImGui::TextWrapped("Reads this PC and what this game ran at in its last session (%.0f FPS at %u x %u), and proposes PushFPS Native's settings for it. Nothing changes until you say so.",
+                               double(ui.session.gameFps), ui.session.width, ui.session.height);
+        else
+            ImGui::TextWrapped("Reads this PC's card and screen and proposes PushFPS Native's settings for this game. After the game has been played once it also goes by "
+                               "the frame rate the game really reaches here. Nothing changes until you say so.");
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+        const ImVec2 after = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(start.x + w - buttons, start.y + px(2)));
+        if (ui.canUndo()) {
+            if (button("Undo")) ui.undoPlan();
+            ImGui::SameLine(0, px(8));
+        }
+        if (button("Optimise this game", Button::Primary)) {
+            ui.makePlan();
+            ui.optimiseOpen = true;
+        }
+        ImGui::SetCursorScreenPos(after);
+    });
+}
+
+// What the game ran at in its last session, as PushFPS Native measured it inside the game.
+void drawSession(Ui& ui) {
+    using namespace kit;
+    const session_report::Report& r = ui.session;
+    char summary[200];
+    if (r.have()) {
+        FILETIME ft{};
+        GetSystemTimeAsFileTime(&ft);
+        const unsigned long long ticks = (static_cast<unsigned long long>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+        const unsigned long long now = ticks > 116444736000000000ull ? (ticks - 116444736000000000ull) / 10000000ull : 0;
+        std::snprintf(summary, sizeof summary, "%.0f FPS at %u x %u  \xc2\xb7  %s, %s", double(r.gameFps), r.width, r.height, session_report::lasted(r.seconds).c_str(),
+                      session_report::ago(r.when, now).c_str());
+    } else {
+        std::snprintf(summary, sizeof summary, "Not played with PushFPS Native yet");
+    }
+    if (ui.card(cSession, "In the game: the last session", summary)) {
+        if (!r.have()) {
+            noteRow(kit::kMuted, "PushFPS Native measures from inside the game: the game's own frame rate, its size, the screen, and what each feature costs on this card. "
+                                 "After a session of half a minute or more it shows here, and \"Optimise this game\" goes by it. Nothing of it leaves this PC.");
+        } else {
+            char b[200];
+            std::snprintf(b, sizeof b, "%s, %u x %u, %s%s", r.api.empty() ? "Graphics not known" : r.api.c_str(), r.width, r.height, r.gameHdr ? "HDR" : "SDR", r.fullscreen ? ", full screen" : "");
+            textRow("The game", b);
+            if (r.gameFpsLow > 0 && r.gameFpsLow < r.gameFps * 0.9f) std::snprintf(b, sizeof b, "%.0f FPS  (slow moments: %.0f)", double(r.gameFps), double(r.gameFpsLow));
+            else std::snprintf(b, sizeof b, "%.0f FPS", double(r.gameFps));
+            textRow("Its own frame rate", b, "The frames the game itself makes each second, without the ones PushFPS Native shows in between: the middle second of the session, and a slow one (nine in ten were faster).");
+            if (r.multiplier > 1) {
+                if (r.fgMs > 0) std::snprintf(b, sizeof b, "%s%dX, %.0f FPS shown, %.1f ms to make a pair's frames", r.adaptive ? "Adaptive, mostly " : "", r.multiplier, double(r.shownFps), double(r.fgMs));
+                else std::snprintf(b, sizeof b, "%s%dX, %.0f FPS shown", r.adaptive ? "Adaptive, mostly " : "", r.multiplier, double(r.shownFps));
+            } else {
+                std::snprintf(b, sizeof b, "Off");
+            }
+            textRow("Frame generation", b);
+            if (r.enhanceRan) std::snprintf(b, sizeof b, "Ran at %u x %u, %.1f ms a frame", r.modelWidth, r.modelHeight, double(r.enhanceMs));
+            else std::snprintf(b, sizeof b, "Did not run");
+            textRow("AI picture enhancement", b);
+            textRow("Native HDR", r.hdrOn ? "Shown" : "Not shown");
+            if (r.refreshHz > 0) {
+                if (r.displayHdr && r.displayPeak > 0) std::snprintf(b, sizeof b, "%.0f Hz, in HDR, peak %.0f nits", double(r.refreshHz), double(r.displayPeak));
+                else std::snprintf(b, sizeof b, "%.0f Hz, %s", double(r.refreshHz), r.displayHdr ? "in HDR" : "SDR");
+                textRow("The screen", b);
+            }
+            if (!r.card.empty()) {
+                if (r.memoryMb >= 1024) std::snprintf(b, sizeof b, "%s, %.0f GB", r.card.c_str(), double(r.memoryMb) / 1024.0);
+                else std::snprintf(b, sizeof b, "%s", r.card.c_str());
+                textRow("The card", b);
+            }
+            if (r.ownDlss || r.ownFsr || r.ownXess || r.ownFrameGen) {
+                std::string own;
+                const auto add = [&](bool has, const char* name) {
+                    if (has) own += (own.empty() ? "" : ", ") + std::string(name);
+                };
+                add(r.ownDlss, "DLSS");
+                add(r.ownFsr, "FSR");
+                add(r.ownXess, "XeSS");
+                add(r.ownFrameGen, "frame generation");
+                textRow("The game's own", own.c_str(), "Libraries of the game's own that were loaded: the game has these. Whether they are switched on is in the game's options.");
+            }
+            noteRow(kit::kMuted, "Measured inside the game by PushFPS Native, and kept on this PC only.");
+        }
+    }
+    endCard();
+}
+
 // A small label that says a game's state: filled green when PushFPS Native works in it, an outline in the
 // state's colour otherwise.
 void statePill(const GameState& g) {
@@ -1507,7 +1832,7 @@ void drawGameHead(const Entry& entry) {
     {
         SmallFont lesser;
         ImGui::PushStyleColor(ImGuiCol_Text, kit::kMuted);
-        const std::string where = paths::narrow(entry.exe.empty() ? entry.folder : entry.exe);
+        const std::string where = shownPath(entry.exe.empty() ? entry.folder : entry.exe);
         const char* store = sources::storeName(entry.store);
         if (*store) ImGui::TextWrapped("%s  \xc2\xb7  %s", store, where.c_str());
         else ImGui::TextWrapped("%s", where.c_str());
@@ -1560,9 +1885,12 @@ void drawGame(Ui& ui) {
                 if (button("Remove")) ui.act(Ui::Action::Remove);
             }
         } else {
-            next("Update");
+            // The lime button where there is something to do: a newer PushFPS Native than the one in the game, or a word to give.
+            const bool current = s.oursVersion == PFN_VERSION_STRING && needs.empty();
+            const char* again = current ? "Install again" : "Update";
+            next(again);
             if (blocked || wordMissing) ImGui::BeginDisabled();
-            if (primary("Update")) ui.act(Ui::Action::Install);
+            if (button(again, current ? Button::Plain : Button::Primary)) ui.act(Ui::Action::Install);
             if (blocked || wordMissing) ImGui::EndDisabled();
             next("Remove");
             if (button("Remove")) ui.act(Ui::Action::Remove);
@@ -1591,6 +1919,7 @@ void drawGame(Ui& ui) {
     if (!ui.message.empty()) wrapped(ui.messageBad ? kBad : kGreen, paths::narrow(ui.message).c_str());
     if (oursHere && !ui.settings.enabled) wrapped(kWarn, "Switched off for this game: PushFPS Native is beside it and does nothing in it.");
     ImGui::Dummy(ImVec2(0, px(6)));
+    if (!blocked && ui.starterFor.empty()) drawOptimise(ui);
 
     // ---- This game: what it is, what stands in the way, and the word that is the player's to give.
     {
@@ -1679,8 +2008,8 @@ void drawGame(Ui& ui) {
                         s.onlineReason.c_str());
                 if (needs == "offline") toggleRow("I play this game offline", &ui.playsOffline);
             } else if (!blocked && s.gameClass == "unknown") {
-                const char* from = s.store == "epic" ? "An Epic Games Store game: " : s.store == "gog" ? "A GOG game: " : "";
-                noteRow(kWarn, "%snobody could check this game (%s). PushFPS Native only goes into single-player games without anti-cheat, and what could not be checked is "
+                const char* from = s.store == "epic" ? "An Epic Games Store game: nobody" : s.store == "gog" ? "A GOG game: nobody" : "Nobody";
+                noteRow(kWarn, "%s could check this game (%s). PushFPS Native only goes into single-player games without anti-cheat, and what could not be checked is "
                                "not taken for one.",
                         from, s.classReason.c_str());
                 if (needs == "single-player") {
@@ -1700,7 +2029,10 @@ void drawGame(Ui& ui) {
         endCard();
     }
 
-    if (!blocked) drawSettings(ui);
+    if (!blocked) {
+        drawSession(ui);
+        drawSettings(ui);
+    }
 
     // ---- When the game does not start, or does not look right.
     if (oursHere) {
@@ -1940,7 +2272,7 @@ void frame(Ui& ui) {
                 const ImVec2 p = ImGui::GetCursorScreenPos();
                 if (ImGui::InvisibleButton("##game", ImVec2(listW, h))) clicked = i;
                 const bool hovered = ImGui::IsItemHovered(), chosen = ui.selected == i;
-                if (hovered) ImGui::SetTooltip("%s", paths::narrow(e.exe.empty() ? e.folder : e.exe).c_str());
+                if (hovered) ImGui::SetTooltip("%s", shownPath(e.exe.empty() ? e.folder : e.exe).c_str());
                 ImDrawList* gl = ImGui::GetWindowDrawList();
                 const ImVec2 q(p.x + listW, p.y + h);
                 if (chosen) {
@@ -2091,6 +2423,74 @@ void frame(Ui& ui) {
                 ui.add(exe);
                 ImGui::CloseCurrentPopup();
             }
+        }
+        ImGui::EndPopup();
+    }
+    if (ui.optimiseOpen) { ImGui::OpenPopup("Optimise this game"); ui.optimiseOpen = false; }
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(780 * u, 0), ImVec2(780 * u, vp->WorkSize.y * 0.92f));
+    if (ImGui::BeginPopupModal("Optimise this game", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (!ui.chosen()) {
+            ImGui::CloseCurrentPopup();
+        } else {
+            const Entry& entry = ui.list[size_t(ui.selected)];
+            {
+                TitleFont heavy(22.0f);
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextWrapped("Optimise %s", entry.name().c_str());
+                ImGui::PopTextWrapPos();
+            }
+            wrapped(kit::kMuted, ui.plan.basis.c_str());
+            {
+                const char* goals[] = {"Lower delay", "Balanced", "Quality"};
+                int goal = ui.data.goal;
+                if (segRow("What matters most", &goal, goals, 3,
+                           "Lower delay: the game answers your hands as fast as it can; at most two frames for each of the game's, no AI picture enhancement. Balanced: as many "
+                           "frames as the screen can show from a game that holds 40 FPS or more. Quality: frame generation from 30 FPS on, Native HDR on an HDR screen.")) {
+                    ui.data.goal = goal;
+                    saveData(ui.data);
+                    ui.makePlan();
+                }
+            }
+            if (ui.plan.changes.empty()) {
+                noteRow(kText, "Nothing to change: PushFPS Native's settings for this game already fit this PC%s.", ui.plan.measured ? " and what the game ran at" : "");
+            } else {
+                for (const optimize::Change& c : ui.plan.changes) {
+                    const Row r = beginRow(c.label.c_str());
+                    const char* arrow = "   \xe2\x86\x92   ";
+                    const float fw = ImGui::CalcTextSize(c.from.c_str()).x, aw = ImGui::CalcTextSize(arrow).x, tw = ImGui::CalcTextSize(c.to.c_str()).x;
+                    place(r, fw + aw + tw, ImGui::GetTextLineHeight());
+                    ImGui::TextColored(kit::kMuted, "%s", c.from.c_str());
+                    ImGui::SameLine(0, 0);
+                    ImGui::TextColored(kit::kMuted, "%s", arrow);
+                    ImGui::SameLine(0, 0);
+                    ImGui::TextColored(kGreen, "%s", c.to.c_str());
+                    endRow(r);
+                    noteRow(kit::kMuted, "%s", c.why.c_str());
+                }
+            }
+            if (!ui.plan.advice.empty()) {
+                noteRow(kTextSoft, "Not PushFPS Native's to change: the game's own options, or Windows");
+                for (const std::string& a : ui.plan.advice) noteRow(kit::kMuted, "\xe2\x80\xa2  %s", a.c_str());
+            }
+            {
+                // What it read of this PC, so that a wrong reading shows.
+                const optimize::Pc& pc = ui.thePc();
+                char b[400];
+                std::snprintf(b, sizeof b, "This PC: %s%s%s, %u x %u at %.0f Hz, %s.", pc.card.empty() ? "a card Windows does not name" : pc.card.c_str(), pc.processor.empty() ? "" : ", ",
+                              pc.processor.c_str(), pc.screenWidth, pc.screenHeight, double(pc.refreshHz), pc.hdrOn ? "in HDR" : "SDR");
+                noteRow(kit::kMuted, "%s", b);
+            }
+            ImGui::Dummy(ImVec2(0, px(4)));
+            const bool nothing = ui.plan.changes.empty();
+            if (nothing) ImGui::BeginDisabled();
+            if (button(nothing ? "Apply" : ui.plan.changes.size() == 1 ? "Apply this change" : "Apply these changes", Button::Primary)) {
+                ui.applyPlan();
+                ImGui::CloseCurrentPopup();
+            }
+            if (nothing) ImGui::EndDisabled();
+            ImGui::SameLine(0, px(8));
+            if (button("Close", Button::Quiet)) ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
@@ -2332,6 +2732,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (shot.sheet == L"steam") { ui.steam = steamGames(); ui.steamOpen = true; }
         ui.aboutOpen = shot.sheet == L"about";
         ui.appOpen = shot.sheet == L"app";
+        ui.optimiseOpen = shot.sheet == L"optimise";
     } else {
         ui.data = loadData();
     }
@@ -2364,6 +2765,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const std::wstring startMessage = ui.message;
     if (!ui.data.games.empty()) ui.select(ui.find(ui.data.games[size_t(shot.on ? std::clamp(shot.selected, 0, int(ui.data.games.size()) - 1) : 0)]));
     ui.message = startMessage;      // what the start had to say (this version is now in N games) is not cleared by that
+    if (ui.optimiseOpen) ui.makePlan();
     bool running = true;
     int frames = 0;
     const unsigned long long shotStarted = GetTickCount64();

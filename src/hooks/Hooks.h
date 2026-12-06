@@ -23,6 +23,9 @@ bool decide();
 // An anti-cheat's module is loaded in this process right now (asked again every few seconds while the game
 // runs: some are loaded late). `which` gets its name.
 bool antiCheatLoaded(std::string& which);
+// The game's own upscaler and frame generation, by the libraries the game has loaded (SessionReport.h has
+// the names). Loaded says the game has it, not that it is switched on in the game's options.
+void ownGraphicsLibraries(bool& dlss, bool& fsr, bool& xess, bool& frameGen);
 // Called by the DXGI factory exports: decide(), then the swapchain hooks (once).
 void onFactory();
 // Some library's frames go through PushFPS Native (for the readout and the tests).

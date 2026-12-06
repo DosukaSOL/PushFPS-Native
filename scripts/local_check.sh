@@ -48,7 +48,7 @@ for arch in $archs; do
   if [ "$arch" = x86_64 ]; then
     # The app, compiled and linked (a declared function nobody wrote is a link error, not a compile one).
     app=()
-    for s in launcher/Install.cpp launcher/InstallFs.cpp launcher/Discover.cpp launcher/Main.cpp launcher/Update.cpp third_party/imgui/backends/imgui_impl_win32.cpp; do
+    for s in launcher/Install.cpp launcher/InstallFs.cpp launcher/Discover.cpp launcher/Hardware.cpp launcher/Main.cpp launcher/Update.cpp third_party/imgui/backends/imgui_impl_win32.cpp; do
       o="$out/app_$(echo "$s" | tr '/' '_').o"; extra=(); case "$s" in third_party/*) extra=(-w);; esac
       "$CXX" "${flags[@]}" "${extra[@]}" -DPFN_VERSION_COMMA=1,0,0,0 -c "$here/$s" -o "$o"; app+=("$o")
     done

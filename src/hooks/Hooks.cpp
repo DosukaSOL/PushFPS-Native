@@ -20,6 +20,7 @@
 #include "../core/Eligibility.h"
 #include "../core/InstallIdentity.h"
 #include "../core/Session.h"
+#include "../core/SessionReport.h"
 #include "../core/SteamLookup.h"
 #include "../core/Log.h"
 #include "../core/Paths.h"
@@ -377,6 +378,23 @@ bool antiCheatLoaded(std::string& which) {
         }
     }
     return false;
+}
+
+void ownGraphicsLibraries(bool& dlss, bool& fsr, bool& xess, bool& frameGen) {
+    dlss = fsr = xess = frameGen = false;
+    HMODULE mods[1024];
+    DWORD needed = 0;
+    if (!K32EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &needed)) return;
+    const DWORD n = std::min<DWORD>(needed / sizeof(HMODULE), DWORD(1024));
+    for (DWORD k = 0; k < n; ++k) {
+        wchar_t name[MAX_PATH] = {};
+        if (!K32GetModuleBaseNameW(GetCurrentProcess(), mods[k], name, MAX_PATH)) continue;
+        const std::string lower = anticheat::lower(paths::narrow(name));
+        dlss = dlss || session_report::isDlss(lower);
+        fsr = fsr || session_report::isFsr(lower);
+        xess = xess || session_report::isXess(lower);
+        frameGen = frameGen || session_report::isFrameGen(lower);
+    }
 }
 
 namespace {

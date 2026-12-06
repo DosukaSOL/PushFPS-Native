@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 //
-// The rows the menu inside a game and the app both show, word for word: what a recording is, and what a
-// comparison clip is. On src/ui/Kit.h. Header-only.
+// The rows the menu inside a game and the app both show, word for word: what a recording is, what a
+// comparison clip is, the fine-tuning of AI picture enhancement. On src/ui/Kit.h. Header-only.
 #pragma once
 #include "../core/Settings.h"
 #include "Kit.h"
@@ -19,6 +19,115 @@ inline const char* sizeName(int recordSize) {
 inline const char* const kQualityNames[] = {"Best", "High", "Smaller files"};
 inline const char* const kLayoutNames[] = {"Split", "Side by side", "Top and bottom", "Swipe"};
 inline const char* const kPictureNames[] = {"Standard", "High", "Near lossless"};
+
+// A whole percentage; at its neutral value it says so in words.
+inline bool percentRow(const char* label, int& value, int low, int high, int neutral, const char* neutralText, const char* help = nullptr) {
+    return sliderRow(label, &value, low, high, value == neutral && neutralText ? neutralText : "%d %%", help);
+}
+
+// AI picture enhancement's fine-tuning: ten controls most people never touch, and the way back.
+inline void fineTuneRows(Settings& s, bool& changed) {
+    if (percentRow("Strength", s.look.total, 0, 200, 100, "As the model made it", "How much of the model's change is kept. 0 shows the game's own picture.")) changed = true;
+    if (percentRow("Brightening", s.look.brighten, 0, 200, 100, "100 %")) changed = true;
+    if (percentRow("Darkening", s.look.darken, 0, 200, 100, "100 %")) changed = true;
+    if (percentRow("Colour", s.look.color, 0, 200, 100, "100 %",
+                   "How far the model may change how strong colours are. Above 100 % small changes are strengthened and large ones held back."))
+        changed = true;
+    if (percentRow("Shadows", s.look.shadows, 0, 200, 100, "100 %")) changed = true;
+    if (percentRow("Midtones", s.look.midtones, 0, 200, 100, "100 %")) changed = true;
+    if (percentRow("Highlights", s.look.highlights, 0, 200, 100, "100 %", "How much of the change is kept in the dark, middle and bright parts of the picture.")) changed = true;
+    if (percentRow("Hue", s.look.hue, 0, 200, 100, "100 %", "How far the model may turn a colour towards another (0 keeps every hue the game's).")) changed = true;
+    if (percentRow("Brightening limit", s.look.maxBrighten, 0, 100, 0, "None")) changed = true;
+    if (percentRow("Darkening limit", s.look.maxDarken, 0, 100, 0, "None",
+                   "The most any place may be brightened or darkened, as a share of the way from black to white. The limit is soft."))
+        changed = true;
+    buttonsRow("Back to the model's own", buttonWidth("Reset fine-tuning"), [&] {
+        if (button("Reset fine-tuning")) {
+            const int tone = s.look.tone, detail = s.look.detail;
+            s.look = enhance::Controls{};
+            s.look.tone = tone;
+            s.look.detail = detail;
+            changed = true;
+        }
+    });
+}
+
+// ---- The key that opens the menu, chosen from a list (the app; inside the game the menu takes the key pressed) ----
+struct KeyChoice {
+    int vk;
+    const char* name;
+};
+inline const KeyChoice kMenuKeys[] = {
+    {0x41, "A"}, {0x42, "B"}, {0x43, "C"}, {0x44, "D"}, {0x45, "E"}, {0x46, "F"}, {0x47, "G"}, {0x48, "H"}, {0x49, "I"}, {0x4A, "J"}, {0x4B, "K"}, {0x4C, "L"}, {0x4D, "M"},
+    {0x4E, "N"}, {0x4F, "O"}, {0x50, "P"}, {0x51, "Q"}, {0x52, "R"}, {0x53, "S"}, {0x54, "T"}, {0x55, "U"}, {0x56, "V"}, {0x57, "W"}, {0x58, "X"}, {0x59, "Y"}, {0x5A, "Z"},
+    {0x30, "0"}, {0x31, "1"}, {0x32, "2"}, {0x33, "3"}, {0x34, "4"}, {0x35, "5"}, {0x36, "6"}, {0x37, "7"}, {0x38, "8"}, {0x39, "9"},
+    {0x70, "F1"}, {0x71, "F2"}, {0x72, "F3"}, {0x73, "F4"}, {0x74, "F5"}, {0x75, "F6"}, {0x76, "F7"}, {0x77, "F8"}, {0x78, "F9"}, {0x79, "F10"}, {0x7A, "F11"}, {0x7B, "F12"},
+    {0x2D, "Insert"}, {0x2E, "Delete"}, {0x24, "Home"}, {0x23, "End"}, {0x21, "Page Up"}, {0x22, "Page Down"}, {0x13, "Pause"}, {0x91, "Scroll Lock"},
+};
+inline constexpr int kMenuKeyCount = int(sizeof kMenuKeys / sizeof kMenuKeys[0]);
+
+// The key's name where it is one of the list's; null for another key (one taken inside the game).
+inline const char* menuKeyName(int vk) {
+    for (const KeyChoice& k : kMenuKeys)
+        if (k.vk == vk) return k.name;
+    return nullptr;
+}
+
+// "Ctrl+Shift+N", as the menu inside the game says it.
+inline std::string menuKeyText(const Settings& s) {
+    std::string t;
+    if (s.menuCtrl) t += "Ctrl+";
+    if (s.menuShift) t += "Shift+";
+    if (s.menuAlt) t += "Alt+";
+    const char* name = menuKeyName(s.menuKey);
+    return t + (name ? name : "another key");
+}
+
+// The two rows the app chooses the menu's key with.
+inline void menuKeyRows(Settings& s, bool& changed) {
+    {
+        const char* names[kMenuKeyCount + 1];
+        int at = kMenuKeyCount;      // a key that is not in the list: it stays until another is chosen
+        for (int k = 0; k < kMenuKeyCount; ++k) {
+            names[k] = kMenuKeys[k].name;
+            if (kMenuKeys[k].vk == s.menuKey) at = k;
+        }
+        names[kMenuKeyCount] = "Another key (chosen in the game)";
+        const int was = at;
+        if (comboRow("The menu's key", &at, names, at == kMenuKeyCount ? kMenuKeyCount + 1 : kMenuKeyCount,
+                     "The key that opens PushFPS Native's menu inside the game, with the keys held below. Inside the game the menu can take any key you press.", 220.0f) &&
+            at != was && at < kMenuKeyCount) {
+            s.menuKey = kMenuKeys[at].vk;
+            changed = true;
+        }
+    }
+    {
+        // Held with it: three keys, each on or off.
+        const float bw = px(64), gap = px(6);
+        const Row r = beginRow("Held with", "Recording, the replay, comparison clips and markers use the same held keys with R, S, C and M.");
+        place(r, bw * 3 + gap * 2, ImGui::GetFrameHeight());
+        bool* held[3] = {&s.menuCtrl, &s.menuShift, &s.menuAlt};
+        const char* labels[3] = {"Ctrl", "Shift", "Alt"};
+        for (int k = 0; k < 3; ++k) {
+            if (k) ImGui::SameLine(0, gap);
+            if (button(labels[k], *held[k] ? Button::Primary : Button::Plain, bw)) {
+                *held[k] = !*held[k];
+                changed = true;
+            }
+        }
+        endRow(r);
+    }
+}
+
+// Whether any of the fine-tuning is away from the model's own.
+inline bool fineTuned(const Settings& s) {
+    enhance::Controls plain;
+    plain.tone = s.look.tone;
+    plain.detail = s.look.detail;
+    const enhance::Controls& a = s.look;
+    return a.total != plain.total || a.brighten != plain.brighten || a.darken != plain.darken || a.color != plain.color || a.shadows != plain.shadows ||
+           a.midtones != plain.midtones || a.highlights != plain.highlights || a.hue != plain.hue || a.maxBrighten != plain.maxBrighten || a.maxDarken != plain.maxDarken;
+}
 
 // The rows that say what a recording is: shared by the card and by the sheet that comes up before one starts.
 inline void recordingRows(Settings& s, bool& changed) {

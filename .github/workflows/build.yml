@@ -73,7 +73,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests", "SessionTests", "OptimizerTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -1611,6 +1611,85 @@ jobs:
           if (@(Get-ChildItem $root -Recurse -File | Where-Object { $_.Name -like "pushfps-native-*" -or $_.Name -eq "dxgi.dll" }).Count) { throw "listing the games wrote into a game's folder" }
           exit 0
 
+      - name: What a game ran at, and "Optimise this game"
+        shell: pwsh
+        run: |
+          . .\tests\ci\Native.ps1
+          # A game nobody has played with PushFPS Native yet: no session, and the proposal goes by the hardware
+          # and says so.
+          $dir = "$env:RUNNER_TEMP\session"
+          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $exe = "$dir\TestGame11.exe"
+          Copy-Item "$env:TESTS\TestGame11.exe" $exe
+          Install-Native $exe
+          function App([string[]]$a) { $j = (& $script:NativeApp @a | Out-String | ConvertFrom-Json); $global:LASTEXITCODE = 0; $j }
+          $sessions = "$env:LOCALAPPDATA\PushFPS Native\sessions"
+          $pc = App @("--pc", "--json")
+          Write-Host "this machine: $($pc | ConvertTo-Json -Compress)"
+          if ($pc.schema -ne 1 -or $pc.threads -lt 1 -or $pc.ramMb -lt 512) { throw "the PC was not read" }
+          $s = App @("--session", "`"$exe`"", "--json")
+          if ($s.have -ne $false) { throw "a game that was never played has a session: $($s | ConvertTo-Json -Compress)" }
+          $o = App @("--optimise", "`"$exe`"", "--json")
+          if ($o.measured -ne $false -or $o.basis -notmatch "hardware alone" -or $o.basis -notmatch "optimise again") { throw "without a session it did not say that it goes by the hardware: $($o | ConvertTo-Json -Compress)" }
+
+          # Played for less than twenty seconds: says too little, so nothing is written.
+          & $exe --seconds 4 --no-resize
+          if ($LASTEXITCODE -ne 0) { throw "the game did not run" }
+          if ((App @("--session", "`"$exe`"", "--json")).have -ne $false) { throw "a session of a few seconds was kept" }
+
+          # Played with frame generation on, as a person plays (no test mode): PushFPS Native writes what the
+          # game ran at, and the app reads it.
+          $ini = Get-NativeSettings $exe
+          (Get-Content $ini) -replace '^FrameGeneration=.*$', 'FrameGeneration=2' | Set-Content $ini
+          if (-not (Select-String -Path $ini -Pattern '^FrameGeneration=2$' -Quiet)) { Get-Content $ini | Write-Host; throw "the settings file has no frame generation line" }
+          & $exe --seconds 27 --no-resize
+          if ($LASTEXITCODE -ne 0) { throw "the game did not run for its session" }
+          Get-ChildItem $sessions | ForEach-Object { Write-Host "session file: $($_.Name)" }
+          $s = App @("--session", "`"$exe`"", "--json")
+          Write-Host "session: $($s | ConvertTo-Json -Compress)"
+          if ($s.have -ne $true -or $s.seconds -lt 20 -or $s.seconds -gt 40) { throw "no session was written for a game that ran half a minute" }
+          if ($s.api -ne "Direct3D 11" -or $s.width -lt 320 -or $s.height -lt 180 -or $s.gameFps -lt 1 -or $s.gameFpsLow -gt $s.gameFps) { throw "the session does not say what the game ran at" }
+          # Whether frames were made in between depends on this machine's screen (none are made where the
+          # game already runs as fast as the screen refreshes): where they were, the session says what they cost.
+          if ($s.multiplier -eq 2) {
+            if ($s.fgMs -le 0 -or $s.shownFps -lt $s.gameFps * 1.5) { throw "frame generation ran at 2X and the session does not say what was shown or what it cost" }
+          } else {
+            Write-Host "no frames were made in between on this machine (the game at $($s.gameFps) FPS on a $($s.refreshHz) Hz screen)"
+            if ($s.multiplier -ne 1 -or $s.fgMs -ne 0) { throw "the session says frame generation ran, and it did not" }
+          }
+          if ($s.shownFps -lt $s.gameFps * 0.9) { throw "fewer frames shown than the game made" }
+          if ($s.enhanceRan -ne $false -or $s.ownDlss -ne $false -or $s.ownFrameGen -ne $false) { throw "the session says something ran that did not" }
+          # Nothing in the file says who plays or where: no path, no user name.
+          $file = Get-ChildItem $sessions -Filter "TestGame11.exe.*.ini" | Sort-Object LastWriteTime | Select-Object -Last 1
+          $text = Get-Content $file.FullName -Raw
+          if ($text -match [regex]::Escape($env:USERNAME) -or $text -match '[A-Za-z]:\\' -or $text -match [regex]::Escape($env:COMPUTERNAME)) { $text | Write-Host; throw "the session file holds a path or a name" }
+          if (-not (Select-String -Path (Get-NativeLog $exe) -Pattern "session: \d+ s measured" -Quiet)) { throw "the game's log does not say that the session was written" }
+
+          # The proposal now goes by it; taking it leaves nothing more to propose; a second look says so.
+          $o = App @("--optimise", "`"$exe`"", "--json")
+          Write-Host "proposal: $($o | ConvertTo-Json -Compress -Depth 4)"
+          if ($o.measured -ne $true -or $o.basis -notmatch "last session" -or $o.basis -notmatch "FPS") { throw "with a session it did not go by it" }
+          foreach ($c in $o.changes) { if (-not $c.key -or -not $c.why -or $c.from -eq $c.to) { throw "a change without a reason, or one that changes nothing: $($c | ConvertTo-Json -Compress)" } }
+          $before = (Get-FileHash $ini).Hash
+          $a = App @("--optimise", "`"$exe`"", "--apply", "--json")
+          if (@($o.changes).Count -gt 0) {
+            if ($a.applied -ne $true -or (Get-FileHash $ini).Hash -eq $before) { throw "the proposal was not written" }
+          } else {
+            if ($a.applied -ne $false -or (Get-FileHash $ini).Hash -ne $before) { throw "with nothing to change, something was written" }
+          }
+          $again = App @("--optimise", "`"$exe`"", "--json")
+          if (@($again.changes).Count -ne 0) { throw "after taking the proposal there is more to propose: $($again | ConvertTo-Json -Compress -Depth 4)" }
+          foreach ($goal in "lower-delay", "quality") {
+            $g = App @("--optimise", "`"$exe`"", "--goal", $goal, "--json")
+            if ($g.goal -ne $goal -or $g.measured -ne $true) { throw "the goal $goal was not taken" }
+          }
+          # The game still runs with what was written.
+          & $exe --frames 30 --no-resize
+          if ($LASTEXITCODE -ne 0) { throw "the game did not run with the optimised settings" }
+          $null = Invoke-NativeApp @("--remove", "`"$exe`"")
+          exit 0
+
       - name: Screenshots of the in-game menu
         shell: pwsh
         run: |
@@ -1664,7 +1743,17 @@ jobs:
             $list += "`"$root\$($g.folder)\$($g.exe)`""
           }
           New-Item -ItemType Directory -Force "$root\Arena Nine\EasyAntiCheat" | Out-Null
+          # The test games carry no icon of their own. One entry that does (the app's own program under a
+          # game's name), so that the pictures show that a program's icon is read and drawn.
+          New-Item -ItemType Directory -Force "$root\Lantern Bay" | Out-Null
+          Copy-Item $script:NativeApp "$root\Lantern Bay\LanternBay.exe"
+          $list += "`"$root\Lantern Bay\LanternBay.exe`""
           Install-Native "$root\Meadow Keep\MeadowKeep.exe"
+          # Played for half a minute with frame generation on, so that its page has a session to show.
+          $ini = Get-NativeSettings "$root\Meadow Keep\MeadowKeep.exe"
+          (Get-Content $ini) -replace '^FrameGeneration=.*$', 'FrameGeneration=2' | Set-Content $ini
+          & "$root\Meadow Keep\MeadowKeep.exe" --seconds 26 --no-resize
+          if ($LASTEXITCODE -ne 0) { throw "the game for the pictures did not run" }
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(0, 0)
           # fold: a bit for each of a game's cards that is folded (1023: all of them).
@@ -1677,6 +1766,10 @@ jobs:
             @{ name = "app-banner"; more = @("--banner", "--fold", "1020") },
             @{ name = "app-safety"; more = @("--sheet", "safety") },
             @{ name = "app-about"; more = @("--sheet", "about") },
+            @{ name = "app-session"; more = @("--fold", "511") },
+            @{ name = "app-enhance"; more = @("--fold", "1019") },
+            @{ name = "app-optimise"; more = @("--sheet", "optimise") },
+            @{ name = "app-optimise-new"; more = @("--sheet", "optimise", "--select", "1") },
             @{ name = "app-wide"; more = @("--size", "1920x1080") },
             @{ name = "app-narrow"; more = @("--size", "960x640") }
           )
@@ -1873,10 +1966,10 @@ jobs:
 
   screenshots:
     needs: build
-    # From dev: the pictures the README and the website use. From a pull request of a ui/ branch (or of the app's library): the same
+    # From dev: the pictures the README and the website use. From a pull request out of this repository: the same
     # pictures on their own branch, to look at a change of the interface before it is merged.
     # (Also when a later step of the build failed: the pictures are taken before that, and are what one wants then.)
-    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'ui/') || github.head_ref == 'feat/library'))) }}
+    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

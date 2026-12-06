@@ -23,6 +23,7 @@ struct GameFiles {
     std::string id;          // sixteen hex digits made from it
     std::wstring settings;   // ...\games\<name>.ini
     std::wstring log;        // ...\logs\<name>.log
+    std::wstring session;    // ...\sessions\<the game's own name>.ini: what it ran at, measured inside it (SessionReport.h)
     bool own = false;        // names of its own: another game has the plain ones
     bool claim = false;      // the plain settings file gets this game's name at the next save
     std::string keepFor;     // the plain file's former game, gone from its place: its settings are kept first
