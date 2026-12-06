@@ -432,7 +432,7 @@ jobs:
           # The menu draws the mouse pointer: keep the build machine's pointer off the game's window.
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(0, 0)
-          foreach ($tab in 0, 1, 2, 3, 4) {
+          foreach ($tab in 0, 1, 2, 3, 4, 5) {
             # On the software renderer the frame rates are a build machine's, not a game's: the first tab
             # is shown with frame generation off, so no rate is printed in it.
             $env:PUSHFPS_NATIVE_TEST_FG = if ($tab -eq 0) { "1" } else { "2" }
