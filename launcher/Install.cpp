@@ -665,7 +665,7 @@ void settleInterrupted(const std::wstring& exe) {
     settle(folder, fs, message, result);
 }
 
-bool refresh(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, const std::string& version) {
+bool refresh(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, const std::string& version, const std::string& backFrom) {
     GameFolder folder;
     std::wstring why, message;
     if (!openGameFolder(exe, folder, why) || !unsafeAny(folder).empty()) return false;
@@ -678,8 +678,9 @@ bool refresh(const std::wstring& exe, const std::wstring& dll64, const std::wstr
     }
     const Scan s = scan(exe);
     if (s.oursVersion.empty() || !s.antiCheat.empty()) return false;
-    // Only ever newer, never back (another copy of the app, such as PushFPS's own, may be older).
-    if (!newer(version, s.oursVersion)) return false;
+    // Only ever newer, never back (another copy of the app, such as PushFPS's own, may be older): except
+    // from the one version this app just gave up, whose file is the one to get away from.
+    if (!newer(version, s.oursVersion) && (backFrom.empty() || s.oursVersion != backFrom || s.oursVersion == version)) return false;
     const std::string library = s.dxgi == Scan::Dxgi::Ours ? s.installAs : paths::narrow(s.oursElsewhere);
     const std::wstring& source = s.x86 ? dll86 : dll64;
     if (library.empty() || !exists(source)) return false;

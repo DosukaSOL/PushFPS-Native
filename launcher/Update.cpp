@@ -15,6 +15,7 @@
 
 #include "../src/core/Paths.h"
 #include "../src/core/UpdateRules.h"
+#include "../src/core/UpdateTransaction.h"
 #include "Install.h"
 #include "UpdateKey.h"
 
@@ -203,6 +204,97 @@ void writeIni(bool autoCheck, long long last) {
     paths::writeFileAtomically(iniFile(), "; PushFPS Native's update check\nAutoCheck=" + std::to_string(autoCheck ? 1 : 0) + "\nLastCheck=" + std::to_string(last) + "\n");
 }
 
+// The app's folder for the update transaction (src/core/UpdateTransaction.h). Every name is relative to it.
+class AppFs : public update_tx::Fs {
+public:
+    explicit AppFs(std::wstring folder) : folder_(std::move(folder)) {}
+    std::wstring path(const std::string& name) const { return folder_ + L"\\" + paths::widen(name); }
+    bool exists(const std::string& name) override { return launcher::exists(path(name)); }
+    bool hash(const std::string& name, std::string& out) override {
+        std::string data;
+        if (!paths::readFile(path(name), data, 128 * 1024 * 1024)) return false;
+        out = sha256(data);
+        return out.size() == 64;
+    }
+    bool copy(const std::string& from, const std::string& to) override {
+        const std::wstring target = path(to);
+        const size_t slash = target.find_last_of(L'\\');
+        if (slash != std::wstring::npos) CreateDirectoryW(target.substr(0, slash).c_str(), nullptr);
+        if (!CopyFileW(path(from).c_str(), target.c_str(), TRUE)) return false;        // never over a file that is there
+        // On the disk before it counts (a power cut right after must not leave a copy that only looks whole).
+        HANDLE h = CreateFileW(target.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        const bool ok = FlushFileBuffers(h) != 0;
+        CloseHandle(h);
+        return ok;
+    }
+    bool move(const std::string& from, const std::string& to) override { return MoveFileExW(path(from).c_str(), path(to).c_str(), MOVEFILE_WRITE_THROUGH) != 0; }
+    bool remove(const std::string& name) override {
+        if (DeleteFileW(path(name).c_str())) return true;
+        const DWORD e = GetLastError();
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+    }
+    bool write(const std::string& name, const std::string& text) override { return paths::writeFileAtomically(path(name), text); }
+    bool read(const std::string& name, std::string& text) override { return paths::readFile(path(name), text, 64 * 1024); }
+
+private:
+    std::wstring folder_;
+};
+
+const char* const kReceipt[] = {"SHA256SUMS.txt", "SHA256SUMS.txt.sig"};
+void tidyAfterUpdate(AppFs& fs) {
+    update_tx::tidy(fs, {kReceipt[0], kReceipt[1]});
+    RemoveDirectoryW(fs.path("update").c_str());        // only when it is empty
+}
+
+// The machine a program file is for (0x8664 x64, 0x14c x86), from its header; 0: not a program.
+unsigned machineOf(const std::wstring& file) {
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    unsigned char b[4096] = {};
+    DWORD n = 0;
+    const bool read = ReadFile(h, b, sizeof b, &n, nullptr) != 0;
+    CloseHandle(h);
+    if (!read || n < 0x40 || b[0] != 'M' || b[1] != 'Z') return 0;
+    const unsigned at = unsigned(b[0x3c]) | unsigned(b[0x3d]) << 8 | unsigned(b[0x3e]) << 16 | unsigned(b[0x3f]) << 24;
+    if (at > n - 6u || at + 6u > n || b[at] != 'P' || b[at + 1] != 'E' || b[at + 2] != 0 || b[at + 3] != 0) return 0;
+    return unsigned(b[at + 4]) | unsigned(b[at + 5]) << 8;
+}
+
+// Whether the installed programs are what this version's should be. After an update the signed list they
+// were downloaded with is still in update\: every program is then held against it once more.
+bool filesRight(AppFs& fs, std::string& why) {
+    struct Library { const char* name; unsigned machine; };
+    for (const Library& l : {Library{"pushfps-native-dxgi.dll", 0x8664u}, Library{"pushfps-native-x86.dll", 0x14cu}}) {
+        const std::wstring file = fs.path(l.name);
+        if (!launcher::exists(file)) { why = std::string(l.name) + " is missing"; return false; }
+        if (machineOf(file) != l.machine) { why = std::string(l.name) + " is not the " + (l.machine == 0x8664u ? "64-bit" : "32-bit") + " library"; return false; }
+        const std::string v = versionOf(file, nullptr);
+        if (v != PFN_VERSION_STRING) { why = std::string(l.name) + " is version " + (v.empty() ? std::string("unknown") : v) + ", and the app is " PFN_VERSION_STRING; return false; }
+    }
+    std::string sums, signature;
+    if (fs.read(std::string(update_tx::kStaging) + kReceipt[0], sums) && paths::readFile(fs.path(std::string(update_tx::kStaging) + kReceipt[1]), signature, 4096)) {
+        if (!signatureOk(sums, signature) || !update::checkSums(sums, update::parseVersion(PFN_VERSION_STRING)).empty()) { why = "the signed list this version came with does not check out"; return false; }
+        for (const std::string& p : update_tx::programs()) {
+            const auto want = update::sumFor(sums, update_tx::assetOf(p));
+            std::string have;
+            if (!want || !fs.hash(p, have) || have != *want) { why = p + " is not the file the signed list names"; return false; }
+        }
+    }
+    return true;
+}
+
+void startApp(const std::wstring& folder, const std::wstring& arguments = {}) {
+    const std::wstring exe = folder + L"\\PushFPS Native.exe";
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = L"\"" + exe + L"\"" + (arguments.empty() ? std::wstring() : L" " + arguments);
+    if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, folder.c_str(), &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -252,6 +344,10 @@ bool installApp(std::wstring& why, bool start) {
     }
     for (const wchar_t* f : extra)
         if (exists(from + L"\\" + f)) CopyFileW((from + L"\\" + f).c_str(), (to + L"\\" + f).c_str(), FALSE);
+    // An installation by hand starts clean: an update's journal and the list of a version kept "before"
+    // belong to the installation that was here.
+    DeleteFileW((to + L"\\" + paths::widen(update_tx::kJournal)).c_str());
+    DeleteFileW((to + L"\\" + paths::widen(update_tx::kPreviousList)).c_str());
     const std::wstring exe = to + L"\\PushFPS Native.exe";
     // The Start menu shortcut (COM started here too: the command line runs before the window starts it).
     const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -349,12 +445,162 @@ bool signatureMatches(const std::wstring& path, const std::wstring& signature) {
     return paths::readFile(path, data, 256 * 1024) && paths::readFile(signature, sig, 4096) && signatureOk(data, sig);
 }
 
-void cleanUpAfterUpdate() {
-    const std::wstring f = appFolder();
-    for (const std::string& a : update::files()) DeleteFileW((f + L"\\" + paths::widen(update::installedName(a)) + L".old").c_str());
-    const std::wstring staging = f + L"\\update";
-    for (const std::string& a : update::files()) DeleteFileW((staging + L"\\" + paths::widen(a)).c_str());
-    RemoveDirectoryW(staging.c_str());
+// ---------------------------------------------------------------------------------------------
+UpdateStart updateAtStart(bool startAfter) {
+    UpdateStart r;
+    const std::wstring here = appFolder(), installed = installFolder();
+    // The copy of the version before, started by hand from its folder (the way out when the installed app
+    // does not start at all): it puts itself back and starts from its place.
+    if (!installed.empty() && lower(here) == lower(installed + L"\\previous")) {
+        AppFs fs(installed);
+        const std::string inPlace = versionOf(installed + L"\\PushFPS Native.exe", nullptr);
+        std::string why;
+        if (update_tx::back(fs, inPlace == PFN_VERSION_STRING ? std::string() : inPlace, "it was started from the copy of the version before", why)) {
+            if (startAfter) startApp(installed);
+            r.restarting = true;
+        } else {
+            r.say = L"The version before could not be put back: " + paths::widen(why) + L".";
+            r.sayBad = true;
+        }
+        return r;
+    }
+    if (!runningInstalled() || managedByPushFps()) return r;
+    AppFs fs(here);
+    const update_tx::Journal before = update_tx::readJournal(fs);
+    const update_tx::Start s = update_tx::atStart(fs, PFN_VERSION_STRING);
+    if (s.goBack) {
+        std::string why;
+        if (update_tx::back(fs, s.goneFrom, s.reason, why)) {
+            if (startAfter) startApp(here);
+            r.restarting = true;
+            r.say = L"Gone back to the version before: " + paths::widen(s.reason) + L".";
+        } else {
+            r.say = L"PushFPS Native tried to go back to the version before (" + paths::widen(s.reason) + L") and could not: " + paths::widen(why) +
+                    L". If it does not work as it should, download it again from its page.";
+            r.sayBad = true;
+        }
+        return r;
+    }
+    r.watched = s.watched;
+    r.say = paths::widen(s.say);
+    r.sayBad = s.sayBad;
+    // Windows' list of apps names the version that is in place (after going back, the one from before).
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kUninstallKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+        wchar_t have[64] = {};
+        DWORD bytes = sizeof have - sizeof(wchar_t), type = 0;
+        const bool read = RegQueryValueExW(key, L"DisplayVersion", nullptr, &type, reinterpret_cast<BYTE*>(have), &bytes) == ERROR_SUCCESS && type == REG_SZ;
+        const std::wstring own = PFN_VERSION_STRING_W;
+        if (!read || own != have) RegSetValueExW(key, L"DisplayVersion", 0, REG_SZ, reinterpret_cast<const BYTE*>(own.c_str()), DWORD((own.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(key);
+    }
+    if (before.phase == update_tx::Phase::WentBack && !before.damaged) {
+        r.wentBackFrom = before.failed;
+        r.justWentBack = !before.told;
+    }
+    if (!s.watched) tidyAfterUpdate(fs);
+    return r;
+}
+
+bool confirmHealthy(unsigned long supervisor, std::wstring& why) {
+    AppFs fs(appFolder());
+    std::string w;
+    if (!filesRight(fs, w)) {
+        why = paths::widen(w);
+        return false;
+    }
+    update_tx::healthy(fs, PFN_VERSION_STRING);
+    tidyAfterUpdate(fs);
+    if (supervisor) {
+        const std::wstring name = L"Local\\PushFPSNativeHealthy-" + std::to_wstring(supervisor);
+        if (HANDLE said = OpenEventW(EVENT_MODIFY_STATE, FALSE, name.c_str())) {
+            SetEvent(said);
+            CloseHandle(said);
+        }
+    }
+    return true;
+}
+
+int finishUpdate(std::wstring& why, bool startAfter) {
+    const std::wstring folder = appFolder(), exe = folder + L"\\PushFPS Native.exe";
+    AppFs fs(folder);
+    const update_tx::Journal j = update_tx::readJournal(fs);
+    const std::string version = j.to.empty() ? std::string("the new version") : "version " + j.to;
+    const DWORD me = GetCurrentProcessId();
+    HANDLE said = CreateEventW(nullptr, TRUE, FALSE, (L"Local\\PushFPSNativeHealthy-" + std::to_wstring(me)).c_str());
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = L"\"" + exe + L"\" --after-update " + std::to_wstring(me);
+    std::string reason;
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, folder.c_str(), &si, &pi)) {
+        reason = version + " could not be started (Windows' error " + std::to_string(GetLastError()) + ")";
+    } else {
+        CloseHandle(pi.hThread);
+        if (!said) {
+            // No way to hear from it: it is left to itself (a version that begins twice without running
+            // well is taken back at its third start).
+            CloseHandle(pi.hProcess);
+            return 0;
+        }
+        HANDLE both[2] = {said, pi.hProcess};
+        const DWORD w = WaitForMultipleObjects(2, both, FALSE, 90 * 1000);
+        // It ended: with its word given just before (closed at once by the person), or without.
+        const bool healthy = w == WAIT_OBJECT_0 || WaitForSingleObject(said, 0) == WAIT_OBJECT_0;
+        const bool ended = WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0;
+        DWORD code = 0;
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hProcess);
+        if (healthy || !ended) {
+            // Running well, or still running without having said so (a slow start): it stays.
+            CloseHandle(said);
+            return 0;
+        }
+        reason = code == DWORD(kNotHealthy) ? version + " found that its own files were not right" : version + " ended before it ran properly (code " + std::to_string(code) + ")";
+    }
+    if (said) CloseHandle(said);
+    std::string w;
+    if (!update_tx::back(fs, j.to, reason, w)) {
+        why = paths::widen(reason + "; going back to the version before failed: " + w);
+        return 2;
+    }
+    why = paths::widen(reason);
+    if (startAfter) startApp(folder);
+    return 1;
+}
+
+std::string canGoBackTo() {
+    if (!runningInstalled() || managedByPushFps()) return {};
+    AppFs fs(appFolder());
+    return update_tx::canGoBackTo(fs, PFN_VERSION_STRING);
+}
+
+bool goBack(const std::string& reason, std::wstring& why, bool startAfter) {
+    if (!runningInstalled() || managedByPushFps()) { why = L"only an installed PushFPS Native keeps the version before"; return false; }
+    AppFs fs(appFolder());
+    std::string w;
+    if (!update_tx::back(fs, PFN_VERSION_STRING, reason, w)) {
+        why = paths::widen(w);
+        return false;
+    }
+    if (startAfter) startApp(appFolder());
+    return true;
+}
+
+std::string updateStateJson() {
+    AppFs fs(appFolder());
+    const update_tx::Journal j = update_tx::readJournal(fs);
+    const update_tx::Kept kept = update_tx::readKept(fs);
+    const char* phases[] = {"none", "switching", "installed", "healthy", "going-back", "went-back"};
+    auto text = [](const std::string& v) {
+        std::string o = "\"";
+        for (char c : v)
+            if (c != '"' && c != '\\' && static_cast<unsigned char>(c) >= 0x20) o += c;
+        return o + "\"";
+    };
+    return std::string("{\"schema\":1,\"version\":") + text(PFN_VERSION_STRING) + ",\"installed\":" + (runningInstalled() ? "true" : "false") + ",\"phase\":\"" +
+           (j.damaged ? "damaged" : phases[int(j.phase)]) + "\",\"from\":" + text(j.from) + ",\"to\":" + text(j.to) + ",\"starts\":" + std::to_string(j.starts) + ",\"failed\":" +
+           text(j.failed) + ",\"why\":" + text(j.why) + ",\"kept\":" + (kept.ok ? text(kept.version) : std::string("\"\"")) + ",\"canGoBackTo\":" +
+           text(update_tx::canGoBackTo(fs, PFN_VERSION_STRING)) + "}";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -432,33 +678,34 @@ void Updater::run(bool install) {
             } else if (const std::string bad = update::checkSums(sums, plan.version); !bad.empty()) {
                 set(State::Failed, bad);
             } else {
-                // Every file is downloaded and checked before any is put in place.
+                // Every file is downloaded and checked before any is put in place. The signed list stays
+                // with them: the new version holds its files against it once more when it first runs.
                 const std::wstring folder = appFolder(), staging = folder + L"\\update";
                 CreateDirectoryW(staging.c_str(), nullptr);
-                bool ok = true;
+                bool ok = writeAll(staging + L"\\" + paths::widen(kReceipt[0]), sums) && writeAll(staging + L"\\" + paths::widen(kReceipt[1]), signature);
+                if (!ok) why = "the update could not be written to the app's folder";
                 for (const update::Asset& a : plan.files) {
+                    if (!ok) break;
                     std::string data;
                     if (!httpGet(a.url, data, 64 * 1024 * 1024, why)) { ok = false; break; }
                     if (sha256(data) != *update::sumFor(sums, a.name)) { ok = false; why = a.name + " does not match its signed checksum: nothing was installed"; break; }
                     if (!writeAll(staging + L"\\" + paths::widen(a.name), data)) { ok = false; why = "the update could not be written to the app's folder"; break; }
                 }
-                // Put in place: each old file moved aside (a running program can be renamed), the new one
-                // moved in; any failure puts the old files back.
-                struct Moved { std::wstring target; bool hadOld; };
-                std::vector<Moved> moved;
-                for (size_t k = 0; ok && k < plan.files.size(); ++k) {
-                    const std::wstring target = folder + L"\\" + paths::widen(update::installedName(plan.files[k].name));
-                    const std::wstring fresh = staging + L"\\" + paths::widen(plan.files[k].name);
-                    const bool had = exists(target);
-                    if (had && !MoveFileExW(target.c_str(), (target + L".old").c_str(), MOVEFILE_REPLACE_EXISTING)) { ok = false; why = "an old file could not be moved aside"; break; }
-                    moved.push_back({target, had});
-                    if (!MoveFileExW(fresh.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { ok = false; why = "a new file could not be put in place"; break; }
+                // Put in place as a transaction (src/core/UpdateTransaction.h): the running version is
+                // copied aside and read back, then each program is switched; a step that fails puts every
+                // program back, and one that is cut off is taken back when the app next starts.
+                if (ok) {
+                    AppFs fs(folder);
+                    std::vector<std::string> newSums;
+                    for (const std::string& p : update_tx::programs()) newSums.push_back(*update::sumFor(sums, update_tx::assetOf(p)));
+                    set(State::Installing, "keeping the version you have");
+                    ok = update_tx::keep(fs, PFN_VERSION_STRING, why);
+                    if (ok) {
+                        set(State::Installing, "putting the new version in place");
+                        ok = update_tx::switchTo(fs, PFN_VERSION_STRING, update::text(plan.version), newSums, why);
+                    }
                 }
                 if (!ok) {
-                    for (const Moved& m : moved) {
-                        DeleteFileW(m.target.c_str());
-                        if (m.hadOld) MoveFileExW((m.target + L".old").c_str(), m.target.c_str(), MOVEFILE_REPLACE_EXISTING);
-                    }
                     set(State::Failed, why);
                 } else {
                     HKEY key = nullptr;

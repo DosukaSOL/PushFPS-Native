@@ -37,8 +37,39 @@ bool uninstallApp(const std::vector<std::wstring>& games, std::wstring& why);
 // Whether `signature` is a valid signature of the file `path` with the key in UpdateKey.h (CI checks a
 // signature made with the release key, tests/data/update, through the app: Windows accepts its signatures).
 bool signatureMatches(const std::wstring& path, const std::wstring& signature);
-// After an update: the files of the version before are removed (they were kept until now).
-void cleanUpAfterUpdate();
+
+// ---- The app's own update as a transaction with a way back (src/core/UpdateTransaction.h; what each
+// step does and how to get out by hand: docs/UPDATES.md).
+struct UpdateStart {
+    bool restarting = false;     // the version before was put back and has been started: this app closes at once
+    bool watched = false;        // this version was just installed and has not run well yet: confirmHealthy() once it does
+    std::wstring say;            // something to tell the person, once
+    bool sayBad = false;
+    std::string wentBackFrom;    // the version given up, when the installed version is one that was gone back to
+    bool justWentBack = false;   // this is that version's first start since: the games that got the given-up version's file get this one's
+};
+// What a starting app does first (an installed app; anything else does nothing): an update or a way back
+// that was cut off is taken back to the version kept in "previous"; a new version that began twice
+// without running well likewise; otherwise what an update left is tidied away. A copy of the app started
+// from the folder "previous" puts itself back.
+UpdateStart updateAtStart(bool startAfter = true);
+// A watched start runs well: its files are checked (both libraries there, of this version and of their own
+// architecture; after an update, every program against the signed list it came with), the journal says
+// healthy, and the app that installed it is told (`supervisor`: its process, 0 none). False with why: the
+// files are not right; the caller ends with kNotHealthy when it is supervised, and goes back itself when not.
+constexpr int kNotHealthy = 86;
+bool confirmHealthy(unsigned long supervisor, std::wstring& why);
+// After a switch: starts the new version, waits for its word, and goes back to the version before when it
+// ends without having given it (it did not start, it crashed, its files were not right). A new version
+// that is still running and has not said anything in time is left alone. 0: the new version stays;
+// 1: gone back (the version before has been started unless `startAfter` is false); 2: going back failed (why).
+int finishUpdate(std::wstring& why, bool startAfter = true);
+// "Go back to the version before": the version that can be gone back to ("" none), and going there. True:
+// the version before is in place and has been started; this app closes.
+std::string canGoBackTo();
+bool goBack(const std::string& reason, std::wstring& why, bool startAfter = true);
+// For --update-state: the journal and what is kept, as JSON.
+std::string updateStateJson();
 
 class Updater {
 public:

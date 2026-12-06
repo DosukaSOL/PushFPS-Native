@@ -15,6 +15,7 @@
 #include "../../src/core/SlotOwnership.h"
 #include "../../src/core/TrustedGames.h"
 #include "../../src/core/UpdateRules.h"
+#include "../../src/core/UpdateTransaction.h"
 #include "../../src/record/AudioTimeline.h"
 #include "../../src/core/GameProfile.h"
 #include "../../src/record/RecordFinish.h"

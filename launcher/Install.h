@@ -97,7 +97,9 @@ Result repair(const std::wstring& exe, const std::wstring& dll64, const std::wst
 // beside the game, when it is an older version than `version`, is replaced by the app's own (the same name
 // and architecture, its record with it). A game that is running keeps its file until the next start of the
 // app. True when the file was replaced.
-bool refresh(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, const std::string& version);
+// `backFrom`: after the app went back to the version before, the version it gave up: a game that got that
+// version's file gets this one's again (otherwise a file is only ever replaced by a newer one).
+bool refresh(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, const std::string& version, const std::string& backFrom = {});
 // Only the first half of that: an interrupted change is finished or undone, temporary files go. For a copy
 // of the app that does not update games itself (one that is not installed, or PushFPS's own).
 void settleInterrupted(const std::wstring& exe);

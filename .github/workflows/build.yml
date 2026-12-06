@@ -73,7 +73,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests", "SessionTests", "OptimizerTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "UpdateTxTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests", "SessionTests", "OptimizerTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -1926,6 +1926,162 @@ jobs:
           Start-Sleep -Seconds 8
           if (Test-Path $dest) { throw "the app's folder was left" }
           Write-Host "installed, refused inside PushFPS, refused a wrong signature, removed"
+
+      - name: The app's own update on a real folder (cut off, taken back, healthy, gone back by hand)
+        shell: pwsh
+        run: |
+          # The steps of an update are tested one by one, with every failure and a power cut at every point,
+          # on a folder in memory (tests/unit/UpdateTxTests.cpp). Here the same code runs on a real folder
+          # with the real app: the states an update leaves are set up as the app writes them, and the app is
+          # started as a person starts it. (A whole update cannot be played here: its files must be signed
+          # with the release key, which no test has.)
+          $v = "${{ steps.version.outputs.version }}"
+          $pkg = "package\PushFPS-Native-$v"
+          $dest = Join-Path $env:LOCALAPPDATA "Programs\PushFPS Native"
+          $app = "$dest\PushFPS Native.exe"
+          $programs = "PushFPS Native.exe", "pushfps-native-dxgi.dll", "pushfps-native-x86.dll"
+          function Stop-App { Get-Process "PushFPS Native" -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 700 }
+          Stop-App
+          Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
+          & "$pkg\PushFPS Native.exe" --install-app --no-start | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "the app did not install itself" }
+          # The app asks the internet nothing in this step.
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\PushFPS Native" | Out-Null
+          [IO.File]::WriteAllText("$env:LOCALAPPDATA\PushFPS Native\update.ini", "; PushFPS Native's update check`nAutoCheck=0`nLastCheck=0`n")
+          function State { $j = (& $app --update-state | Out-String | ConvertFrom-Json); $global:LASTEXITCODE = 0; $j }
+          function Hashes { @($programs | ForEach-Object { if (Test-Path "$dest\$_") { (Get-FileHash "$dest\$_" -Algorithm SHA256).Hash.ToLower() } else { "missing" } }) }
+          function Whole([string]$what) { $h = Hashes; for ($k = 0; $k -lt 3; $k++) { if ($h[$k] -ne $good[$k]) { throw "${what}: $($programs[$k]) is not the installed program ($($h[$k]))" } } }
+          $good = Hashes
+          $s = State
+          Write-Host "fresh: $($s | ConvertTo-Json -Compress)"
+          if ($s.phase -ne "none" -or $s.canGoBackTo -ne "" -or $s.kept -ne "" -or $s.installed -ne $true -or $s.version -ne $v) { throw "a fresh installation should have no update under way and nothing to go back to" }
+          # The version before, as an update keeps it: the three programs and the list of their SHA-256.
+          function Keep([string]$as) {
+            New-Item -ItemType Directory -Force "$dest\previous" | Out-Null
+            $lines = @("; kept by the build's test", "Version=$as")
+            for ($k = 0; $k -lt 3; $k++) { Copy-Item "$pkg\$($programs[$k])" "$dest\previous\$($programs[$k])" -Force; $lines += "Sha256.$k=$($good[$k])" }
+            [IO.File]::WriteAllText("$dest\previous\previous.ini", (($lines + "End=1") -join "`n") + "`n")
+          }
+          function Journal([string]$phase, [string]$from, [string]$to, [int]$starts) {
+            [IO.File]::WriteAllText("$dest\update-state.ini", "Phase=$phase`nFrom=$from`nTo=$to`nStarts=$starts`nFailed=`nWhy=`nTold=0`nEnd=1`n")
+          }
+          function Settle { $text = (& $app --settle-update | Out-String).Trim(); $code = $LASTEXITCODE; $global:LASTEXITCODE = 0; Write-Host "  settle ($code): $text"; @{ code = $code; text = $text } }
+          # Waits until the journal says `phase` (the app runs in its window meanwhile).
+          function Wait-Phase([string]$phase, [int]$seconds) {
+            for ($k = 0; $k -lt $seconds * 2; $k++) { if ((State).phase -eq $phase) { return $true }; Start-Sleep -Milliseconds 500 }
+            Write-Host "state now: $((State) | ConvertTo-Json -Compress)"; return $false
+          }
+
+          Write-Host "=== a switch that a power cut ended: one library gone, one half written"
+          Keep "0.9.0"; Journal "switching" "0.9.0" $v 0
+          Remove-Item "$dest\pushfps-native-dxgi.dll" -Force
+          [IO.File]::WriteAllBytes("$dest\pushfps-native-x86.dll", [byte[]](1..5000 | ForEach-Object { $_ % 251 }))
+          if ((State).canGoBackTo -ne "") { throw "going back by hand is offered in the middle of a cut-off update" }
+          $r = Settle
+          if ($r.code -ne 0 -or $r.text -notmatch "cut off") { throw "the cut-off switch was not taken back" }
+          Whole "after the cut-off switch"
+          $s = State
+          if ($s.phase -ne "went-back" -or $s.failed -ne $v -or $s.kept -ne "0.9.0") { throw "the journal does not say the version before is back: $($s | ConvertTo-Json -Compress)" }
+          if (-not (Test-Path "$dest\pushfps-native-x86.dll.bad")) { throw "the half-written library was not moved aside" }
+          $r = Settle
+          if ($r.text -notmatch "is back") { throw "the version that is back does not say so" }
+          $r = Settle
+          if ($r.text -ne "Nothing to put right.") { throw "it says so more than once" }
+          if (Test-Path "$dest\pushfps-native-x86.dll.bad") { throw "what going back moved aside was not tidied away" }
+
+          Write-Host "=== a new version that began twice without ever running well"
+          Keep "0.9.0"; Journal "installed" "0.9.0" $v 2
+          $r = Settle
+          $s = State
+          if ($r.code -ne 0 -or $s.phase -ne "went-back" -or $s.failed -ne $v -or $s.why -notmatch "began 2 times") { throw "it was not taken back at its third start: $($s | ConvertTo-Json -Compress)" }
+          Whole "after the third start"
+
+          Write-Host "=== journals that say nothing: damaged, and another installation's"
+          [IO.File]::WriteAllText("$dest\update-state.ini", "Phase=instal")
+          $r = Settle
+          if ($r.code -ne 0 -or (Test-Path "$dest\update-state.ini")) { throw "a damaged journal was not put aside" }
+          Journal "installed" "7.0.0" "7.1.0" 9
+          $r = Settle
+          if ($r.code -ne 0 -or (Test-Path "$dest\update-state.ini")) { throw "another version's journal was believed" }
+          Whole "after the journals that say nothing"
+
+          Write-Host "=== a cut-off switch with nothing kept: said, and nothing touched"
+          Remove-Item "$dest\previous" -Recurse -Force
+          Journal "switching" "0.9.0" $v 0
+          $r = Settle
+          if ($r.code -ne 1 -or $r.text -notmatch "not whole") { throw "it did not say that there is nothing to go back to" }
+          Whole "with nothing kept"
+
+          Write-Host "=== a new version that runs: its window opens, its files are checked, it stays"
+          Keep "0.9.0"; Journal "installed" "0.9.0" $v 0
+          Start-Process $app
+          if (-not (Wait-Phase "healthy" 90)) { Stop-App; throw "the new version did not become healthy in its window" }
+          Stop-App
+          $s = State
+          if ($s.canGoBackTo -ne "0.9.0" -or $s.starts -ne 0) { throw "healthy, and the version before is not there to go back to: $($s | ConvertTo-Json -Compress)" }
+          Whole "healthy"
+
+          Write-Host "=== the app that installed it waits for its word"
+          Journal "installed" "0.9.0" $v 0
+          $text = (& $app --finish-update --no-start | Out-String).Trim(); $code = $LASTEXITCODE
+          Write-Host "  finish ($code): $text"
+          if ($code -ne 0 -or (State).phase -ne "healthy") { Stop-App; throw "the new version ran and the app that installed it did not hear so" }
+          Stop-App
+
+          Write-Host "=== a new version with the wrong 32-bit library ends, and the app that installed it goes back"
+          Journal "installed" "0.9.0" $v 0
+          Copy-Item "$dest\pushfps-native-dxgi.dll" "$dest\pushfps-native-x86.dll" -Force
+          $text = (& $app --finish-update --no-start | Out-String).Trim(); $code = $LASTEXITCODE
+          Write-Host "  finish ($code): $text"
+          Stop-App
+          $s = State
+          if ($code -ne 1 -or $text -notmatch "files were not right" -or $s.phase -ne "went-back" -or $s.failed -ne $v) { throw "it did not go back: $($s | ConvertTo-Json -Compress)" }
+          Whole "after the wrong library"
+          $log = Get-Content "$env:LOCALAPPDATA\PushFPS Native\logs\app.log" -Raw
+          if ($log -notmatch "is not the 32-bit library") { throw "the app's log does not say what was wrong with the new version's files" }
+
+          Write-Host "=== the same with a library missing and nobody waiting: the new version goes back itself"
+          $null = Settle; $null = Settle
+          Keep "0.9.0"; Journal "installed" "0.9.0" $v 0
+          Remove-Item "$dest\pushfps-native-dxgi.dll" -Force
+          Start-Process $app
+          if (-not (Wait-Phase "went-back" 90)) { Stop-App; throw "the new version did not go back by itself" }
+          Start-Sleep -Seconds 2
+          Stop-App
+          Whole "after the missing library"
+
+          Write-Host "=== going back by hand, and nothing to go back to"
+          $null = Settle; $null = Settle
+          Keep "0.9.0"; Journal "healthy" "0.9.0" $v 0
+          $text = (& $app --go-back --no-start | Out-String).Trim(); $code = $LASTEXITCODE
+          Write-Host "  go back ($code): $text"
+          $s = State
+          if ($code -ne 0 -or $s.phase -ne "went-back" -or $s.why -ne "you went back to it") { throw "going back by hand: $($s | ConvertTo-Json -Compress)" }
+          Whole "after going back by hand"
+          Remove-Item "$dest\previous\previous.ini" -Force
+          & $app --go-back --no-start | Out-Host
+          if ($LASTEXITCODE -ne 1) { throw "going back with nothing kept did not say no" }
+
+          Write-Host "=== the app's program gone (the instant between two renames): the copy kept before puts itself back"
+          Keep "0.9.0"; Journal "switching" "0.9.0" $v 0
+          Remove-Item $app -Force
+          Start-Process "$dest\previous\PushFPS Native.exe"
+          $back = $false
+          for ($k = 0; $k -lt 120; $k++) { if ((Test-Path $app) -and (Hashes)[0] -eq $good[0]) { $back = $true; break }; Start-Sleep -Milliseconds 500 }
+          Start-Sleep -Seconds 2
+          Stop-App
+          if (-not $back) { throw "the copy kept before did not put the app back" }
+          Whole "after starting the kept copy"
+          if ((State).phase -ne "went-back") { throw "the journal does not say so" }
+
+          # Nothing in the app's log of all this names the build machine's user.
+          $log = Get-Content "$env:LOCALAPPDATA\PushFPS Native\logs\app.log" -Raw
+          if ($log -match [regex]::Escape("\Users\$env:USERNAME")) { throw "the app's log names the user's folder" }
+          Remove-Item "$env:LOCALAPPDATA\PushFPS Native\update.ini" -Force -ErrorAction SilentlyContinue
+          & $app --uninstall-app --quiet | Out-Host
+          Start-Sleep -Seconds 8
+          if (Test-Path $dest) { throw "the app's folder was left" }
+          exit 0
 
 
       - name: Direct3D 10 through PushFPS Native (the build machine's display driver)

@@ -230,6 +230,42 @@ int commandLine(int argc, wchar_t** argv) {
         out(ok ? L"installed in " + installFolder() : L"not installed: " + why);
         return ok ? 0 : 1;
     }
+    if (cmd == L"--update-state") {
+        // Where the app's own update stands: the journal, and the version kept to go back to.
+        out(paths::widen(updateStateJson()));
+        return 0;
+    }
+    if (cmd == L"--settle-update") {
+        // What a start of the app does about its own update, without opening the window: an update that
+        // was cut off, or a new version that began twice without running well, is taken back to the
+        // version before. Exit code 0: nothing to do, or put right; 1: it could not be put right.
+        const UpdateStart u = updateAtStart(false);
+        if (!u.say.empty() || u.restarting) appLog(L"update", appFolder() + L"\\PushFPS Native.exe", u.sayBad ? 1 : 0, u.say);
+        out(u.say.empty() ? (u.watched ? L"This version was just installed and has not run yet." : L"Nothing to put right.") : u.say);
+        return u.sayBad ? 1 : 0;
+    }
+    if (cmd == L"--go-back") {
+        const std::string to = canGoBackTo();
+        if (to.empty()) {
+            out(L"No version before this one is kept on this PC.");
+            return 1;
+        }
+        std::wstring why;
+        const bool ok = goBack("you went back to it", why, !noStart);
+        appLog(L"update", appFolder() + L"\\PushFPS Native.exe", ok ? 0 : 1, ok ? L"gone back to the version before, by hand" : L"going back failed: " + why);
+        out(ok ? L"Version " + paths::widen(to) + L" is in place again." : L"Going back failed: " + why);
+        return ok ? 0 : 1;
+    }
+    if (cmd == L"--finish-update") {
+        // What the app does right after putting a new version in place: starts it, waits for its word that
+        // it runs well, and goes back to the version before when it ends without. 0: it runs; 1: gone back;
+        // 2: going back failed.
+        std::wstring why;
+        const int result = finishUpdate(why, !noStart);
+        appLog(L"update", appFolder() + L"\\PushFPS Native.exe", result, result == 0 ? L"the new version runs" : L"gone back to the version before: " + why);
+        out(result == 0 ? L"The new version runs." : result == 1 ? L"Gone back to the version before: " + why : L"Not put right: " + why);
+        return result;
+    }
     if (cmd == L"--verify-signature" && argc >= 4) {
         const bool ok = signatureMatches(argv[2], argv[3]);
         out(ok ? L"signature matches the key in the app" : L"signature does NOT match");
@@ -1154,6 +1190,10 @@ struct Ui {
     bool aboutOpen = false;
     bool installDismissed = false;
     bool updateAsked = false;     // the user pressed Check now: a failure is shown
+    bool goBackAsked = false;     // "Go back to the version before" was pressed: done after the frame
+    std::string wentBackFrom;     // the version this app went back from, if it did
+    std::string backTo;           // the version that can be gone back to (read once, when the settings sheet first shows)
+    bool backToRead = false;
     Updater updater;
     HWND hwnd = nullptr;
     std::wstring starterFor;      // the selected program only starts the game: this is the game itself
@@ -2106,7 +2146,11 @@ void drawUpdates(Ui& ui) {
     const S st = ui.updater.state();
     char text[320];
     if (st == S::Available) {
-        std::snprintf(text, sizeof text, "PushFPS Native %s is available.", ui.updater.version().c_str());
+        // (The version this PC went back from is offered like any other, and said to be that one.)
+        if (!ui.wentBackFrom.empty() && ui.wentBackFrom == ui.updater.version())
+            std::snprintf(text, sizeof text, "PushFPS Native %s is available. This PC went back from it before; a newer version will be offered when there is one.", ui.updater.version().c_str());
+        else
+            std::snprintf(text, sizeof text, "PushFPS Native %s is available.", ui.updater.version().c_str());
         banner(kGreen, text, buttonWidth("Install update") + px(8) + buttonWidth("What's new"), [&] {
             if (primary("Install update")) ui.updater.install();
             ImGui::SameLine(0, px(8));
@@ -2541,6 +2585,19 @@ void frame(Ui& ui) {
             buttonsRow(st == Updater::State::UpToDate ? "Up to date" : st == Updater::State::Checking ? "Looking for an update\xe2\x80\xa6" : "Updates", buttonWidth("Check now"), [&] {
                 if (button("Check now")) { ui.updateAsked = true; ui.updater.check(); }
             });
+            // The version before the last update is kept, to go back to.
+            if (ui.backTo.empty() && !ui.backToRead) {
+                ui.backTo = canGoBackTo();
+                ui.backToRead = true;
+            }
+            if (!ui.backTo.empty()) {
+                const std::string label = "Version " + ui.backTo + " is kept on this PC", go = "Go back to " + ui.backTo;
+                buttonsRow(label.c_str(), buttonWidth(go.c_str()), [&] {
+                    if (button(go.c_str())) { ui.goBackAsked = true; ImGui::CloseCurrentPopup(); }
+                });
+                noteRow(kit::kMuted, "Going back puts the app and its two libraries of that version in place again, and the games that got this version's file get that "
+                                     "one's. This version is then no longer installed; a newer one will be offered when there is one.");
+            }
         } else if (!managedByPushFps()) {
             noteRow(kit::kMuted, "This copy of the app is not installed on this PC, so it does not update itself. The band at the top of a game's page installs it.");
         }
@@ -2666,12 +2723,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const Shot shot = shotFrom(argc, argv);
-    if (!shot.on && argv && argc >= 2 && argv[1][0] == L'-') {
+    // --after-update <process>: started by the app that has just put this version in place and waits for
+    // its word that it runs well (the window opens as always).
+    unsigned long supervisor = 0;
+    const bool afterUpdate = !shot.on && argv && argc >= 3 && std::wstring(argv[1]) == L"--after-update";
+    if (afterUpdate) supervisor = wcstoul(argv[2], nullptr, 10);
+    if (!shot.on && !afterUpdate && argv && argc >= 2 && argv[1][0] == L'-') {
         const int code = commandLine(argc, argv);
         LocalFree(argv);
         return code;
     }
     if (argv) LocalFree(argv);
+    // First of all, where the app's own update stands: one that was cut off is taken back to the version
+    // before, and that version is started in this one's place.
+    const UpdateStart update = shot.on ? UpdateStart{} : updateAtStart();
+    if (!update.say.empty() || update.restarting) appLog(L"update", appFolder() + L"\\PushFPS Native.exe", update.sayBad ? 1 : 0, update.say);
+    if (update.restarting) return 0;
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);    // Windows' folder picker
     ImGui_ImplWin32_EnableDpiAwareness();
@@ -2744,10 +2811,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (shot.on) {
         // The photograph changes nothing on the PC and asks the internet nothing.
     } else if (runningInstalled() && !managedByPushFps()) {
-        cleanUpAfterUpdate();
+        // (At the first start after going back, the games that got the version given up get this one's file
+        // again. Only then: later on, another copy of the app may have put that version there on purpose.)
         int refreshed = 0;
-        for (const auto& g : ui.data.games) refreshed += refresh(g, dll64(), dll86(), PFN_VERSION_STRING) ? 1 : 0;
-        if (refreshed > 0) ui.message = L"PushFPS Native " PFN_VERSION_STRING_W L" is now in " + std::to_wstring(refreshed) + (refreshed == 1 ? L" game." : L" games.");
+        for (const auto& g : ui.data.games) refreshed += refresh(g, dll64(), dll86(), PFN_VERSION_STRING, update.justWentBack ? update.wentBackFrom : std::string()) ? 1 : 0;
+        ui.wentBackFrom = update.wentBackFrom;
+        if (!update.say.empty()) {
+            ui.message = update.say;
+            ui.messageBad = update.sayBad;
+        }
+        if (refreshed > 0)
+            ui.message += (ui.message.empty() ? L"" : L" ") + (L"PushFPS Native " PFN_VERSION_STRING_W L" is now in " + std::to_wstring(refreshed) + (refreshed == 1 ? L" game." : L" games."));
         int waiting = 0;
         for (const auto& g : ui.data.games) {
             const Scan s = scan(g);
@@ -2768,8 +2842,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (!ui.data.games.empty()) ui.select(ui.find(ui.data.games[size_t(shot.on ? std::clamp(shot.selected, 0, int(ui.data.games.size()) - 1) : 0)]));
     ui.message = startMessage;      // what the start had to say (this version is now in N games) is not cleared by that
     if (ui.optimiseOpen) ui.makePlan();
-    bool running = true;
-    int frames = 0;
+    bool running = true, healthDecided = false;
+    int frames = 0, shown = 0;
     const unsigned long long shotStarted = GetTickCount64();
     while (running) {
         MSG msg;
@@ -2813,17 +2887,53 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             return ok ? 0 : 1;
         }
         g_swap->Present(1, 0);
-        if (ui.updater.restartWanted()) {
-            // The update is in place: the new app starts, this one closes.
-            const std::wstring exe = appFolder() + L"\\PushFPS Native.exe";
-            STARTUPINFOW si{sizeof si};
-            PROCESS_INFORMATION pi{};
-            std::wstring cmd = L"\"" + exe + L"\"";
-            if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, appFolder().c_str(), &si, &pi)) {
-                CloseHandle(pi.hThread);
-                CloseHandle(pi.hProcess);
+        // A version that was just installed and now runs: its files are checked, and it stays. One whose
+        // files are not right ends (the app that installed it goes back), or goes back itself.
+        if (shown < 1000) ++shown;
+        if (update.watched && !healthDecided && shown >= 30) {
+            healthDecided = true;
+            std::wstring why;
+            if (!confirmHealthy(supervisor, why)) {
+                appLog(L"update", appFolder() + L"\\PushFPS Native.exe", 1, L"this version's files are not right: " + why);
+                ui.library.stop();
+                if (supervisor) return kNotHealthy;
+                std::wstring back;
+                if (goBack(paths::narrow(L"its files were not right (" + why + L")"), back)) return 0;
+                ui.message = L"This version's files are not right (" + why + L"), and going back to the version before failed: " + back + L". Download PushFPS Native again from its page.";
+                ui.messageBad = true;
             }
+        }
+        if (ui.updater.restartWanted()) {
+            // The update is in place: the new version is started, and this one waits (its window away) for
+            // the new one's word that it runs well. Without it the version before is put back.
+            ui.library.stop();
+            ShowWindow(hwnd, SW_HIDE);
+            std::wstring why;
+            const int result = finishUpdate(why);
+            appLog(L"update", appFolder() + L"\\PushFPS Native.exe", result, result == 0 ? L"the new version runs" : L"gone back to the version before: " + why);
             running = false;
+        }
+        if (ui.goBackAsked) {
+            ui.goBackAsked = false;
+            std::wstring why;
+            ui.library.stop();
+            if (goBack("you went back to it", why)) {
+                appLog(L"update", appFolder() + L"\\PushFPS Native.exe", 0, L"gone back to the version before, by hand");
+                running = false;
+            } else {
+                ui.message = L"Going back failed: " + why + L".";
+                ui.messageBad = true;
+                ui.startList();
+            }
+        }
+    }
+    // Closed before it was decided whether a new version runs well: decided now (a person who closes the
+    // window at once has still seen it start).
+    if (update.watched && !healthDecided) {
+        std::wstring why;
+        if (!confirmHealthy(supervisor, why) && supervisor) {
+            ui.library.stop();
+            return kNotHealthy;
         }
     }
     ui.library.stop();
