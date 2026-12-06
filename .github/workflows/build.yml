@@ -887,6 +887,7 @@ jobs:
       - name: The app installs, refuses and removes
         shell: pwsh
         run: |
+          . .\tests\ci\Native.ps1
           $app = "build\launcher\Release\PushFPS Native.exe"
           $game = "$env:RUNNER_TEMP\appgame"
           New-Item -ItemType Directory -Force $game | Out-Null
