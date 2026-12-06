@@ -85,6 +85,9 @@ public:
     bool waitReady(UINT64 value, DWORD timeoutMs);
     // The keyed mutex of a shared texture (Init::keyedMutex), for the game side; null otherwise.
     bool keyedMutex() const { return keyed_; }
+    // Direct3D 10 on a card without keyed mutexes: the game side waits for its copy to finish before it
+    // hands a frame over, and the engine for its reading before it gives a texture back.
+    bool processorSync() const { return cpuSync_; }
     DXGI_FORMAT storage() const { return storage_; }
     HRESULT status() const { return status_.load(); }
     UINT presentCount() const { return presents_.load(); }
@@ -144,6 +147,7 @@ private:
     // `real`: one of the game's frames (a comparison clip takes those as its original side).
     void show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags, bool real);
     void releaseSlot(int slot);
+    void waitFreeDone();           // processor sync: the engine's reading of a texture has finished
     void dropQueued(const Frame& f);
     void updateDisplay();
     double now() const;
@@ -182,6 +186,7 @@ private:
     UINT encoding_ = 0;
     bool tearing_ = false;
     bool keyed_ = false;
+    bool cpuSync_ = false;         // Direct3D 10 without keyed mutexes: shared frames synchronised on the processor
     bool reenterFullscreen_ = false;
     bool wantFullscreen_ = false;
     double fullscreenTriedAt_ = 0;

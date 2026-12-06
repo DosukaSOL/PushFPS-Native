@@ -34,8 +34,8 @@ bool pushFpsKeepsNative();
 // shortcut, the entry and the folder (once this app has closed). The settings and logs in
 // %LOCALAPPDATA%\PushFPS Native are kept.
 bool uninstallApp(const std::vector<std::wstring>& games, std::wstring& why);
-// Whether `signature` is a valid signature of the file `path` with the key in UpdateKey.h (the release
-// job checks its own signature with this, through the app, before it publishes).
+// Whether `signature` is a valid signature of the file `path` with the key in UpdateKey.h (CI checks a
+// signature made with the release key, tests/data/update, through the app: Windows accepts its signatures).
 bool signatureMatches(const std::wstring& path, const std::wstring& signature);
 // After an update: the files of the version before are removed (they were kept until now).
 void cleanUpAfterUpdate();

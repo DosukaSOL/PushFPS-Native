@@ -403,7 +403,11 @@ bool allowed() {
     log::open(paths::logFile());
     PFN_LOG("PushFPS Native %s in %s, loaded as %s", PFN_VERSION_STRING, paths::narrow(paths::gameExeName()).c_str(),
             paths::narrow(proxy::groupFile()).c_str());
-    if (proxy::chained()) PFN_LOG("the calls go on to another mod beside the game (its file was renamed to *.chain.dll)");
+    if (proxy::chained()) {
+        std::wstring chain = proxy::groupFile() ? proxy::groupFile() : L"";
+        if (chain.size() > 4) chain.insert(chain.size() - 4, L".chain");          // dxgi.dll -> dxgi.chain.dll
+        PFN_LOG("the calls go on to another mod: %ls beside the game", chain.c_str());
+    }
     wchar_t env[8] = {};
     if (GetEnvironmentVariableW(L"PUSHFPS_NATIVE_DISABLE", env, 8) && env[0] == L'1') {
         PFN_LOG("off: PUSHFPS_NATIVE_DISABLE=1");

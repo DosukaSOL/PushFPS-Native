@@ -3,8 +3,11 @@
 //
 // Direct3D 10's half. Direct3D 10 opens neither shared fences nor NT handles, so the frames go through
 // shared textures with a keyed mutex (legacy handles, Engine::Init::keyedMutex): the game's copy
-// takes key 0 and gives key 1, PushFPS Native's presenter takes key 1 and gives key 0. Direct3D 10
-// swapchain buffers are made in the game's own format (sRGB formats included, as DXGI did then).
+// takes key 0 and gives key 1, PushFPS Native's presenter takes key 1 and gives key 0. On a card without
+// keyed mutexes (Engine::processorSync) they are plain shared textures: the copy is waited for here, on the
+// processor, before the frame is handed over (the engine waits for its own reading before giving a texture
+// back). Direct3D 10 swapchain buffers are made in the game's own format (sRGB formats included, as DXGI
+// did then).
 #include <d3d10_1.h>
 #include <wrl/client.h>
 
@@ -26,7 +29,9 @@ public:
     ~GameSide10() override { dropBuffers(); }
 
     bool init(Engine& engine, std::string& why) override {
-        if (!engine.keyedMutex()) { why = "the engine was not made for Direct3D 10"; return false; }
+        if (!engine.keyedMutex() && !engine.processorSync()) { why = "the engine was not made for Direct3D 10"; return false; }
+        D3D10_QUERY_DESC qd{D3D10_QUERY_EVENT, 0};
+        if (engine.processorSync() && FAILED(device_->CreateQuery(&qd, &done_))) { why = "a Direct3D 10 event query"; return false; }
         // Opened now, while the game can still get its own swapchain if this card cannot share them.
         return open(engine, why);
     }
@@ -85,7 +90,7 @@ public:
                 if (SUCCEEDED(device_->OpenSharedResource(engine.slotHandle(i), IID_PPV_ARGS(&r)))) hr = r.As(&slots_[i]);
                 else if (SUCCEEDED(device_->OpenSharedResource(engine.slotHandle(i), IID_PPV_ARGS(&d)))) hr = d.As(&slots_[i]);
             }
-            if (SUCCEEDED(hr)) hr = slots_[i].As(&mutexes_[i]);
+            if (SUCCEEDED(hr) && engine.keyedMutex()) hr = slots_[i].As(&mutexes_[i]);
             if (FAILED(hr)) {
                 char t[96];
                 std::snprintf(t, sizeof t, "Direct3D 10 cannot open PushFPS Native's frames on this graphics card (0x%08lx)", static_cast<unsigned long>(hr));
@@ -106,14 +111,31 @@ public:
                 return false;
             }
         }
-        if (mutexes_[slot]->AcquireSync(0, 1000) != S_OK) {
+        IDXGIKeyedMutex* km = mutexes_[slot].Get();
+        if (km && km->AcquireSync(0, 1000) != S_OK) {
             PFN_LOG("game side: a shared texture was not handed back in 1 s");
             return false;
         }
         if (multisampled_) device_->ResolveSubresource(slots_[slot].Get(), 0, buffer_.Get(), 0, storage_);
         else device_->CopyResource(slots_[slot].Get(), buffer_.Get());
-        mutexes_[slot]->ReleaseSync(1);
+        if (km) {
+            km->ReleaseSync(1);
+            device_->Flush();
+            return true;
+        }
+        // Processor sync: the copy has finished before the frame is handed over.
+        if (!done_) return false;
+        done_->End();
         device_->Flush();
+        const DWORD start = GetTickCount();
+        BOOL finished = FALSE;
+        while (done_->GetData(&finished, sizeof finished, 0) != S_OK || !finished) {
+            if (GetTickCount() - start > 1000) {
+                PFN_LOG("game side: a copy did not finish in 1 s");
+                return false;
+            }
+            SwitchToThread();
+        }
         return true;
     }
 
@@ -124,6 +146,7 @@ private:
     ComPtr<ID3D10Texture2D> buffer_;
     ComPtr<ID3D10Texture2D> slots_[Engine::kSlots];
     ComPtr<IDXGIKeyedMutex> mutexes_[Engine::kSlots];
+    ComPtr<ID3D10Query> done_;          // processor sync: the end of a copy
     unsigned slotsGeneration_ = ~0u;
     DXGI_FORMAT storage_ = DXGI_FORMAT_UNKNOWN;
     bool multisampled_ = false;

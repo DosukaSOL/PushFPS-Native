@@ -201,6 +201,10 @@ bool Engine::makeBackBufferView() {
 bool Engine::makeSlots(std::string& why) {
     for (int i = 0; i < kSlots; ++i) {
         Slot& s = slots_[i];
+        s.tex.Reset();
+        s.srv.Reset();
+        s.mutex.Reset();
+        s.shared = nullptr;
         D3D11_TEXTURE2D_DESC d{};
         d.Width = width_;
         d.Height = height_;
@@ -208,29 +212,61 @@ bool Engine::makeSlots(std::string& why) {
         d.Format = storage_;
         d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_DEFAULT;
-        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-        d.MiscFlags = keyed_ ? D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX : D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
-        HRESULT hr = device_->CreateTexture2D(&d, nullptr, &s.tex);
-        if (FAILED(hr)) {                // 16-bit colour (Direct3D 9) may not be a render target on every card
-            d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-            hr = device_->CreateTexture2D(&d, nullptr, &s.tex);
-        }
-        if (FAILED(hr) || FAILED(device_->CreateShaderResourceView(s.tex.Get(), nullptr, &s.srv))) {
-            why = "shared frame textures";
-            return false;
-        }
+        auto make = [&](UINT misc) {
+            d.MiscFlags = misc;
+            d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+            HRESULT hr = device_->CreateTexture2D(&d, nullptr, &s.tex);
+            if (FAILED(hr)) {            // 16-bit colour (Direct3D 9) may not be a render target on every card
+                d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                hr = device_->CreateTexture2D(&d, nullptr, &s.tex);
+            }
+            return hr;
+        };
+        HRESULT hr = S_OK;
         if (keyed_) {
             Com<IDXGIResource> r;
-            if (FAILED(s.tex.As(&s.mutex)) || FAILED(s.tex.As(&r)) || FAILED(r->GetSharedHandle(&s.shared))) {
+            hr = make(D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX);
+            if (SUCCEEDED(hr)) hr = s.tex.As(&s.mutex);
+            if (SUCCEEDED(hr)) hr = s.tex.As(&r);
+            if (SUCCEEDED(hr)) hr = r->GetSharedHandle(&s.shared);
+            if (SUCCEEDED(hr) && !s.shared) hr = E_FAIL;
+            if (FAILED(hr) && i == 0) {
+                // A card without keyed mutexes (Windows' software renderer has none): plain shared
+                // textures, handed over on the processor (the game side waits for its copy, the engine for
+                // its reading).
+                PFN_LOG("Direct3D 10: no keyed mutexes on this card (0x%08lx): frames are handed over on the processor", static_cast<unsigned long>(hr));
+                s.tex.Reset();
+                s.mutex.Reset();
+                s.shared = nullptr;
+                keyed_ = false;
+                cpuSync_ = true;
+            } else if (FAILED(hr)) {
                 why = "shared frame textures with a keyed mutex";
                 return false;
             }
-        } else {
+        }
+        if (cpuSync_) {
+            Com<IDXGIResource> r;
+            hr = make(D3D11_RESOURCE_MISC_SHARED);
+            if (SUCCEEDED(hr)) hr = s.tex.As(&r);
+            if (SUCCEEDED(hr)) hr = r->GetSharedHandle(&s.shared);
+            if (FAILED(hr) || !s.shared) {
+                why = "shared frame textures";
+                return false;
+            }
+        } else if (!keyed_) {
             Com<IDXGIResource1> r;
-            if (FAILED(s.tex.As(&r)) || FAILED(r->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &s.shared))) {
+            hr = make(D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE);
+            if (SUCCEEDED(hr)) hr = s.tex.As(&r);
+            if (SUCCEEDED(hr)) hr = r->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &s.shared);
+            if (FAILED(hr)) {
                 why = "shared frame handles";
                 return false;
             }
+        }
+        if (FAILED(device_->CreateShaderResourceView(s.tex.Get(), nullptr, &s.srv))) {
+            why = "shared frame textures";
+            return false;
         }
         s.state = Slot::Free;
         s.freeValue = freeCounter_;
@@ -249,7 +285,7 @@ bool Engine::makeSlots(std::string& why) {
 // The depth twins: 32-bit floats the game side draws the game's depth into (every card shares R32_FLOAT;
 // not every card shares a depth format). Made aside first, so a card that refuses changes nothing.
 bool Engine::makeDepth(std::string& why) {
-    if (keyed_) { why = "not for this library"; return false; }
+    if (keyed_ || cpuSync_) { why = "not for this library"; return false; }
     Com<ID3D11Texture2D> tex[kSlots];
     Com<ID3D11ShaderResourceView> srv[kSlots];
     HANDLE shared[kSlots] = {};
@@ -285,7 +321,7 @@ bool Engine::makeDepth(std::string& why) {
 
 bool Engine::enableDepth() {
     if (depthOn_ && slots_[0].depth) return true;
-    if (keyed_ || depthRefused_) return false;
+    if (keyed_ || cpuSync_ || depthRefused_) return false;
     // No pause: until this returns no frame carries depth (submit() is on this same thread), so the
     // presenter never reads the twins being put in place.
     std::string why;
@@ -302,7 +338,7 @@ bool Engine::enableDepth() {
 
 void Engine::dropSlots() {
     for (Slot& s : slots_) {
-        if (s.shared && !keyed_) CloseHandle(s.shared);
+        if (s.shared && !keyed_ && !cpuSync_) CloseHandle(s.shared);     // legacy handles are not closed
         if (s.depthShared) CloseHandle(s.depthShared);
         s = Slot{};
     }
@@ -560,12 +596,16 @@ void Engine::presenterMain() {
             const Frame f = queue_.front();
             queue_.pop_front();
             lock.unlock();
-            ctx_->Wait(readyFence_.Get(), f.ready);
+            if (f.ready) ctx_->Wait(readyFence_.Get(), f.ready);
+            IDXGIKeyedMutex* km = slots_[f.slot].mutex.Get();
+            const bool taken = !km || km->AcquireSync(1, 2000) == S_OK;
             Com<ID3D11Texture2D> back;
-            if (SUCCEEDED(swap_->GetBuffer(0, IID_PPV_ARGS(&back))) && output_ == storage_) ctx_->CopyResource(back.Get(), slots_[f.slot].tex.Get());
+            if (taken && SUCCEEDED(swap_->GetBuffer(0, IID_PPV_ARGS(&back))) && output_ == storage_) ctx_->CopyResource(back.Get(), slots_[f.slot].tex.Get());
             status_ = swap_->Present(1, 0);
             ctx_->Signal(freeFence_.Get(), ++freeCounter_);
+            if (km && taken) km->ReleaseSync(0);
             ctx_->Flush();
+            waitFreeDone();
             lock.lock();
             slots_[f.slot].freeValue = freeCounter_;
             slots_[f.slot].state = Slot::Free;
@@ -605,10 +645,18 @@ void Engine::presenterLoop() {
     }
 }
 
+void Engine::waitFreeDone() {
+    if (!cpuSync_ || freeFence_->GetCompletedValue() >= freeCounter_) return;
+    HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (e && SUCCEEDED(freeFence_->SetEventOnCompletion(freeCounter_, e))) WaitForSingleObject(e, 2000);
+    if (e) CloseHandle(e);
+}
+
 void Engine::releaseSlot(int slot) {
     ctx_->Signal(freeFence_.Get(), ++freeCounter_);
     if (slots_[slot].mutex) slots_[slot].mutex->ReleaseSync(0);
     ctx_->Flush();
+    waitFreeDone();
     {
         std::lock_guard<std::mutex> lock(mutex_);
         slots_[slot].freeValue = freeCounter_;

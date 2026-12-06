@@ -266,13 +266,13 @@ jobs:
           New-Item -ItemType File -Force "$probe\pushfps-native.off" | Out-Null
           Write-Host "=== The same with PushFPS Native's dxgi.dll (switched off: it only passes calls on)"
           & "$probe\ShareProbe10.exe"
-          # A Direct3D 10 device on WARP itself cannot open the engine's shared frames: the game must then get
-          # its own swapchain and run untouched.
+          # A Direct3D 10 device on WARP itself (neither keyed mutexes nor, before, shared frames worked there): the
+          # game must run, through PushFPS Native or with its own swapchain, untouched.
           $folder = "$env:RUNNER_TEMP\api-TestGame10-warp"
           New-Item -ItemType Directory -Force $folder | Out-Null
           Copy-Item "build\tests\Release\TestGame10.exe" $folder
           Copy-Item "build\Release\pushfps-native.dll" "$folder\dxgi.dll"
-          Write-Host "=== TestGame10 (x64) on WARP itself: handed back untouched"
+          Write-Host "=== TestGame10 (x64) on WARP itself"
           Remove-Item "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
           & "$folder\TestGame10.exe" --frames 20
           $code = $LASTEXITCODE
