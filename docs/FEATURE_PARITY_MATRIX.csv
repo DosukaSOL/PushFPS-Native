@@ -1,0 +1,54 @@
+Area,Feature,Where,Test,Environment,Status,Owner,Evidence,Limitation
+Engine,"Frame generation 2X, 3X, 4X",src/engine/FgPipeline.cpp; src/shaders/fg_*.hlsl; src/fg/FgReference.h,CI: frames through the DLL against the reference (CheckFrames); FgReferenceTests,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),No real graphics card; no image-quality claim
+Engine,Adaptive frame generation (target rate),src/core/Pacing.h OutputClock; Engine::process,CoreTests (the schedule),g++; MSVC,rule tested; engine path not run by CI,DosukaSOL,CI run 47657143779 (v1.1.0),"Test mode switches adaptive off, so the presenter's adaptive loop has no automated run"
+Engine,Game and shown frame rates (readout),"src/engine/Overlay.cpp, Ui.cpp",screenshots only,WARP,untested automatically,DosukaSOL,CI run 47657143779 (v1.1.0),Numbers on the software renderer are the build machine's
+Engine,Still pixels held (HUD),FgReference.h Still; fg_still.hlsl,CheckFrames (HUD stays put); FgReferenceTests,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),Only pixels that stand still; crosshairs that change are not covered
+Engine,Scene-cut detection,"FgReference.h; fg_cut.hlsl, fg_stats.hlsl",FgReferenceTests,g++; MSVC,reference tested,DosukaSOL,CI run 47657143779 (v1.1.0),No cut in the CI scene: the shader's cut path is covered by constants only
+Engine,"Motion too fast to follow (newer frame, nearest, blend)",FgReference.h; fg_interp.hlsl,FgReferenceTests,g++; MSVC,reference tested,DosukaSOL,CI run 47657143779 (v1.1.0),
+Engine,Direct3D 11 depth: choice of buffer,src/core/DepthChooser.h; src/swapchain/DepthCapture.h,CoreTests; CI depth runs (normal and reversed),WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),Direct3D 11 only
+Engine,Direct3D 11 depth: copy into the engine,GameSide11.cpp DepthCopier; Engine::enableDepth,CI depth runs: the depth used is the test game's,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),R32_FLOAT twins; no real card
+Engine,Frame rate limit,src/core/Pacing.h FrameLimiter; src/front/Deliver.h,CoreTests (the rule),g++; MSVC,rule tested,DosukaSOL,CI run 47657143779 (v1.1.0),
+Engine,Lower delay,src/front/Deliver.h,none,,untested automatically,DosukaSOL,,Delay is not measured anywhere
+Engine,V-Sync presentation,Engine::show,every CI run through the DLL,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),
+Engine,VRR or tearing presentation,Engine::process (pacing 1),none,,untested automatically,DosukaSOL,,Needs a real screen
+Engine,Hand-back to the game's own swapchain,createSwapChainProxy returns S_FALSE,"CI: off switch, anti-cheat, formats not handled",WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),
+Graphics,Direct3D 8 (32-bit),src/front/D3D8.cpp; third_party/d3d8to9,CI: TestGame8 x86 at 2X,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),Through d3d8to9 and D3D9On12
+Graphics,Direct3D 9 and 9Ex,src/front/D3D9.cpp; Copier12,"CI: TestGame9 x64, x64 Ex, x86",WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),16-bit formats untested
+Graphics,Direct3D 10 and 10.1,src/swapchain/GameSide10.cpp,CI: TestGame10 x64 and x86 (processor-sync path),WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),The keyed-mutex path has run on no machine
+Graphics,Direct3D 11,src/swapchain/GameSide11.cpp,CI: TestGame11 x64 and x86,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),
+Graphics,Direct3D 12,src/swapchain/GameSide12.cpp,CI: TestGame12 x64,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),32-bit Direct3D 12 not run
+Graphics,OpenGL,src/front/OpenGL.cpp,CI: TestGameGL x64 and x86 (processor copy),WARP (OpenGL 1.1),tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),The WGL_NV_DX_interop2 path has run on no machine
+Graphics,Vulkan,src/front/Vulkan.cpp,CI: TestGameVk x64 (processor copy),lavapipe,tested (software driver),DosukaSOL,CI run 47657143779 (v1.1.0),The shared-texture path has run on no machine; 32-bit not run
+Graphics,"Full screen, borderless, alt-tab, monitor change",Engine fullscreen handling,none,,untested automatically,DosukaSOL,,Windowed only in CI
+Graphics,Resize,SwapChainProxy::resize; Engine::resize,CI: every test game resizes once,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),Failure paths untested at the baseline
+Graphics,HDR10 and scRGB games passed through,Engine encoding; present.hlsl,HdrReferenceTests (PQ),g++; MSVC,reference tested,DosukaSOL,CI run 47657143779 (v1.1.0),No HDR screen in CI
+Graphics,SDR game shown in HDR,src/hdr/HdrReference.h; present.hlsl,HdrReferenceTests,g++; MSVC,reference tested,DosukaSOL,CI run 47657143779 (v1.1.0),No HDR screen in CI
+Graphics,"Sharpening, brightness, contrast, saturation",present.hlsl,none against a reference,,untested automatically,DosukaSOL,CI run 47657143779 (v1.1.0),Seen in screenshots only
+Integration,Exports by name and by ordinal,src/proxy/exports.txt; scripts/gen_proxy.py,"CI: check_exports.py, both architectures",windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),Against the runner's Windows only
+Integration,Keeping another mod (chain),Proxy.cpp; launcher/Install.cpp,CI: OtherMod as dxgi.chain.dll,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),"A fixture, not ReShade or Special K themselves"
+Integration,64-bit or 32-bit DLL by the game's architecture,Install.cpp,CI: the app step,windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),
+Integration,What the app finds about a game,Install.cpp scan(),"CI: --check, --check --json",windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),
+Integration,"Steam's record (VAC, online only, online too)",src/core/SteamInfo.h; SteamLookup.cpp,SteamInfoTests; CI fixture step,g++; windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),Reads Steam's files as they were in November 2026
+Integration,Anti-cheat refusal,src/core/AntiCheat.h,CoreTests; CI: BattlEye folder,g++; windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),A list: it cannot know every game
+Integration,Target program marker,pushfps-native-target.txt,CI: another program in the folder stays out,windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),At the baseline a missing marker does not switch the DLL off
+Integration,"Off switch (file, environment, settings)",Hooks.cpp allowed(),CI: off switch step,windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),
+Integration,Per-game settings,src/core/Settings.h; src/engine/Store.cpp,CoreTests,g++; MSVC,tested,DosukaSOL,CI run 47657143779 (v1.1.0),Keyed by program name at the baseline
+Integration,"Install, remove, reinstall, refresh",Install.cpp,CI: the app step,windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),No fault injection at the baseline
+Integration,PushFPS's Native mode (--check --json),launcher/Main.cpp checkJson,CI: JSON checks,windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),PushFPS itself is tested in its own repository
+Integration,The app installs and removes itself,launcher/Update.cpp,CI: install step,windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),
+Integration,Signed update,src/core/UpdateRules.h; Update.cpp,UpdateTests; CI: signature accepted and refused,g++; windows-2022,rules tested,DosukaSOL,CI run 47657143779 (v1.1.0),A whole update from inside the app has never run
+UI,Menu tabs,src/engine/Ui.cpp,CI screenshots of all six,WARP,"seen, not checked",DosukaSOL,CI run 47657143779 (v1.1.0),
+UI,Menu key and recording keys,Overlay.cpp,none,,untested automatically,DosukaSOL,,
+UI,Keyboard and mouse kept from the game while the menu is open,Input.cpp; Hooks.cpp,none,,untested automatically,DosukaSOL,,
+UI,Start-up notice,Overlay.cpp,none,,untested automatically,DosukaSOL,,
+Creator,"Recording, H.264",src/record/,"CI: recording step, file read back","WARP, software encoder",tested (software encoder),DosukaSOL,CI run 47657143779 (v1.1.0),No graphics-card encoder in CI
+Creator,HEVC,Encoder.cpp,none,,untested automatically,DosukaSOL,,Needs an encoder CI does not have
+Creator,The game's sound; the microphone,SoundCapture.cpp; AudioTimeline.h,CoreTests (timeline),g++; MSVC,timeline tested,DosukaSOL,CI run 47657143779 (v1.1.0),No audio service in CI: capture has never run there
+Creator,Markers,Recorder.cpp,CI: marker file written,windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),
+Creator,Instant replay,Recorder.cpp,CI: replay saved and read back,WARP,tested (software encoder),DosukaSOL,CI run 47657143779 (v1.1.0),
+Creator,"Comparison clips: split, side by side, vertical, reveal",rec_compose.hlsl; RecordPlan.h,CI: all four read back; CoreTests,WARP,tested (software encoder),DosukaSOL,CI run 47657143779 (v1.1.0),
+Creator,A recording survives a crash; made a standard MP4 at the end,Encoder.cpp; Recorder.cpp close(),CI: no working file left,windows-2022,partly tested,DosukaSOL,CI run 47657143779 (v1.1.0),Failure of the final step untested at the baseline
+Creator,New file when the game changes size,Recorder::update,none,,untested automatically,DosukaSOL,,
+Security,Nothing in the DLL goes online,no network imports,CI: dumpbin /dependents printed,windows-2022,"seen, not gated",DosukaSOL,CI run 47657143779 (v1.1.0),
+Security,"Updates only signed, only this repository's",UpdateRules.h; UpdateKey.h,UpdateTests; CI,g++; windows-2022,tested,DosukaSOL,CI run 47657143779 (v1.1.0),
+Security,Anything not handled goes to Windows untouched,CLAUDE.md rule 3,CI passthrough cases,windows-2022,tested for the cases listed,DosukaSOL,CI run 47657143779 (v1.1.0),
