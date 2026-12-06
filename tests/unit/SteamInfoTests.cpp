@@ -221,6 +221,7 @@ int main() {
         }
         const Facts vac = read(b, 10);
         check(vac.found && vac.name == "Old Shooter" && vac.has(8), v + ": categories read");
+        check(vac.type == "game", v + ": Steam's word for what the app is (lower case)");
         check(judge(vac).verdict == Verdict::Blocked, v + ": Valve Anti-Cheat is refused");
         const Facts sp = read(b, 1091500);
         check(sp.found && judge(sp).verdict == Verdict::Fine, v + ": a single-player game is fine");

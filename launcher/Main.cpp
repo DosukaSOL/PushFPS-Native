@@ -28,17 +28,25 @@
 #include <imgui_impl_win32.h>
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../src/core/Redact.h"
 #include "../src/ui/Kit.h"
 #include "../src/ui/Rows.h"
+#include "../src/core/GameSources.h"
 #include "../src/core/Paths.h"
 #include "../src/core/Settings.h"
+#include "../src/core/SteamLookup.h"
 #include "Discover.h"
 #include "Install.h"
 #include "Update.h"
@@ -253,6 +261,24 @@ int commandLine(int argc, wchar_t** argv) {
         }
         return 0;
     }
+    if (cmd == L"--games") {
+        // Every game found on this PC, as the app's list shows them: from the stores' own records (Steam,
+        // Epic, GOG, Ubisoft, EA) and from Windows' list of installed programs where a folder is laid out as
+        // a game engine lays a game out. One line each (store, name, program, folder), or JSON. Read-only.
+        bool json = false;
+        for (int i = 2; i < argc; ++i) json = json || std::wstring(argv[i]) == L"--json";
+        const std::vector<FoundGame> games = foundGames();
+        if (json) {
+            std::string j = "{\"schema\":1,\"games\":[";
+            for (size_t k = 0; k < games.size(); ++k)
+                j += std::string(k ? "," : "") + "{\"store\":" + jsonText(games[k].store) + ",\"name\":" + jsonText(paths::narrow(games[k].name)) + ",\"program\":" +
+                     jsonText(paths::narrow(games[k].program)) + ",\"folder\":" + jsonText(paths::narrow(games[k].folder)) + ",\"engine\":" + jsonText(games[k].engine) + "}";
+            out(paths::widen(j + "]}"));
+        } else {
+            for (const FoundGame& g : games) out(paths::widen(g.store) + L"\t" + g.name + L"\t" + g.program + L"\t" + g.folder);
+        }
+        return 0;
+    }
     if (cmd == L"--find-program" && argc >= 3) {
         // The programs in a game's folder that can be the game, the likeliest first (what Steam starts for it,
         // and the game's own program where that is only a starter). Exit code 1 when nothing can be told.
@@ -355,6 +381,8 @@ struct AppData {
     bool accepted = false;
     std::vector<std::wstring> games;
     int folded = 0x3FC;           // which of a game's cards are folded, a bit each (AppCard): the first two open
+    bool findGames = true;        // the list also shows the games found on this PC (the stores' records)
+    std::vector<std::wstring> hidden;   // found games the person does not want in the list: a program, or a game's folder
 };
 
 
@@ -373,7 +401,9 @@ AppData loadData() {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
         if (line == "AcceptedSafetyNotice=1") d.accepted = true;
         else if (line.rfind("Folded=", 0) == 0) d.folded = std::atoi(line.c_str() + 7) & 0x3FF;
+        else if (line == "FindGames=0") d.findGames = false;
         else if (line.rfind("Game=", 0) == 0 && line.size() > 5 && d.games.size() < 500) d.games.push_back(paths::widen(line.substr(5)));
+        else if (line.rfind("Hidden=", 0) == 0 && line.size() > 7 && d.hidden.size() < 2000) d.hidden.push_back(paths::widen(line.substr(7)));
     }
     return d;
 }
@@ -381,10 +411,12 @@ AppData loadData() {
 std::vector<std::wstring> loadGames() { return loadData().games; }
 
 void saveData(const AppData& d) {
-    std::string text = "; PushFPS Native app: the games you added.\n";
+    std::string text = "; PushFPS Native app: the games you added, and the found ones you hid.\n";
     if (d.accepted) text += "AcceptedSafetyNotice=1\n";
     text += "Folded=" + std::to_string(d.folded) + "\n";
+    if (!d.findGames) text += "FindGames=0\n";
     for (const auto& g : d.games) text += "Game=" + paths::narrow(g) + "\n";
+    for (const auto& g : d.hidden) text += "Hidden=" + paths::narrow(g) + "\n";
     paths::writeFileAtomically(dataFile(), text);
 }
 
@@ -597,9 +629,12 @@ const char* kSafety =
     "Switched off, its file is still loaded by the game, and an anti-cheat can notice a file it does not "
     "know. Before you play a game online, remove PushFPS Native from it. When in doubt, leave it out.";
 
-// What the list says of a game: 0 not installed, 1 on, 2 switched off, 3 waits for something, 4 not possible.
+// What the list says of a game.
 struct GameState {
-    int kind = 0;
+    bool installed = false;      // PushFPS Native is beside the game
+    bool on = false;             // and works in it
+    bool blocked = false;        // it cannot go into this game (an anti-cheat, a folder it does not write to, ...)
+    bool attention = false;      // something waits for the person: Repair, their word, a program that only starts the game
     std::string text, name;
 };
 
@@ -615,38 +650,333 @@ bool blockedHere(const Scan& s) {
     return !s.folderProblem.empty() || !s.antiCheat.empty() || (s.readable && !s.x64 && !s.x86) || !s.blocker32.empty() || !s.oursElsewhere.empty();
 }
 
-GameState stateOf(const std::wstring& exe, const Scan& s, bool enabled) {
+GameState stateOf(const std::wstring& exe, const Scan& s, bool enabled, bool starter) {
     GameState g;
     g.name = gameName(exe, s);
-    const bool ours = s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty();
-    if (!s.antiCheat.empty()) { g.kind = 4; g.text = "Not possible: anti-cheat"; }
-    else if (!s.folderProblem.empty() || (s.readable && !s.x64 && !s.x86) || !s.blocker32.empty()) { g.kind = 4; g.text = "Not possible here"; }
-    else if (s.interrupted || (ours && s.needsRepair())) { g.kind = 3; g.text = "Needs Repair"; }
-    else if (ours && !s.needs().empty()) { g.kind = 3; g.text = "Waits for your word"; }
-    else if (ours && !enabled) { g.kind = 2; g.text = "Switched off"; }
-    else if (ours) { g.kind = 1; g.text = "On  \xc2\xb7  " + s.apiSummary(); }
-    else if (!launcher::realProgram(exe).empty()) { g.kind = 3; g.text = "Only starts the game"; }
-    else { g.kind = 0; g.text = s.onlineToo ? "Not installed  \xc2\xb7  has online play" : "Not installed"; }
+    g.installed = s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty();
+    if (!s.antiCheat.empty()) { g.blocked = true; g.text = "Not possible: anti-cheat"; }
+    else if (!s.folderProblem.empty() || (s.readable && !s.x64 && !s.x86) || !s.blocker32.empty()) { g.blocked = true; g.text = "Not possible here"; }
+    else if (s.interrupted || (g.installed && s.needsRepair())) { g.attention = true; g.text = "Needs Repair"; }
+    else if (g.installed && !s.needs().empty()) { g.attention = true; g.text = "Waits for your word"; }
+    else if (g.installed && !enabled) { g.text = "Installed  \xc2\xb7  switched off"; }
+    else if (g.installed) { g.on = true; g.text = "Installed  \xc2\xb7  " + s.apiSummary(); }
+    else if (starter) { g.attention = true; g.text = "Only starts the game"; }
+    else { g.text = s.onlineToo ? "Not installed  \xc2\xb7  has online play" : "Not installed"; }
     return g;
 }
 
+bool samePath(const std::wstring& a, const std::wstring& b) { return CompareStringOrdinal(a.c_str(), int(a.size()), b.c_str(), int(b.size()), TRUE) == CSTR_EQUAL; }
+
+// Whether `path` is `folder` or lies below it.
+bool inFolder(const std::wstring& path, const std::wstring& folder) {
+    if (folder.empty() || path.size() < folder.size()) return false;
+    if (CompareStringOrdinal(path.c_str(), int(folder.size()), folder.c_str(), int(folder.size()), TRUE) != CSTR_EQUAL) return false;
+    return path.size() == folder.size() || path[folder.size()] == L'\\' || folder.back() == L'\\';
+}
+
+// The games of this PC, looked at by a thread of their own so that the window never waits for a disk:
+// first the person's own list, then (when finding is on) every game the stores' records show, each with
+// its state and its icon. Read-only. What it learns is handed over in order; the window takes it once a frame.
+class Library {
+public:
+    struct News {
+        enum class Kind { Found, Looked, Done } kind = Kind::Done;
+        FoundGame game;                 // Found
+        std::wstring exe;               // Looked
+        GameState state;
+        std::vector<uint8_t> icon;      // kIcon x kIcon pixels, or none
+    };
+    static constexpr int kIcon = 48;
+
+    // Held while a game's folder is looked at or changed: the thread's look never falls into the middle of
+    // an installation, and an installation never finds the program's file held by the look.
+    static std::mutex& folders() {
+        static std::mutex m;
+        return m;
+    }
+
+    void start(const std::vector<std::wstring>& own, bool find) {
+        stop();
+        shared_ = std::make_shared<Shared>();
+        shared_->own = own;
+        shared_->find = find;
+        std::shared_ptr<Shared> s = shared_;
+        thread_ = std::thread([s] { run(*s); });
+    }
+    // A program to look at (again), soon.
+    void look(const std::wstring& exe) {
+        if (!shared_ || exe.empty()) return;
+        {
+            std::lock_guard<std::mutex> hold(shared_->m);
+            shared_->asked.push_back(exe);
+            ++shared_->pending;
+        }
+        shared_->wake.notify_one();
+    }
+    // What was learnt since the last call.
+    void take(std::vector<News>& out) {
+        out.clear();
+        if (!shared_) return;
+        std::lock_guard<std::mutex> hold(shared_->m);
+        out.swap(shared_->news);
+    }
+    // Nothing left to look at and nothing left to hand over.
+    bool settled() const {
+        if (!shared_) return true;
+        std::lock_guard<std::mutex> hold(shared_->m);
+        return shared_->firstPassDone && shared_->pending == 0 && shared_->news.empty();
+    }
+    bool finding() const {
+        if (!shared_) return false;
+        std::lock_guard<std::mutex> hold(shared_->m);
+        return !shared_->firstPassDone;
+    }
+    void stop() {
+        if (!shared_) return;
+        shared_->stop.store(true);
+        shared_->wake.notify_all();
+        // A look at one game is short; a disk that never answers is not waited for when the app closes.
+        if (thread_.joinable()) {
+            const HANDLE h = static_cast<HANDLE>(thread_.native_handle());
+            if (WaitForSingleObject(h, 3000) == WAIT_OBJECT_0) thread_.join();
+            else thread_.detach();
+        }
+        shared_.reset();
+    }
+    ~Library() { stop(); }
+
+private:
+    struct Shared {
+        std::mutex m;
+        std::condition_variable wake;
+        std::atomic<bool> stop{false};
+        std::vector<std::wstring> own;
+        bool find = false;
+        std::deque<std::wstring> asked;
+        std::vector<News> news;
+        int pending = 0;                // looks asked for and not handed over yet
+        bool firstPassDone = false;
+    };
+    std::shared_ptr<Shared> shared_;
+    std::thread thread_;
+
+    static void lookAt(Shared& s, const std::wstring& exe, steam::Cache* cache) {
+        News n;
+        n.kind = News::Kind::Looked;
+        n.exe = exe;
+        {
+            std::lock_guard<std::mutex> hold(folders());
+            const Scan scan = launcher::scan(exe, {}, cache);
+            n.state = stateOf(exe, scan, loadSettings(exe).enabled, !launcher::realProgram(exe).empty());
+        }
+        iconPixels(exe, kIcon, n.icon);
+        std::lock_guard<std::mutex> hold(s.m);
+        s.news.push_back(std::move(n));
+    }
+    static void run(Shared& s) {
+        {
+            // Steam's files are read once for the whole first pass, then let go of.
+            steam::Cache cache;
+            for (const std::wstring& exe : s.own) {
+                if (s.stop.load()) return;
+                lookAt(s, exe, &cache);
+            }
+            if (s.find) {
+                const std::vector<FoundGame> games = foundGames(&s.stop, &cache);
+                {
+                    std::lock_guard<std::mutex> hold(s.m);
+                    for (const FoundGame& g : games) {
+                        News n;
+                        n.kind = News::Kind::Found;
+                        n.game = g;
+                        s.news.push_back(std::move(n));
+                    }
+                }
+                for (const FoundGame& g : games) {
+                    if (s.stop.load()) return;
+                    bool have = g.program.empty();
+                    for (const std::wstring& exe : s.own) have = have || samePath(exe, g.program);
+                    if (!have) lookAt(s, g.program, &cache);
+                }
+            }
+            std::lock_guard<std::mutex> hold(s.m);
+            News done;
+            done.kind = News::Kind::Done;
+            s.news.push_back(std::move(done));
+            s.firstPassDone = true;
+        }
+        for (;;) {
+            std::wstring exe;
+            {
+                std::unique_lock<std::mutex> lock(s.m);
+                s.wake.wait(lock, [&] { return s.stop.load() || !s.asked.empty(); });
+                if (s.stop.load()) return;
+                exe = s.asked.front();
+                s.asked.pop_front();
+            }
+            lookAt(s, exe, nullptr);
+            std::lock_guard<std::mutex> hold(s.m);
+            --s.pending;
+        }
+    }
+};
+
+// One line of the list at the left: a game the person added, or one that was found on this PC.
+struct Entry {
+    std::wstring exe;         // the game's own program; empty: found, but its records do not say which program it is
+    std::wstring folder;      // a found game's folder
+    std::string title;        // the store's name for it; empty: none (then the scan's name, or the file's)
+    std::string store;        // steam, epic, gog, ubisoft, ea, installed; empty: added by hand
+    bool added = false;       // in the person's own list (app.ini)
+    bool looked = false;      // its state is known
+    GameState state;
+    ComPtr<ID3D11ShaderResourceView> icon;
+    std::string label;        // its name as the list shows it (two games of one name carry their folder's)
+
+    std::string name() const {
+        if (!title.empty()) return title;
+        if (!state.name.empty()) return state.name;
+        std::string n = paths::narrow(fileOf(exe.empty() ? folder : exe));
+        if (n.size() > 4 && sources::endsWith(n, ".exe")) n.resize(n.size() - 4);
+        return n;
+    }
+    // 0: PushFPS Native is in it; 1: it is not; 2: it cannot be.
+    int group() const { return state.blocked ? 2 : state.installed ? 0 : 1; }
+};
+
 // A game's cards, a bit each in AppData::folded.
-enum AppCard { cGame = 0, cFg, cAi, cHdr, cPicture, cRecording, cMenu, cHelp, cUpdates, cPlan };
+enum AppCard { cGame = 0, cFg, cAi, cHdr, cPicture, cRecording, cMenu, cHelp, cUpdates, cSession };
 
 struct Ui {
-    AppData data;
-    int selected = -1;
-    std::vector<GameState> states;    // of every game in the list, as last looked at
+    AppData data;                 // what is kept: the person's own games, what they hid, what is folded
+    std::vector<Entry> list;      // what the left side shows: their games and the found ones, in the order shown
+    int selected = -1;            // into `list`
+    Library library;
+    bool appOpen = false;         // the app's own settings sheet
     char search[96] = {};
-    void lookAt(int i) {
-        if (i < 0 || i >= int(data.games.size())) return;
-        if (states.size() != data.games.size()) states.resize(data.games.size());
-        const std::wstring& exe = data.games[size_t(i)];
-        states[size_t(i)] = stateOf(exe, i == selected ? scan : launcher::scan(exe), i == selected ? settings.enabled : loadSettings(exe).enabled);
+
+    bool has(int i) const { return i >= 0 && i < int(list.size()); }
+    bool chosen() const { return has(selected) && !list[size_t(selected)].exe.empty(); }
+    const std::wstring& exe() const { return list[size_t(selected)].exe; }
+    int find(const std::wstring& program) const {
+        for (int i = 0; i < int(list.size()); ++i)
+            if (!list[size_t(i)].exe.empty() && samePath(list[size_t(i)].exe, program)) return i;
+        return -1;
     }
-    void lookAtAll() {
-        states.assign(data.games.size(), GameState{});
-        for (int i = 0; i < int(data.games.size()); ++i) lookAt(i);
+    bool hidden(const Entry& e) const {
+        for (const std::wstring& h : data.hidden)
+            if ((!e.exe.empty() && samePath(h, e.exe)) || (e.exe.empty() && samePath(h, e.folder))) return true;
+        return false;
+    }
+    // The list in the order shown: the games PushFPS Native is in, then the ones it is not in, then the
+    // ones it cannot go into; by name in each. The selection stays on its game.
+    void sortList() {
+        const std::wstring keepExe = has(selected) ? list[size_t(selected)].exe : std::wstring();
+        const std::wstring keepFolder = has(selected) ? list[size_t(selected)].folder : std::wstring();
+        std::stable_sort(list.begin(), list.end(), [](const Entry& a, const Entry& b) {
+            if (a.group() != b.group()) return a.group() < b.group();
+            const std::wstring an = paths::widen(a.name()), bn = paths::widen(b.name());
+            return CompareStringOrdinal(an.c_str(), int(an.size()), bn.c_str(), int(bn.size()), TRUE) == CSTR_LESS_THAN;
+        });
+        // Two games of the same name are told apart by the folder they are in.
+        std::vector<std::string> names;
+        names.reserve(list.size());
+        for (const Entry& e : list) names.push_back(e.name());
+        std::vector<std::string> sorted = names;
+        std::sort(sorted.begin(), sorted.end());
+        for (size_t i = 0; i < list.size(); ++i) {
+            Entry& e = list[i];
+            e.label = names[i];
+            const auto range = std::equal_range(sorted.begin(), sorted.end(), names[i]);
+            if (range.second - range.first > 1) e.label += "  (" + paths::narrow(fileOf(e.exe.empty() ? e.folder : folderOf(e.exe))) + ")";
+        }
+        if (keepExe.empty() && keepFolder.empty()) return;
+        for (int i = 0; i < int(list.size()); ++i) {
+            const Entry& e = list[size_t(i)];
+            if (keepExe.empty() ? (e.exe.empty() && samePath(e.folder, keepFolder)) : samePath(e.exe, keepExe)) { selected = i; return; }
+        }
+        selected = -1;
+    }
+    // The list as the kept data says, before anything is found: the person's own games.
+    void startList() {
+        list.clear();
+        for (const std::wstring& g : data.games) {
+            Entry e;
+            e.exe = g;
+            e.added = true;
+            list.push_back(e);
+        }
+        selected = -1;
+        sortList();
+        library.start(data.games, data.findGames);
+    }
+    static ComPtr<ID3D11ShaderResourceView> texture(const std::vector<uint8_t>& rgba, int size);
+    // Once a frame: what the library's thread learnt goes into the list.
+    void takeNews() {
+        std::vector<Library::News> news;
+        library.take(news);
+        if (news.empty()) return;
+        for (Library::News& n : news) {
+            if (n.kind == Library::News::Kind::Found) {
+                const FoundGame& g = n.game;
+                const int at = g.program.empty() ? -1 : find(g.program);
+                if (at >= 0) {
+                    // One of the person's own games: it gets the store's name for it.
+                    list[size_t(at)].title = paths::narrow(g.name);
+                    list[size_t(at)].store = g.store;
+                    list[size_t(at)].folder = g.folder;
+                    continue;
+                }
+                Entry e;
+                e.exe = g.program;
+                e.folder = g.folder;
+                e.title = paths::narrow(g.name);
+                e.store = g.store;
+                if (hidden(e)) continue;
+                if (e.exe.empty()) {
+                    // The records do not say which program is the game. When the person chose one in that
+                    // folder before, that entry is this game.
+                    bool have = false;
+                    for (Entry& o : list) {
+                        if (o.exe.empty() || !inFolder(o.exe, g.folder)) continue;
+                        if (o.title.empty()) { o.title = e.title; o.store = e.store; o.folder = g.folder; }
+                        have = true;
+                    }
+                    if (have) continue;
+                    e.looked = true;
+                    e.state.attention = true;
+                    e.state.text = "Choose its program";
+                }
+                list.push_back(e);
+            } else if (n.kind == Library::News::Kind::Looked) {
+                const int at = find(n.exe);
+                if (at < 0) continue;
+                Entry& e = list[size_t(at)];
+                // The selected game is looked at by the window itself, and may have changed since the thread looked.
+                if (at != selected || !e.looked) e.state = n.state;
+                e.looked = true;
+                if (!e.icon && !n.icon.empty()) e.icon = texture(n.icon, Library::kIcon);
+            }
+        }
+        sortList();
+    }
+    // The selected game's line in the list, from what the window itself knows of it.
+    void lookAtSelected() {
+        if (!chosen()) return;
+        Entry& e = list[size_t(selected)];
+        e.state = stateOf(e.exe, scan, settings.enabled, !starterFor.empty());
+        e.looked = true;
+        sortList();
+    }
+    // A game the person acted on is theirs: kept in the app's own list, so an update of the app finds it.
+    void keep(const std::wstring& program) {
+        for (const std::wstring& g : data.games)
+            if (samePath(g, program)) return;
+        data.games.push_back(program);
+        saveData(data);
+        claimSettings(data.games);
+        const int at = find(program);
+        if (at >= 0) list[size_t(at)].added = true;
     }
     // A card of the selected game's panel; which are folded is the app's to remember.
     bool card(int which, const char* title, const char* summary, bool* on = nullptr, bool* pressed = nullptr, bool canSwitch = true, const ImVec4& summaryColour = kit::kMuted) {
@@ -686,18 +1016,45 @@ struct Ui {
                    L": that is the one added here, because PushFPS Native has to sit beside the program that draws the game.";
             exe = real;
         }
-        size_t at = 0;
-        for (; at < data.games.size(); ++at)
-            if (CompareStringOrdinal(data.games[at].c_str(), -1, exe.c_str(), -1, TRUE) == CSTR_EQUAL) break;
-        if (at == data.games.size()) {
-            data.games.push_back(exe);
-            saveData(data);
-            claimSettings(data.games);
+        int at = find(exe);
+        if (at < 0) {
+            Entry e;
+            e.exe = exe;
+            // A found game whose program the records did not name: this is that game.
+            for (size_t k = 0; k < list.size(); ++k) {
+                if (!list[k].exe.empty() || !inFolder(exe, list[k].folder)) continue;
+                e.title = list[k].title;
+                e.store = list[k].store;
+                e.folder = list[k].folder;
+                list.erase(list.begin() + int(k));
+                break;
+            }
+            list.push_back(e);
+            at = int(list.size()) - 1;
+            sortList();
+            at = find(exe);
         }
-        select(int(at));
-        lookAtAll();
+        // Chosen by hand: no longer hidden, and the person's own from now on.
+        for (size_t k = data.hidden.size(); k-- > 0;)
+            if (samePath(data.hidden[k], exe)) data.hidden.erase(data.hidden.begin() + int(k));
+        keep(exe);
+        select(at);
+        library.look(exe);      // its icon
         message = note;
         messageBad = false;
+    }
+    // The selected game leaves the list: one the person added is forgotten; a found one is hidden (the
+    // app's settings bring hidden games back).
+    void drop() {
+        if (!has(selected)) return;
+        const Entry e = list[size_t(selected)];
+        for (size_t k = data.games.size(); k-- > 0;)
+            if (!e.exe.empty() && samePath(data.games[k], e.exe)) data.games.erase(data.games.begin() + int(k));
+        if (!e.store.empty()) data.hidden.push_back(e.exe.empty() ? e.folder : e.exe);
+        saveData(data);
+        list.erase(list.begin() + selected);
+        select(-1);
+        sortList();
     }
     // The entry that only starts the game is replaced by the game itself (PushFPS Native is taken out from
     // beside the starter first, where it is).
@@ -708,8 +1065,12 @@ struct Ui {
             act(Action::Remove);
             if (messageBad) return;
         }
-        data.games.erase(data.games.begin() + selected);
+        const std::wstring starter = exe();
+        for (size_t k = data.games.size(); k-- > 0;)
+            if (samePath(data.games[k], starter)) data.games.erase(data.games.begin() + int(k));
         saveData(data);
+        list.erase(list.begin() + selected);
+        selected = -1;
         add(real);
         message = L"This entry is the game itself now (" + fileOf(real) + L" in " + folderOf(real) + L"). Press Install.";
     }
@@ -725,14 +1086,15 @@ struct Ui {
         return ((static_cast<unsigned long long>(a.ftLastWriteTime.dwHighDateTime) << 32) | a.ftLastWriteTime.dwLowDateTime) ^ (static_cast<unsigned long long>(a.nFileSizeLow) << 40);
     }
     void readSettings() {
-        const paths::GameFiles f = paths::gameFiles(data.games[size_t(selected)]);
+        const paths::GameFiles f = paths::gameFiles(exe());
         settings = paths::loadGameSettings(f);
         settingsFile = f.settings;
         settingsStamp = stampOf(settingsFile);
     }
     void writeSettings() {
-        const std::wstring written = paths::saveGameSettings(data.games[size_t(selected)], settings, 2000);
+        const std::wstring written = paths::saveGameSettings(exe(), settings, 2000);
         if (written.empty()) return;
+        keep(exe());
         settingsFile = written;
         settingsStamp = stampOf(settingsFile);
     }
@@ -740,7 +1102,7 @@ struct Ui {
     // next change made here.
     void followSettings() {
         const unsigned long long now = GetTickCount64();
-        if (selected < 0 || selected >= int(data.games.size()) || now - settingsLooked < 1000) return;
+        if (!chosen() || now - settingsLooked < 1000) return;
         settingsLooked = now;
         if (stampOf(settingsFile) != settingsStamp) readSettings();
     }
@@ -752,17 +1114,25 @@ struct Ui {
         playsOffline = false;
         singlePlayer = false;
         installAs = 0;
-        if (i >= 0 && i < int(data.games.size())) {
-            scan = launcher::scan(data.games[size_t(i)]);
-            starterFor = launcher::realProgram(data.games[size_t(i)]);
+        scan = Scan{};
+        starterFor.clear();
+        if (chosen()) {
+            {
+                std::lock_guard<std::mutex> hold(Library::folders());
+                scan = launcher::scan(exe());
+            }
+            starterFor = launcher::realProgram(exe());
             readSettings();
-            lookAt(i);
+            lookAtSelected();
         }
     }
 
     std::string as() const { return installAs > 0 ? libraryNames()[size_t(installAs - 1)] : std::string(); }
 
-    void rescan() { scan = launcher::scan(data.games[size_t(selected)], as()); }
+    void rescan() {
+        std::lock_guard<std::mutex> hold(Library::folders());
+        scan = launcher::scan(exe(), as());
+    }
 
     enum class Action { Install, Remove, Repair };
 
@@ -786,19 +1156,29 @@ struct Ui {
     }
 
     void act(Action a) {
-        const std::wstring exe = data.games[size_t(selected)];
+        if (!chosen()) return;
+        const std::wstring exe = list[size_t(selected)].exe;
         const bool installing = a == Action::Install;
         // A word given at an earlier install is kept by install() itself (it is in the record).
         const bool offline = playsOffline;
-        Result r = a == Action::Install  ? install(exe, dll64(), dll86(), keepOther, offline, singlePlayer, as(), message)
-                   : a == Action::Remove ? remove(exe, message)
-                                         : repair(exe, dll64(), dll86(), PFN_VERSION_STRING, message);
+        Result r;
+        {
+            // The library's thread does not look at a folder while it is being changed.
+            std::lock_guard<std::mutex> hold(Library::folders());
+            r = a == Action::Install  ? install(exe, dll64(), dll86(), keepOther, offline, singlePlayer, as(), message)
+                : a == Action::Remove ? remove(exe, message)
+                                      : repair(exe, dll64(), dll86(), PFN_VERSION_STRING, message);
+        }
         if (r == Result::AccessDenied) {
             // The same request, word for word, to a copy of the app with administrator rights; it checks
             // everything again itself, and what the folder shows afterwards is what counts here.
             const wchar_t* verb = a == Action::Install ? L"--install \"" : a == Action::Remove ? L"--remove \"" : L"--repair \"";
-            const int code = elevated(verb + exe + L"\"" + (installing && keepOther ? L" --keep-other" : L"") + (installing && offline ? L" --offline" : L"") +
-                                      (installing && singlePlayer ? L" --confirm-single-player" : L"") + (installing && installAs > 0 ? L" --as " + paths::widen(as()) : L""));
+            int code;
+            {
+                std::lock_guard<std::mutex> hold(Library::folders());
+                code = elevated(verb + exe + L"\"" + (installing && keepOther ? L" --keep-other" : L"") + (installing && offline ? L" --offline" : L"") +
+                                (installing && singlePlayer ? L" --confirm-single-player" : L"") + (installing && installAs > 0 ? L" --as " + paths::widen(as()) : L""));
+            }
             r = resultOf(code);
             message = elevatedMessage(code, a);
             rescan();
@@ -822,17 +1202,20 @@ struct Ui {
             writeSettings();
         }
         appLog(a == Action::Install ? L"install" : a == Action::Remove ? L"remove" : L"repair", exe, resultCode(r), message);
-        lookAt(selected);
+        // A game the person installed to is theirs from now on.
+        if (installing && r == Result::Ok) keep(exe);
+        lookAtSelected();
     }
 
     // Switched off, PushFPS Native stays beside the game and does nothing in it.
     void switchOn(bool on) {
-        const std::wstring exe = data.games[size_t(selected)];
+        if (!chosen()) return;
+        const std::wstring exe = list[size_t(selected)].exe;
         const bool ok = setEnabled(exe, on, message);
         messageBad = !ok;
         readSettings();
         appLog(on ? L"switch on" : L"switch off", exe, ok ? 0 : 1, message);
-        lookAt(selected);
+        lookAtSelected();
     }
 };
 
@@ -1023,77 +1406,135 @@ void drawSettings(Ui& ui) {
         endCard();
     }
 
-    // ---- The app's own updates
-    if (runningInstalled() && !managedByPushFps()) {
-        const auto st = ui.updater.state();
-        bool daily = autoCheck();
-        std::snprintf(summary, sizeof summary, "%s", st == Updater::State::UpToDate ? "Up to date" : st == Updater::State::Checking ? "Checking\xe2\x80\xa6" : daily ? "Looked for once a day" : "Not looked for");
-        if (ui.card(cUpdates, "Updates of the app", summary)) {
-            if (toggleRow("Look for an update once a day", &daily)) setAutoCheck(daily);
-            buttonsRow("Look now", buttonWidth("Check now"), [&] {
-                if (button("Check now")) { ui.updateAsked = true; ui.updater.check(); }
-            });
-            noteRow(kMuted, "Updates come only from PushFPS Native's own releases on GitHub, and are installed only when their signature matches the key in the app.");
-        }
-        endCard();
-    }
     if (changed) {
         ui.writeSettings();
-        ui.lookAt(ui.selected);
+        ui.lookAtSelected();
     } else {
         ui.followSettings();
     }
 }
 
-// A small label that says a game's state: filled green when PushFPS Native is on in it, an outline in the
+ComPtr<ID3D11ShaderResourceView> Ui::texture(const std::vector<uint8_t>& rgba, int size) {
+    ComPtr<ID3D11ShaderResourceView> view;
+    if (!g_device || size <= 0 || rgba.size() != size_t(size) * size_t(size) * 4) return view;
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = d.Height = UINT(size);
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_IMMUTABLE;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = rgba.data();
+    init.SysMemPitch = UINT(size) * 4;
+    ComPtr<ID3D11Texture2D> tex;
+    if (FAILED(g_device->CreateTexture2D(&d, &init, &tex))) return view;
+    g_device->CreateShaderResourceView(tex.Get(), nullptr, &view);
+    return view;
+}
+
+// The colour of a game in the list, as the person asked for it: green when PushFPS Native is in the game,
+// red when it is not; grey when it cannot go into it, and plain until the game has been looked at.
+const ImVec4& stateColour(const Entry& e) {
+    if (!e.looked) return kit::kTextSoft;
+    if (e.state.blocked) return kit::kMuted;
+    return e.state.installed ? kit::kGreen : kit::kRed;
+}
+
+// A game's icon with a ring in its state's colour; a tile with its first letter where it has none.
+void drawIcon(ImDrawList* dl, const Entry& e, const ImVec2& p, float size) {
+    using namespace kit;
+    const ImVec2 q(p.x + size, p.y + size);
+    const float round = size * 0.22f;
+    const ImVec4& ring = stateColour(e);
+    if (e.icon) {
+        dl->AddImageRounded(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<intptr_t>(e.icon.Get()))), p, q, ImVec2(0, 0), ImVec2(1, 1),
+                            col(ImVec4(1, 1, 1, 1), e.state.blocked ? 0.4f : 1.0f), round);
+    } else {
+        dl->AddRectFilled(p, q, col(kPanelHover), round);
+        // The first character of its name (a whole one), upper case when it is a plain letter.
+        const std::string name = e.name();
+        size_t n = name.empty() ? 0 : 1;
+        while (n < name.size() && (static_cast<unsigned char>(name[n]) & 0xC0) == 0x80) ++n;
+        std::string letter = name.substr(0, n);
+        if (letter.size() == 1 && letter[0] >= 'a' && letter[0] <= 'z') letter[0] = char(letter[0] - 32);
+        TitleFont heavy(size * 0.5f / unit());
+        const ImVec2 ts = ImGui::CalcTextSize(letter.c_str());
+        dl->AddText(ImVec2(p.x + (size - ts.x) * 0.5f, p.y + (size - ts.y) * 0.5f), col(ring), letter.c_str());
+    }
+    const float t = std::max(1.0f, px(1.5f));
+    dl->AddRect(ImVec2(p.x - t, p.y - t), ImVec2(q.x + t, q.y + t), col(ring, e.looked ? 0.95f : 0.35f), round + t, t);
+}
+
+// A small label that says a game's state: filled green when PushFPS Native works in it, an outline in the
 // state's colour otherwise.
 void statePill(const GameState& g) {
     using namespace kit;
-    static const char* const words[] = {"Not installed", "Installed  \xc2\xb7  on", "Installed  \xc2\xb7  switched off", "", "Not possible"};
-    const char* label = g.kind == 3 ? g.text.c_str() : words[g.kind];
+    const char* label = g.blocked || g.attention ? g.text.c_str() : g.on ? "Installed" : g.installed ? "Installed  \xc2\xb7  switched off" : "Not installed";
     SmallFont lesser;
     const ImVec2 ts = ImGui::CalcTextSize(label);
     const ImVec2 p = ImGui::GetCursorScreenPos(), size(ts.x + px(20), ts.y + px(8));
     ImGui::Dummy(size);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec4& c = g.kind == 1 ? kGreen : g.kind == 3 ? kAmber : g.kind == 4 ? kRed : kit::kMuted;
-    if (g.kind == 1) dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), col(kGreen), px(6));
+    const ImVec4& c = g.blocked ? kit::kMuted : g.attention ? kAmber : g.installed ? kGreen : kRed;
+    if (g.on) dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), col(kGreen), px(6));
     else dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), col(c), px(6));
-    dl->AddText(ImVec2(p.x + px(10), p.y + px(4)), col(g.kind == 1 ? kGreenInk : c), label);
+    dl->AddText(ImVec2(p.x + px(10), p.y + px(4)), col(g.on ? kGreenInk : c), label);
+}
+
+float pillWidth(const GameState& g) {
+    const char* label = g.blocked || g.attention ? g.text.c_str() : g.on ? "Installed" : g.installed ? "Installed  \xc2\xb7  switched off" : "Not installed";
+    kit::SmallFont lesser;
+    return ImGui::CalcTextSize(label).x + kit::px(20);
+}
+
+// The head of a game's page: its icon, its name, where it is (and where it is from), its state.
+void drawGameHead(const Entry& entry) {
+    using namespace kit;
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const float icon = px(52), gap = px(16);
+    const float right = p0.x + ImGui::GetContentRegionAvail().x;
+    drawIcon(ImGui::GetWindowDrawList(), entry, ImVec2(p0.x + px(2), p0.y + px(2)), icon);
+    const float pill = pillWidth(entry.state);
+    const float textX = p0.x + icon + gap, textW = std::max(right - pill - px(14) - textX, px(120));
+    ImGui::SetCursorScreenPos(ImVec2(textX, p0.y));
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textW);
+    {
+        TitleFont heavy(26.0f);
+        ImGui::TextUnformatted(entry.name().c_str());
+    }
+    {
+        SmallFont lesser;
+        ImGui::PushStyleColor(ImGuiCol_Text, kit::kMuted);
+        const std::string where = paths::narrow(entry.exe.empty() ? entry.folder : entry.exe);
+        const char* store = sources::storeName(entry.store);
+        if (*store) ImGui::TextWrapped("%s  \xc2\xb7  %s", store, where.c_str());
+        else ImGui::TextWrapped("%s", where.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+    const float bottom = std::max(ImGui::GetItemRectMax().y, p0.y + icon + px(4));
+    ImGui::SetCursorScreenPos(ImVec2(right - pill, p0.y + px(6)));
+    statePill(entry.state);
+    ImGui::SetCursorScreenPos(ImVec2(p0.x, bottom));
+    ImGui::Dummy(ImVec2(0, px(6)));
 }
 
 void drawGame(Ui& ui) {
     using namespace kit;
-    const std::wstring& exe = ui.data.games[size_t(ui.selected)];
+    // Copies: an action sorts the list again.
+    const Entry entry = ui.list[size_t(ui.selected)];
+    const std::wstring exe = entry.exe;
     const Scan& s = ui.scan;
-    if (ui.states.size() != ui.data.games.size()) ui.lookAtAll();
-    const GameState state = ui.states[size_t(ui.selected)];
+    const GameState state = entry.state;
     const bool blocked = blockedHere(s);
     const std::string needs = s.needs();
     const bool oursHere = s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty();
     const std::string keptName = s.installAs.substr(0, s.installAs.size() - 4) + ".chain.dll";
 
-    // ---- The head: the game, where it is, its state.
-    {
-        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-        {
-            TitleFont heavy(26.0f);
-            ImGui::TextUnformatted(state.name.c_str());
-        }
-        ImGui::SameLine();
-        {
-            SmallFont lesser;
-            const float w = ImGui::CalcTextSize(state.kind == 3 ? state.text.c_str() : "Installed  \xc2\xb7  switched off").x + px(24);
-            ImGui::SetCursorPosX(std::max(right - w, ImGui::GetCursorPosX()));
-        }
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(6));
-        statePill(state);
-        SmallFont lesser;
-        ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
-        ImGui::TextWrapped("%s", paths::narrow(exe).c_str());
-        ImGui::PopStyleColor();
-    }
-    ImGui::Dummy(ImVec2(0, px(4)));
+    drawGameHead(entry);
 
     // ---- What can be done, in one line (it wraps when the window is narrow).
     {
@@ -1139,12 +1580,11 @@ void drawGame(Ui& ui) {
         }
         next("Open folder");
         if (button("Open folder", Button::Quiet)) ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + exe + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
-        next("Forget this game");
-        if (button("Forget this game", Button::Quiet)) {
-            ui.data.games.erase(ui.data.games.begin() + ui.selected);
-            saveData(ui.data);
-            ui.select(ui.data.games.empty() ? -1 : 0);
-            ui.lookAtAll();
+        // One the person added is forgotten; one that was found would only be found again, so it is hidden.
+        const char* leave = entry.store.empty() ? "Forget this game" : "Hide this game";
+        next(leave);
+        if (button(leave, Button::Quiet)) {
+            ui.drop();
             return;
         }
     }
@@ -1351,8 +1791,31 @@ void drawUpdates(Ui& ui) {
     }
 }
 
+// A found game whose records do not say which program is the game: the person chooses it, once.
+void drawChoose(Ui& ui) {
+    using namespace kit;
+    const Entry entry = ui.list[size_t(ui.selected)];
+    drawGameHead(entry);
+    kit::wrapped(kTextSoft, "%s lists this game as installed, but its records do not say which program in its folder is the game itself. Choose it once; PushFPS Native "
+                       "remembers it. It is the program that draws the game, not a launcher.",
+            *sources::storeName(entry.store) ? sources::storeName(entry.store) : "This PC");
+    ImGui::Dummy(ImVec2(0, px(6)));
+    if (primary("Choose the game's program\xe2\x80\xa6")) {
+        const std::wstring exe = pickExe(ui.hwnd, entry.folder);
+        if (!exe.empty()) {
+            ui.add(exe);
+            return;
+        }
+    }
+    ImGui::SameLine(0, px(8));
+    if (button("Open folder", Button::Quiet)) ShellExecuteW(nullptr, L"open", entry.folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    ImGui::SameLine(0, px(8));
+    if (button("Hide this game", Button::Quiet)) ui.drop();
+}
+
 void frame(Ui& ui) {
     using namespace kit;
+    ui.takeNews();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
@@ -1365,9 +1828,8 @@ void frame(Ui& ui) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 w0 = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
     const float headH = px(52), footH = px(34), pad = px(16);
-    if (ui.states.size() != ui.data.games.size()) ui.lookAtAll();
 
-    // ---- The head: the mark, the name, the version; the two links at the right.
+    // ---- The head: the mark, the name, the version; the app's own settings and the two links at the right.
     {
         mark(ImVec2(w0.x + pad, w0.y + (headH - px(22)) * 0.5f), px(22));
         float x = w0.x + pad + px(30);
@@ -1382,40 +1844,54 @@ void frame(Ui& ui) {
             const ImVec2 ts = ImGui::CalcTextSize(PFN_VERSION_STRING);
             dl->AddText(ImVec2(x, w0.y + (headH - ts.y) * 0.5f + px(2)), col(kit::kMuted), PFN_VERSION_STRING);
         }
-        const float bw = buttonWidth("Website") + px(8) + buttonWidth("About");
+        const float bw = buttonWidth("Settings") + px(8) + buttonWidth("Website") + px(8) + buttonWidth("About");
         ImGui::SetCursorScreenPos(ImVec2(w0.x + ws.x - pad - bw, w0.y + (headH - ImGui::GetFrameHeight() - px(2)) * 0.5f));
+        if (button("Settings", Button::Quiet)) ui.appOpen = true;
+        ImGui::SameLine(0, px(8));
         if (button("Website", Button::Quiet)) openUrl(kWebsite);
         ImGui::SameLine(0, px(8));
         if (button("About", Button::Quiet)) ui.aboutOpen = true;
         dl->AddLine(ImVec2(w0.x, w0.y + headH), ImVec2(w0.x + ws.x, w0.y + headH), col(kLine), 1.0f);
     }
     const float bodyH = std::max(ws.y - headH - footH, px(80));
-    const float listW = std::min(px(300), ws.x * 0.36f);
+    const float listW = std::min(px(320), ws.x * 0.38f);
 
-    // ---- Your games, at the left.
+    // ---- The games, at the left: the person's own and the ones found on this PC.
     ImGui::SetCursorScreenPos(ImVec2(w0.x, w0.y + headH + 1));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     if (ImGui::BeginChild("##games", ImVec2(listW, bodyH - 1))) {
         const ImVec2 c0 = ImGui::GetWindowPos();
+        const float inner = listW - px(28);
         ImGui::SetCursorScreenPos(ImVec2(c0.x + px(14), c0.y + px(14)));
         {
             SmallFont lesser;
-            ImGui::TextColored(kit::kMuted, "Your games");
+            ImGui::TextColored(kit::kMuted, "Games");
+            if (ui.library.finding()) {
+                const char* busy = ui.data.findGames ? "looking for games\xe2\x80\xa6" : "looking\xe2\x80\xa6";
+                ImGui::SameLine(px(14) + inner - ImGui::CalcTextSize(busy).x);
+                ImGui::TextColored(kit::kMuted, "%s", busy);
+            }
         }
-        const float inner = listW - px(28);
         ImGui::SetCursorPosX(px(14));
         ImGui::SetNextItemWidth(inner);
         ImGui::InputTextWithHint("##search", "Search", ui.search, sizeof ui.search);
         ImGui::SetCursorPosX(px(14));
-        const float half = (inner - px(8)) * 0.5f;
-        if (button("Steam games", Button::Primary, half)) {
-            ui.steam = steamGames();
-            ui.steamOpen = true;
-        }
-        ImGui::SameLine(0, px(8));
-        if (button("Add a game\xe2\x80\xa6", Button::Plain, half)) {
-            const std::wstring exe = pickExe(ui.hwnd);
-            if (!exe.empty()) ui.add(exe);
+        if (ui.data.findGames) {
+            if (button("Add a game\xe2\x80\xa6", Button::Plain, inner)) {
+                const std::wstring exe = pickExe(ui.hwnd);
+                if (!exe.empty()) ui.add(exe);
+            }
+        } else {
+            const float half = (inner - px(8)) * 0.5f;
+            if (button("Steam games", Button::Primary, half)) {
+                ui.steam = steamGames();
+                ui.steamOpen = true;
+            }
+            ImGui::SameLine(0, px(8));
+            if (button("Add a game\xe2\x80\xa6", Button::Plain, half)) {
+                const std::wstring exe = pickExe(ui.hwnd);
+                if (!exe.empty()) ui.add(exe);
+            }
         }
         ImGui::Dummy(ImVec2(0, px(6)));
         // The safety line stays at the list's foot whatever the list holds.
@@ -1426,55 +1902,67 @@ void frame(Ui& ui) {
         }
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
         if (ImGui::BeginChild("##list", ImVec2(listW, std::max(ImGui::GetContentRegionAvail().y - noteH, px(40))))) {
-            if (ui.data.games.empty()) {
+            if (ui.list.empty() && !ui.library.finding()) {
                 ImGui::SetCursorPosX(px(14));
                 ImGui::PushTextWrapPos(listW - px(14));
-                wrapped(kit::kMuted, "No games yet. Pick one from \"Steam games\", or \"Add a game\" and choose the game's program yourself.");
+                wrapped(kit::kMuted, ui.data.findGames ? "No games were found on this PC. \"Add a game\" lets you choose a game's program yourself."
+                                                       : "No games yet. Pick one from \"Steam games\", or \"Add a game\" and choose the game's program yourself.");
                 ImGui::PopTextWrapPos();
             }
             std::string wanted = ui.search;
             for (char& ch : wanted) ch = redact::lowered(ch);
-            for (int i = 0; i < int(ui.data.games.size()); ++i) {
-                const std::wstring& entry = ui.data.games[size_t(i)];
-                const GameState& g = ui.states[size_t(i)];
-                // By the game's name; two of the same name are told apart by the folder they are in.
-                std::string label = g.name;
-                for (int o = 0; o < int(ui.data.games.size()); ++o) {
-                    if (o == i || ui.states[size_t(o)].name != g.name) continue;
-                    label += "  (" + paths::narrow(fileOf(folderOf(entry))) + ")";
-                    break;
-                }
+            int counts[3] = {0, 0, 0};
+            for (const Entry& e : ui.list) ++counts[e.group()];
+            static const char* const kGroups[3] = {"Installed", "Not installed", "Not possible"};
+            int shownGroup = -1;
+            int clicked = -1;
+            for (int i = 0; i < int(ui.list.size()); ++i) {
+                const Entry& e = ui.list[size_t(i)];
+                const std::string& label = e.label.empty() ? e.name() : e.label;
                 if (!wanted.empty()) {
                     std::string low = label;
                     for (char& ch : low) ch = redact::lowered(ch);
                     if (low.find(wanted) == std::string::npos) continue;
                 }
+                if (e.group() != shownGroup) {
+                    // A line over each part of the list: what the colour below it means, and how many.
+                    shownGroup = e.group();
+                    const ImVec2 p = ImGui::GetCursorScreenPos();
+                    ImGui::Dummy(ImVec2(listW, px(30)));
+                    SmallFont lesser(13.5f);
+                    char head[48];
+                    std::snprintf(head, sizeof head, "%s  \xc2\xb7  %d", kGroups[shownGroup], counts[shownGroup]);
+                    const ImVec4& hc = shownGroup == 0 ? kGreen : shownGroup == 1 ? kRed : kit::kMuted;
+                    ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + px(14), p.y + px(10)), col(hc, 0.85f), head);
+                }
                 ImGui::PushID(i);
-                const float h = px(52);
+                const float h = px(56), icon = px(36);
                 const ImVec2 p = ImGui::GetCursorScreenPos();
-                if (ImGui::InvisibleButton("##game", ImVec2(listW, h))) ui.select(i);
+                if (ImGui::InvisibleButton("##game", ImVec2(listW, h))) clicked = i;
                 const bool hovered = ImGui::IsItemHovered(), chosen = ui.selected == i;
-                if (hovered) ImGui::SetTooltip("%s", paths::narrow(entry).c_str());
+                if (hovered) ImGui::SetTooltip("%s", paths::narrow(e.exe.empty() ? e.folder : e.exe).c_str());
                 ImDrawList* gl = ImGui::GetWindowDrawList();
                 const ImVec2 q(p.x + listW, p.y + h);
                 if (chosen) {
                     gl->AddRectFilled(p, q, col(kPanel));
-                    gl->AddRectFilled(p, ImVec2(p.x + px(3), q.y), col(kGreen));
+                    gl->AddRectFilled(p, ImVec2(p.x + px(3), q.y), col(stateColour(e)));
                 } else if (hovered) {
                     gl->AddRectFilled(p, q, col(kPanel, 0.6f));
                 }
                 focusRing(p, q, 0);
-                const ImVec4& dot = g.kind == 1 ? kGreen : g.kind == 3 ? kAmber : g.kind == 4 ? kRed : kLineStrong;
-                gl->AddCircleFilled(ImVec2(p.x + px(22), p.y + h * 0.5f), px(4.5f), col(dot), 16);
+                drawIcon(gl, e, ImVec2(p.x + px(14), p.y + (h - icon) * 0.5f), icon);
                 gl->PushClipRect(p, ImVec2(q.x - px(10), q.y), true);
-                gl->AddText(ImVec2(p.x + px(38), p.y + px(8)), col(chosen || hovered ? kText : kTextSoft), label.c_str());
+                gl->AddText(ImVec2(p.x + px(62), p.y + px(9)), col(stateColour(e)), label.c_str());
                 {
                     SmallFont lesser(13.5f);
-                    gl->AddText(ImVec2(p.x + px(38), p.y + px(29)), col(kit::kMuted), g.text.c_str());
+                    std::string sub = e.looked ? e.state.text : std::string("\xe2\x80\xa6");
+                    if (const char* store = sources::storeName(e.store); *store && e.store != "installed") sub += std::string("  \xc2\xb7  ") + store;
+                    gl->AddText(ImVec2(p.x + px(62), p.y + px(31)), col(e.state.attention ? kAmber : kit::kMuted), sub.c_str());
                 }
                 gl->PopClipRect();
                 ImGui::PopID();
             }
+            if (clicked >= 0) ui.select(clicked);
         }
         ImGui::EndChild();
         ImGui::PopStyleVar();
@@ -1497,15 +1985,22 @@ void frame(Ui& ui) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(20), px(18)));
     if (ImGui::BeginChild("##game", ImVec2(ws.x - listW - 1, bodyH - 1), ImGuiChildFlags_AlwaysUseWindowPadding)) {
         drawUpdates(ui);
-        if (ui.selected >= 0 && ui.selected < int(ui.data.games.size())) {
+        if (ui.chosen()) {
             drawGame(ui);
+        } else if (ui.has(ui.selected)) {
+            drawChoose(ui);
         } else {
             {
                 TitleFont heavy(24.0f);
-                ImGui::TextUnformatted("Add a game to start");
+                ImGui::TextUnformatted(ui.list.empty() ? "Add a game to start" : "Choose a game");
             }
-            wrapped(kit::kMuted, "\"Steam games\" lists what Steam has installed on this PC. \"Add a game\" lets you choose a game's program yourself: the one that draws the "
-                                 "game, which for many games is a few folders below the one in the game's top folder. PushFPS Native finds it when you pick the starter.");
+            if (ui.data.findGames)
+                wrapped(kit::kMuted, "The list at the left fills by itself with the games that are installed on this PC: what Steam, Epic Games, GOG, Ubisoft Connect and the "
+                                     "EA app say they installed, and games Windows lists as installed. Red: PushFPS Native is not in the game. Green: it is. \"Add a game\" "
+                                     "is for one the list does not show: choose the program that draws the game.");
+            else
+                wrapped(kit::kMuted, "\"Steam games\" lists what Steam has installed on this PC. \"Add a game\" lets you choose a game's program yourself: the one that draws the "
+                                     "game, which for many games is a few folders below the one in the game's top folder. PushFPS Native finds it when you pick the starter.");
         }
     }
     ImGui::EndChild();
@@ -1597,6 +2092,58 @@ void frame(Ui& ui) {
                 ImGui::CloseCurrentPopup();
             }
         }
+        ImGui::EndPopup();
+    }
+    if (ui.appOpen) { ImGui::OpenPopup("The app's settings"); ui.appOpen = false; }
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(660 * u, 0));
+    if (ImGui::BeginPopupModal("The app's settings", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar)) {
+        {
+            TitleFont heavy(22.0f);
+            ImGui::TextUnformatted("The app's settings");
+        }
+        bool find = ui.data.findGames;
+        if (toggleRow("Find the games on this PC by itself", &find,
+                      "The list shows the games that Steam, Epic Games, GOG, Ubisoft Connect and the EA app say they installed, and games Windows lists as installed "
+                      "whose folder is a game engine's. Read from files and settings that are already on this PC: nothing is sent anywhere, nothing is changed, and "
+                      "a program that is not a game is never listed. Off: only the games you add yourself.")) {
+            ui.data.findGames = find;
+            saveData(ui.data);
+            ui.startList();
+        }
+        {
+            char hidden[64];
+            std::snprintf(hidden, sizeof hidden, "%d hidden", int(ui.data.hidden.size()));
+            const Row r = beginRow("Found games you hid");
+            const float w = buttonWidth("Show them again");
+            rowNote(r, w, hidden);
+            place(r, w, ImGui::GetFrameHeight());
+            if (ui.data.hidden.empty()) ImGui::BeginDisabled();
+            if (button("Show them again")) {
+                ui.data.hidden.clear();
+                saveData(ui.data);
+                ui.startList();
+            }
+            if (ui.data.hidden.empty()) ImGui::EndDisabled();
+            endRow(r);
+        }
+        buttonsRow("The list of games", buttonWidth("Look again"), [&] {
+            if (button("Look again")) ui.startList();
+        });
+        if (runningInstalled() && !managedByPushFps()) {
+            bool daily = autoCheck();
+            if (toggleRow("Look for an update of the app once a day", &daily,
+                          "Updates come only from PushFPS Native's own releases on GitHub, and are installed only when their signature matches the key in the app."))
+                setAutoCheck(daily);
+            const auto st = ui.updater.state();
+            buttonsRow(st == Updater::State::UpToDate ? "Up to date" : st == Updater::State::Checking ? "Looking for an update\xe2\x80\xa6" : "Updates", buttonWidth("Check now"), [&] {
+                if (button("Check now")) { ui.updateAsked = true; ui.updater.check(); }
+            });
+        } else if (!managedByPushFps()) {
+            noteRow(kit::kMuted, "This copy of the app is not installed on this PC, so it does not update itself. The band at the top of a game's page installs it.");
+        }
+        ImGui::Dummy(ImVec2(0, px(4)));
+        if (button("Close", Button::Primary)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     if (ui.aboutOpen) { ImGui::OpenPopup("About PushFPS Native"); ui.aboutOpen = false; }
@@ -1784,6 +2331,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         ui.installDismissed = !shot.banner;
         if (shot.sheet == L"steam") { ui.steam = steamGames(); ui.steamOpen = true; }
         ui.aboutOpen = shot.sheet == L"about";
+        ui.appOpen = shot.sheet == L"app";
     } else {
         ui.data = loadData();
     }
@@ -1811,9 +2359,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         // finishes or undoes a change to a game's folder that was interrupted.
         for (const auto& g : ui.data.games) settleInterrupted(g);
     }
-    if (!ui.data.games.empty()) ui.select(shot.on ? std::clamp(shot.selected, 0, int(ui.data.games.size()) - 1) : 0);
+    // The list: the person's own games at once; what is found on this PC comes in from the library's thread.
+    ui.startList();
+    const std::wstring startMessage = ui.message;
+    if (!ui.data.games.empty()) ui.select(ui.find(ui.data.games[size_t(shot.on ? std::clamp(shot.selected, 0, int(ui.data.games.size()) - 1) : 0)]));
+    ui.message = startMessage;      // what the start had to say (this version is now in N games) is not cleared by that
     bool running = true;
     int frames = 0;
+    const unsigned long long shotStarted = GetTickCount64();
     while (running) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -1843,9 +2396,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
         g_ctx->ClearRenderTargetView(rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        // The picture waits until every game has been looked at (their states and icons), half a minute at most.
+        if (shot.on && !ui.library.settled() && GetTickCount64() - shotStarted < 30000) frames = 0;
         if (shot.on && ++frames == 8) {
             // A few frames in, so that every sheet has its size and its place.
             const bool ok = writeShot(shot);
+            ui.library.stop();
+            ui.list.clear();
             ImGui_ImplDX11_Shutdown();
             ImGui_ImplWin32_Shutdown();
             ImGui::DestroyContext();
@@ -1865,6 +2422,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             running = false;
         }
     }
+    ui.library.stop();
+    ui.list.clear();      // the icons, before the device they belong to
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

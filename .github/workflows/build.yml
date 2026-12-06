@@ -73,7 +73,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -1422,6 +1422,8 @@ jobs:
             foreach ($want in "A VAC Game", "Single-player with online", "Single-player only", "Multiplayer only", "An Unreal Style Game") {
               if ($names -notcontains $want) { throw "Steam's games ($v): '$want' is not in the list" }
             }
+            # What Steam's own record calls a tool is not a game, whatever is in its folder.
+            if ($names -contains "A Level Editor") { throw "Steam's games ($v): a tool is listed as a game" }
             $listed = $list.games | Where-Object name -eq "An Unreal Style Game"
             if ($listed.appid -ne 730005 -or $listed.folder -ne "$apps\UnrealStyle") { throw "Steam's games ($v): $($listed | ConvertTo-Json -Compress)" }
             # A game laid out as Unreal Engine does: the program in its top folder only starts it (here: a
@@ -1506,6 +1508,109 @@ jobs:
           }
           exit 0
 
+      - name: Games found on this PC (the stores' own records; never a program that is not a game)
+        shell: pwsh
+        run: |
+          . .\tests\ci\Native.ps1
+          # Pretend records of every source the app reads, as each store writes them, with made-up games:
+          # the Epic Games Launcher's .item files, the registry keys of GOG and Ubisoft Connect, the EA app's
+          # record in a game's folder, Windows' list of installed programs, and a Steam library. Beside the
+          # games stand things that are not games; none of those may be listed.
+          $root = "$env:RUNNER_TEMP\found"
+          Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+          $key = "HKCU:\Software\PushFPS Native Test Sources"
+          Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue
+          function Game([string]$folder, [string]$exe, [string]$from) {
+            New-Item -ItemType Directory -Force "$root\$folder" | Out-Null
+            Copy-Item "$env:TESTS\$from" "$root\$folder\$exe"
+            "$root\$folder\$exe"
+          }
+          function Reg([string]$path, [hashtable]$values) {
+            New-Item -Path "$key\$path" -Force | Out-Null
+            foreach ($n in $values.Keys) { New-ItemProperty -Path "$key\$path" -Name $n -Value $values[$n] -PropertyType String -Force | Out-Null }
+          }
+          function Item([string]$file, [hashtable]$more) {
+            $o = @{ FormatVersion = 0; bIsIncompleteInstall = $false; LaunchCommand = ""; AppCategories = @("public", "games", "applications"); AppName = "Meadow"; MainGameAppName = "Meadow" }
+            foreach ($n in $more.Keys) { $o[$n] = $more[$n] }
+            $o | ConvertTo-Json | Set-Content -Path "$root\sources\epic\$file.item" -Encoding utf8
+          }
+          New-Item -ItemType Directory -Force "$root\sources\epic" | Out-Null
+
+          # The Epic Games Launcher: a game; Unreal Engine itself; an add-on; a game half installed; noise.
+          $meadow = Game "Epic\Meadow Keep" "MeadowKeep.exe" "TestGame11.exe"
+          $null = Game "Epic\An Engine" "Editor.exe" "TestGame11.exe"
+          $null = Game "Epic\Half There" "HalfThere.exe" "TestGame11.exe"
+          Item "game" @{ DisplayName = "Meadow Keep"; InstallLocation = "$root\Epic\Meadow Keep"; LaunchExecutable = "MeadowKeep.exe" }
+          Item "engine" @{ DisplayName = "An Engine"; InstallLocation = "$root\Epic\An Engine"; LaunchExecutable = "Editor.exe"; AppCategories = @("public", "engines", "applications") }
+          Item "addon" @{ DisplayName = "Meadow Keep: The Cellar"; InstallLocation = "$root\Epic\Meadow Keep"; LaunchExecutable = ""; AppName = "Cellar" }
+          Item "half" @{ DisplayName = "Half There"; InstallLocation = "$root\Epic\Half There"; LaunchExecutable = "HalfThere.exe"; bIsIncompleteInstall = $true; AppName = "Half"; MainGameAppName = "Half" }
+          Set-Content -Path "$root\sources\epic\noise.item" -Value "this is not a record"
+
+          # GOG: a game, and its soundtrack (which depends on the game).
+          $harbor = Game "GOG\Harbor Lights" "HarborLights.exe" "TestGame12.exe"
+          Reg "GOG.com\Games\1001" @{ gameName = "Harbor Lights"; path = "$root\GOG\Harbor Lights"; exe = $harbor }
+          Reg "GOG.com\Games\1002" @{ gameName = "Harbor Lights - Soundtrack"; path = "$root\GOG\Harbor Lights"; dependsOn = "1001" }
+
+          # Ubisoft Connect: a game with one program, and one with two that both draw (the records do not
+          # say which is the game: it is listed without a program, for the person to choose).
+          $quarry = Game "Ubisoft\Old Quarry" "OldQuarry.exe" "TestGame9.exe"
+          Reg "Ubisoft\Launcher\Installs\77" @{ InstallDir = "$root\Ubisoft\Old Quarry\" }
+          Reg "Uninstall\Uplay Install 77" @{ DisplayName = "Old Quarry" }
+          $null = Game "Ubisoft\Two Doors" "TwoDoors.exe" "TestGame11.exe"
+          $null = Game "Ubisoft\Two Doors" "TwoDoors_plus.exe" "TestGame12.exe"
+          Reg "Ubisoft\Launcher\Installs\78" @{ InstallDir = "$root\Ubisoft\Two Doors" }
+
+          # Windows' list of installed programs: a game laid out as Unity lays one out; a program that draws
+          # with Direct3D and is no game; an EA game (it carries the EA app's record); a Steam game, which
+          # is Steam's and must not be listed twice.
+          $rocket = Game "Standalone\Tin Rocket" "TinRocket.exe" "TestGameVk.exe"
+          New-Item -ItemType Directory -Force "$root\Standalone\Tin Rocket\TinRocket_Data" | Out-Null
+          Reg "Uninstall\TinRocket" @{ DisplayName = "Tin Rocket"; InstallLocation = "$root\Standalone\Tin Rocket" }
+          $null = Game "Programs\Photo Edit" "photoedit.exe" "TestGame11.exe"
+          Reg "Uninstall\PhotoEdit" @{ DisplayName = "Photo Edit"; InstallLocation = "$root\Programs\Photo Edit" }
+          $arena = Game "EA\Arena Ten\Bin" "ArenaTen.exe" "TestGame11.exe"
+          New-Item -ItemType Directory -Force "$root\EA\Arena Ten\__Installer" | Out-Null
+          $xml = '<?xml version="1.0" encoding="utf-8"?><DiPManifest version="4.0"><gameTitles><gameTitle locale="de_DE">Arena Zehn</gameTitle><gameTitle locale="en_US">Arena Ten</gameTitle></gameTitles>' +
+                 '<runtime><launcher uid="1"><filePath>[HKEY_LOCAL_MACHINE\SOFTWARE\Maker\Arena Ten\Install Dir]Bin\ArenaTen.exe</filePath></launcher></runtime></DiPManifest>'
+          Set-Content -Path "$root\EA\Arena Ten\__Installer\installerdata.xml" -Value $xml
+          Reg "Uninstall\{0E0A0000-0000-4000-8000-00000000000A}" @{ DisplayName = "Arena Ten (as Windows lists it)"; InstallLocation = "$root\EA\Arena Ten" }
+          python scripts/make_steam_fixture.py "$root\steam" "$env:TESTS\TestGame11.exe" v42
+          if ($LASTEXITCODE -ne 0) { throw "fixture" }
+          Reg "Uninstall\Steam App 730005" @{ DisplayName = "An Unreal Style Game"; InstallLocation = "$root\steam\steamapps\common\UnrealStyle" }
+
+          $env:PUSHFPS_NATIVE_TEST_SOURCES = "$root\sources"
+          $env:PUSHFPS_NATIVE_TEST_STEAM = "$root\steam"
+          $found = @((& $script:NativeApp --games --json | Out-String | ConvertFrom-Json).games)
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_SOURCES, Env:PUSHFPS_NATIVE_TEST_STEAM
+          $found | ForEach-Object { Write-Host "$($_.store) | $($_.name) | $($_.program) | $($_.engine)" }
+          function Is([string]$name, [string]$store, [string]$program) {
+            $g = @($found | Where-Object name -eq $name)
+            if ($g.Count -ne 1) { throw "'$name' is listed $($g.Count) times" }
+            if ($g[0].store -ne $store -or $g[0].program -ne $program) { throw "'$name' should be $store with $program, and is: $($g[0] | ConvertTo-Json -Compress)" }
+          }
+          Is "Meadow Keep" "epic" $meadow
+          Is "Harbor Lights" "gog" $harbor
+          Is "Old Quarry" "ubisoft" $quarry
+          Is "Two Doors" "ubisoft" ""
+          Is "Tin Rocket" "installed" $rocket
+          Is "Arena Ten" "ea" $arena
+          Is "An Unreal Style Game" "steam" "$root\steam\steamapps\common\UnrealStyle\Project\Binaries\Win64\UnrealStyle.exe"
+          Is "Single-player only" "steam" "$root\steam\steamapps\common\SinglePlayer\TestGame11.exe"
+          Is "A VAC Game" "steam" "$root\steam\steamapps\common\VacGame\TestGame11.exe"
+          if (($found | Where-Object name -eq "Tin Rocket").engine -ne "Unity") { throw "the engine whose layout showed the game is not named" }
+          foreach ($no in "Photo Edit", "An Engine", "Meadow Keep: The Cellar", "Half There", "Harbor Lights - Soundtrack", "A Level Editor", "Arena Ten (as Windows lists it)") {
+            if (@($found | Where-Object name -eq $no).Count) { throw "'$no' is listed, and is not an installed game" }
+          }
+          # Nothing of the build machine's own programs (hundreds are installed on it) is taken for a game:
+          # every game listed is one of the pretend ones.
+          $strangers = @($found | Where-Object { -not $_.folder.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) })
+          if ($strangers.Count) { $strangers | ConvertTo-Json | Write-Host; throw "$($strangers.Count) of this machine's own programs were taken for games" }
+          if ($found.Count -ne 11) { throw "11 games were to be found, $($found.Count) are listed" }
+
+          # Listing changes nothing: no file of PushFPS Native's is beside any of them.
+          if (@(Get-ChildItem $root -Recurse -File | Where-Object { $_.Name -like "pushfps-native-*" -or $_.Name -eq "dxgi.dll" }).Count) { throw "listing the games wrote into a game's folder" }
+          exit 0
+
       - name: Screenshots of the in-game menu
         shell: pwsh
         run: |
@@ -1583,6 +1688,19 @@ jobs:
             python scripts/raw_to_png.py $dir "screenshots" $shot.name
             if (-not (Test-Path "screenshots\$($shot.name)-1.png")) { throw "no picture of $($shot.name)" }
           }
+          # The list as it fills by itself: the pretend stores of the step before (their games stand
+          # beside the ones given here), a found game chosen, and one whose program the records do not name.
+          $env:PUSHFPS_NATIVE_TEST_SOURCES = "$env:RUNNER_TEMP\found\sources"
+          $env:PUSHFPS_NATIVE_TEST_STEAM = "$env:RUNNER_TEMP\found\steam"
+          foreach ($shot in @(@{ name = "app-found"; more = @() }, @{ name = "app-found-wide"; more = @("--size", "1920x1080") }, @{ name = "app-settings"; more = @("--sheet", "app") })) {
+            $dir = "$env:RUNNER_TEMP\shot-$($shot.name)"
+            $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+            $code = Invoke-NativeApp (@("--shot") + $shot.more + $list)
+            if ($code -ne 0) { throw "the app's picture $($shot.name): exit code $code" }
+            python scripts/raw_to_png.py $dir "screenshots" $shot.name
+            if (-not (Test-Path "screenshots\$($shot.name)-1.png")) { throw "no picture of $($shot.name)" }
+          }
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_SOURCES, Env:PUSHFPS_NATIVE_TEST_STEAM
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           $null = Invoke-NativeApp @("--remove", "`"$root\Meadow Keep\MeadowKeep.exe`"")
           Get-ChildItem screenshots

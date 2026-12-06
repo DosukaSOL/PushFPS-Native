@@ -315,7 +315,7 @@ std::string Scan::apiSummary() const {
 // itself (a 64-bit or 32-bit Windows program).
 bool Scan::likelySupported() const { return !readable || x64 || x86; }
 
-Scan scan(const std::wstring& exe, const std::string& as) {
+Scan scan(const std::wstring& exe, const std::string& as, steam::Cache* cache) {
     Scan s = readProgram(exe);
     const std::wstring folder = folderOf(exe);
     s.agilitySdk = exists(folder + L"\\D3D12\\D3D12Core.dll");
@@ -342,7 +342,7 @@ Scan scan(const std::wstring& exe, const std::string& as) {
     }
     // Steam's own record of the game: Valve Anti-Cheat, an MMO or multiplayer without single-player
     // is refused like an anti-cheat; online play beside single-player needs the player's word.
-    const steam::Lookup st = steam::lookUp(exe);
+    const steam::Lookup st = steam::lookUp(exe, cache);
     s.steamGame = st.steamGame;
     s.steamAppId = st.appid;
     s.steamInfoRead = st.infoRead;

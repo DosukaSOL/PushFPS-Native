@@ -119,6 +119,7 @@ struct Launch {
 struct Facts {
     bool found = false;
     std::string name;
+    std::string type;              // Steam's own word for what the app is: game, demo, tool, application, ... (lower case; empty: not said)
     std::vector<int> categories;   // store category IDs with a value other than "0"
     std::string antiCheat;         // an anti-cheat named in the app's own record, if any
     std::vector<Launch> launch;    // the programs Steam starts for it, as they stand in the record
@@ -209,6 +210,7 @@ inline void walk(Reader& r, const std::vector<std::string>* table, std::vector<s
         const bool inLaunch = path.size() >= 4 && path[0] == "appinfo" && path[1] == "config" && path[2] == "launch";
         auto value = [&](const std::string& v) {
             if (inCommon && k == "name") f.name = v;
+            if (inCommon && k == "type" && v.size() <= 32) f.type = lowered(v);
             if (inLaunch && ((path.size() == 4 && k == "executable") || (path.size() == 5 && path[4] == "config" && k == "oslist"))) {
                 int index = 0;
                 bool digits = !path[3].empty() && path[3].size() < 6;

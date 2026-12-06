@@ -6,7 +6,9 @@
 // disk, and a game that is not a Steam game, or whose record is not there, gives "not found".
 #pragma once
 #include <cstdint>
+#include <map>
 #include <string>
+#include <vector>
 
 #include "SteamInfo.h"
 
@@ -20,7 +22,18 @@ struct Lookup {
     Judgement judgement;
 };
 
-Lookup lookUp(const std::wstring& exe);
+// What a run of many look-ups reads only once (the app looking at every game of a library): each
+// library's games by their folder's name, and the bytes of Steam's record files, up to kCacheBytes of
+// them. One thread's own. Without one, every look-up reads what it needs from the disk again, as the
+// game does at its start.
+struct Cache {
+    static constexpr size_t kCacheBytes = 384u << 20;
+    std::map<std::wstring, std::map<std::string, uint32_t>> ids;     // a steamapps folder -> a game's folder name (lower case) -> its app ID
+    std::map<std::wstring, std::vector<uint8_t>> files;              // a record file's path -> its bytes (empty: it could not be read)
+    size_t held = 0;
+};
+
+Lookup lookUp(const std::wstring& exe, Cache* cache = nullptr);
 
 // Steam's own folders as the registry names them (none when Steam is not installed).
 std::vector<std::wstring> installFolders();

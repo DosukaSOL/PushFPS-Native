@@ -50,9 +50,56 @@ uint32_t parseId(const std::string& text) {
     return k > start ? v : 0;
 }
 
+// Every game of a library by its folder's name, read once for a run of many look-ups.
+const std::map<std::string, uint32_t>& idsOf(const std::wstring& steamapps, Cache& cache) {
+    const auto have = cache.ids.find(steamapps);
+    if (have != cache.ids.end()) return have->second;
+    std::map<std::string, uint32_t>& ids = cache.ids[steamapps];
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileExW((steamapps + L"\\appmanifest_*.acf").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (h == INVALID_HANDLE_VALUE) return ids;
+    int count = 0;
+    do {
+        std::string text;
+        if (!paths::readFile(steamapps + L"\\" + fd.cFileName, text, 512 * 1024)) continue;
+        const std::string dir = lowerAscii(acfValue(text, "installdir"));
+        const uint32_t id = parseId(acfValue(text, "appid"));
+        // The first manifest that names a folder decides, as the look-up without a cache finds it.
+        if (id && !dir.empty() && ids.find(dir) == ids.end()) ids[dir] = id;
+    } while (++count < 20000 && FindNextFileW(h, &fd));
+    FindClose(h);
+    return ids;
+}
+
+// A record file's bytes: from the cache when it has them, else from the disk (and into the cache while
+// there is room). Null when the file is not there or could not be read.
+const std::vector<uint8_t>* recordFile(const std::wstring& path, uint64_t cap, Cache* cache, std::vector<uint8_t>& own) {
+    if (cache) {
+        const auto have = cache->files.find(path);
+        if (have != cache->files.end()) return have->second.empty() ? nullptr : &have->second;
+    }
+    if (!readAll(path, own, cap)) {
+        own.clear();
+        if (cache) cache->files[path];      // remembered as unreadable for this run
+        return nullptr;
+    }
+    if (cache && cache->held + own.size() <= Cache::kCacheBytes) {
+        cache->held += own.size();
+        std::vector<uint8_t>& kept = cache->files[path];
+        kept.swap(own);
+        return &kept;
+    }
+    return &own;
+}
+
 // The app ID of the game in steamapps\common\<installdir>, from the library's app manifests.
-uint32_t appIdFromManifests(const GamePath& g) {
+uint32_t appIdFromManifests(const GamePath& g, Cache* cache = nullptr) {
     const std::string want = lowerAscii(paths::narrow(g.installdir));
+    if (cache) {
+        const auto& ids = idsOf(g.steamapps, *cache);
+        const auto it = ids.find(want);
+        return it == ids.end() ? 0 : it->second;
+    }
     WIN32_FIND_DATAW fd{};
     HANDLE h = FindFirstFileExW((g.steamapps + L"\\appmanifest_*.acf").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
     if (h == INVALID_HANDLE_VALUE) return 0;
@@ -118,12 +165,12 @@ std::vector<std::wstring> installFolders() {
     return roots;
 }
 
-Lookup lookUp(const std::wstring& exe) {
+Lookup lookUp(const std::wstring& exe, Cache* cache) {
     Lookup l;
     const GamePath g = gamePathOf(exe);
     if (!g.steam) return l;
     l.steamGame = true;
-    l.appid = appIdFromManifests(g);
+    l.appid = appIdFromManifests(g, cache);
     if (!l.appid) l.appid = appIdFromFile(exe, g);
     if (!l.appid) return l;
     // Steam's own folder: from the registry, else the library's (the first library is Steam's folder).
@@ -135,14 +182,15 @@ Lookup lookUp(const std::wstring& exe) {
         if (!r.empty()) roots.push_back(r);
     wchar_t shardName[32];
     std::swprintf(shardName, 32, L"appinfo_%02x.vdf", unsigned(shardOf(l.appid)));
-    std::vector<uint8_t> bytes;
+    std::vector<uint8_t> own;
     for (const std::wstring& root : roots) {
         const std::wstring shard = root + L"\\appcache\\appinfo\\" + shardName;
         const std::wstring single = root + L"\\appcache\\appinfo.vdf";
-        if (fileExists(shard) && readAll(shard, bytes, 512ull << 20)) {
-            l.facts = fromShard(bytes.data(), bytes.size(), l.appid);
-        } else if (fileExists(single) && readAll(single, bytes, 1536ull << 20)) {
-            l.facts = fromAppinfo(bytes.data(), bytes.size(), l.appid);
+        const std::vector<uint8_t>* bytes = nullptr;
+        if (fileExists(shard) && (bytes = recordFile(shard, 512ull << 20, cache, own)) != nullptr) {
+            l.facts = fromShard(bytes->data(), bytes->size(), l.appid);
+        } else if (fileExists(single) && (bytes = recordFile(single, 1536ull << 20, cache, own)) != nullptr) {
+            l.facts = fromAppinfo(bytes->data(), bytes->size(), l.appid);
         } else {
             continue;
         }

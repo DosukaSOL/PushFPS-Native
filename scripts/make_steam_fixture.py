@@ -27,6 +27,8 @@ GAMES = {
     "MultiOnly": (730004, "Multiplayer only", [1, 36, 27], {}),
     # Laid out as Unreal Engine lays a game out: a small starter in the top folder, the game itself below.
     "UnrealStyle": (730005, "An Unreal Style Game", [2, 22], {}),
+    # Something Steam installs that is not a game: Steam's own record says so ("type").
+    "LevelEditor": (730006, "A Level Editor", [2], {"type": "Tool"}),
 }
 
 # What Steam starts for a game (config/launch in its record): (program, operating systems). The others
@@ -68,8 +70,8 @@ def kv(node, strings):
 
 
 def record(appid, name, categories, extra, launch):
-    common = [("name", name), ("type", "Game"), ("category", [("category_%d" % c, "1") for c in categories])]
-    common += list(extra.items())
+    common = [("name", name), ("type", extra.get("type", "Game")), ("category", [("category_%d" % c, "1") for c in categories])]
+    common += [(k, v) for k, v in extra.items() if k != "type"]
     entries = [(str(n), [("executable", exe), ("config", [("oslist", oses)])]) for n, (exe, oses) in enumerate(launch)]
     return ("appinfo", [("appid", appid), ("common", common), ("config", [("launch", entries)])])
 

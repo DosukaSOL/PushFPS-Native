@@ -13,6 +13,10 @@
 #include <string>
 #include <vector>
 
+namespace pfn::steam {
+struct Cache;
+}
+
 namespace pfn::launcher {
 
 struct Scan {
@@ -68,7 +72,8 @@ struct Scan {
 const std::vector<std::string>& libraryNames();
 std::string libraryFor(const std::vector<std::string>& graphics, bool agilitySdk);
 // `as`: one of libraryNames() to install as instead of the one read from the program; empty: read.
-Scan scan(const std::wstring& exe, const std::string& as = {});
+// `cache`: for a run over many games (the app looking at its whole list), so that Steam's files are read once.
+Scan scan(const std::wstring& exe, const std::string& as = {}, steam::Cache* cache = nullptr);
 
 // Running: the game (or another program) has the file loaded. UnsafeFolder: a place PushFPS Native does not
 // write to. Interrupted: an earlier change to the folder could not be finished or undone yet. Busy: another
