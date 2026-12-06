@@ -157,7 +157,7 @@ inline void helpAt(const ImVec2& at, const char* help) {
                       ImGui::IsMouseHoveringRect(ImVec2(at.x - r - 2, at.y - r - 2), ImVec2(at.x + r + 2, at.y + r + 2));
     dl->AddCircle(at, r, col(over ? kText : kLineStrong), 20, 1.0f);
     {
-        SmallFont small(13.0f);
+        SmallFont lesser(13.0f);
         const ImVec2 s = ImGui::CalcTextSize("?");
         dl->AddText(ImVec2(at.x - s.x * 0.5f, at.y - s.y * 0.5f), col(over ? kText : kMuted), "?");
     }
@@ -272,7 +272,7 @@ inline float buttonWidth(const char* label) { return ImGui::CalcTextSize(label, 
 
 // A small label in an outline (the game's API, its size), at the cursor; the next thing follows on the line.
 inline void chip(const char* label, const ImVec4& colour = kMuted) {
-    SmallFont small;
+    SmallFont lesser;
     const ImVec2 ts = ImGui::CalcTextSize(label);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const ImVec2 size(ts.x + px(16), ts.y + px(6));
@@ -343,7 +343,7 @@ inline bool beginCard(const char* id, const char* title, const char* summary, bo
         x += ts.x + px(14);
     }
     if (summary && summary[0] && x < right - px(40)) {
-        SmallFont small(15.0f);
+        SmallFont lesser(15.0f);
         const ImVec2 ts = ImGui::CalcTextSize(summary);
         dl->PushClipRect(ImVec2(x, c.min.y), ImVec2(right - px(4), c.min.y + hh), true);
         dl->AddText(ImVec2(x, c.min.y + (hh - ts.y) * 0.5f + px(1)), col(summaryColour), summary);
@@ -411,7 +411,7 @@ inline void endRow(const Row& r) { ImGui::SetCursorScreenPos(r.after); }
 // A few small words left of the control (what something costs, why it is greyed), when there is room.
 inline void rowNote(const Row& r, float controlWidth, const char* words, const ImVec4& colour = kMuted) {
     if (!words || !words[0]) return;
-    SmallFont small;
+    SmallFont lesser;
     const ImVec2 ts = ImGui::CalcTextSize(words);
     const float x = r.right - controlWidth - px(12) - ts.x;
     if (x < r.labelEnd + px(12)) return;
@@ -510,7 +510,7 @@ inline void noteRow(const ImVec4& colour, const char* format, ...) {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - left - right);
     ImGui::PushStyleColor(ImGuiCol_Text, colour);
     {
-        SmallFont small(15.0f);
+        SmallFont lesser(15.0f);
         va_list args;
         va_start(args, format);
         ImGui::TextWrappedV(format, args);
@@ -568,7 +568,7 @@ inline void mark(const ImVec2& p, float size) {
 
 // One value of the strip at a window's foot: a quiet name and its figure, then a gap.
 inline void statusItem(const char* name, const char* value, const ImVec4& valueColour = kText) {
-    SmallFont small;
+    SmallFont lesser;
     ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
     ImGui::TextUnformatted(name);
     ImGui::PopStyleColor();

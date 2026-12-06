@@ -29,7 +29,7 @@ static Candidate c(const std::string& rel, unsigned long long mb, bool graphics 
 }
 
 int main() {
-    const unsigned long long small = 300 * 1024;
+    const unsigned long long little = 300 * 1024;
 
     // ---- An Unreal Engine game as Steam installs it (a starter in the top folder, the game itself three folders down)
     {
@@ -39,10 +39,10 @@ int main() {
             c("Engine\\Binaries\\Win64\\EpicWebHelper.exe", 120),
             c("Harbor\\Binaries\\Win64\\CrashReportClient.exe", 18),
         };
-        check(realProgram("MeadowKeep.exe", small, false, below) == "Harbor\\Binaries\\Win64\\MeadowKeep.exe", "an Unreal starter: the game's own program is found");
-        check(realProgram("meadowkeep.EXE", small, false, below) == "Harbor\\Binaries\\Win64\\MeadowKeep.exe", "whatever the case of the names");
+        check(realProgram("MeadowKeep.exe", little, false, below) == "Harbor\\Binaries\\Win64\\MeadowKeep.exe", "an Unreal starter: the game's own program is found");
+        check(realProgram("meadowkeep.EXE", little, false, below) == "Harbor\\Binaries\\Win64\\MeadowKeep.exe", "whatever the case of the names");
         check(realProgram("MeadowKeep.exe", 420ull * 1024 * 1024, false, below).empty(), "a large program is not a starter");
-        check(realProgram("MeadowKeep.exe", small, true, below).empty(), "a program that links a graphics library is the game itself");
+        check(realProgram("MeadowKeep.exe", little, true, below).empty(), "a program that links a graphics library is the game itself");
     }
     {
         // The usual Unreal names: <Game>.exe starts <Game>\Binaries\Win64\<Game>-Win64-Shipping.exe.
@@ -53,28 +53,28 @@ int main() {
             c("Engine\\Binaries\\Win64\\UnrealCEFSubProcess.exe", 9),
             c("Engine\\Extras\\Redist\\en-us\\UE4PrereqSetup_x64.exe", 40),
         };
-        check(realProgram("Game.exe", small, false, below) == "Game\\Binaries\\Win64\\Game-Win64-Shipping.exe", "the 64-bit shipping build of the same name");
+        check(realProgram("Game.exe", little, false, below) == "Game\\Binaries\\Win64\\Game-Win64-Shipping.exe", "the 64-bit shipping build of the same name");
         // A starter called something else: one project, one shipping build.
-        check(realProgram("Play.exe", small, false, below) == "Game\\Binaries\\Win64\\Game-Win64-Shipping.exe", "a starter of another name, one project below");
+        check(realProgram("Play.exe", little, false, below) == "Game\\Binaries\\Win64\\Game-Win64-Shipping.exe", "a starter of another name, one project below");
     }
     {
         // Doubt: two projects with a program each, neither named like the starter. Nothing is chosen.
         const std::vector<Candidate> below = {c("One\\Binaries\\Win64\\One-Win64-Shipping.exe", 90, true), c("Two\\Binaries\\Win64\\Two-Win64-Shipping.exe", 90, true)};
-        check(realProgram("Start.exe", small, false, below).empty(), "two games below and no name to go by: nothing is chosen");
-        check(realProgram("Two.exe", small, false, below) == "Two\\Binaries\\Win64\\Two-Win64-Shipping.exe", "the name decides");
+        check(realProgram("Start.exe", little, false, below).empty(), "two games below and no name to go by: nothing is chosen");
+        check(realProgram("Two.exe", little, false, below) == "Two\\Binaries\\Win64\\Two-Win64-Shipping.exe", "the name decides");
     }
     {
         // Not starters.
-        check(realProgram("Game.exe", small, false, {}).empty(), "a Unity game (a small program, the engine in a DLL beside it): nothing below, nothing changed");
+        check(realProgram("Game.exe", little, false, {}).empty(), "a Unity game (a little program, the engine in a DLL beside it): nothing below, nothing changed");
         check(realProgram("witcher3.exe", 60ull * 1024 * 1024, true, {c("x\\Binaries\\Win64\\other.exe", 90, true)}).empty(), "a game's own program stays what it is");
         const std::vector<Candidate> onlyHelpers = {c("Engine\\Binaries\\Win64\\CrashReportClient.exe", 18, true), c("Game\\Binaries\\Win64\\CrashReportClient.exe", 18, true),
                                                     c("Game\\Binaries\\Win64\\GameLauncher.exe", 30, true), c("Game\\Binaries\\Win64\\EasyAntiCheat_Setup.exe", 12)};
-        check(realProgram("Game.exe", small, false, onlyHelpers).empty(), "helpers, launchers and set-up programs are never the game");
+        check(realProgram("Game.exe", little, false, onlyHelpers).empty(), "helpers, launchers and set-up programs are never the game");
         const std::vector<Candidate> elsewhere = {c("bin\\x64\\Game.exe", 90, true), c("Game\\Binaries\\Win64\\sub\\Game.exe", 90, true), c("Game\\Binaries\\Linux\\Game.exe", 90, true),
                                                   c("Binaries\\Win64\\Game.exe", 90, true)};
-        check(realProgram("Game.exe", small, false, elsewhere).empty(), "only <project>\\Binaries\\<Windows platform>\\<file>.exe counts");
-        check(realProgram("Game.exe", small, false, {c("Game\\Binaries\\Win64\\Game.exe", 2)}).empty(), "a small program below that links no graphics library is not taken for the game");
-        check(realProgram("Game.exe", small, false, {c("Game\\Binaries\\Win64\\Game.exe", 2, true)}) == "Game\\Binaries\\Win64\\Game.exe", "a small one that links a graphics library is");
+        check(realProgram("Game.exe", little, false, elsewhere).empty(), "only <project>\\Binaries\\<Windows platform>\\<file>.exe counts");
+        check(realProgram("Game.exe", little, false, {c("Game\\Binaries\\Win64\\Game.exe", 2)}).empty(), "a little program below that links no graphics library is not taken for the game");
+        check(realProgram("Game.exe", little, false, {c("Game\\Binaries\\Win64\\Game.exe", 2, true)}) == "Game\\Binaries\\Win64\\Game.exe", "a little one that links a graphics library is");
     }
     check(helperName("CrashReportClient.exe") && helperName("UnityCrashHandler64.exe") && helperName("SkyrimSELauncher.exe") && helperName("vc_redist.x64.exe") &&
               !helperName("MeadowKeep.exe") && !helperName("witcher3.exe") && !helperName("eldenring.exe"),

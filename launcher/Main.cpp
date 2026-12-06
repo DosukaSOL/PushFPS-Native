@@ -29,10 +29,14 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
 #include "../src/core/Redact.h"
+#include "../src/ui/Kit.h"
+#include "../src/ui/Rows.h"
 #include "../src/core/Paths.h"
 #include "../src/core/Settings.h"
 #include "Discover.h"
@@ -51,10 +55,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 namespace {
 
-const ImVec4 kGreen(0.553f, 0.949f, 0.216f, 1.0f);
-const ImVec4 kMuted(0.62f, 0.65f, 0.68f, 1.0f);
-const ImVec4 kWarn(1.0f, 0.74f, 0.33f, 1.0f);
-const ImVec4 kBad(1.0f, 0.45f, 0.42f, 1.0f);
+// The family's colours (src/ui/Kit.h), under the names this file has always used.
+const ImVec4& kGreen = kit::kGreen;
+const ImVec4& kMuted = kit::kMuted;
+const ImVec4& kWarn = kit::kAmber;
+const ImVec4& kBad = kit::kRed;
 const wchar_t* kWebsite = L"https://dosukasol.github.io/PushFPS-Native/";
 const wchar_t* kRepository = L"https://github.com/DosukaSOL/PushFPS-Native";
 
@@ -349,6 +354,7 @@ int commandLine(int argc, wchar_t** argv) {
 struct AppData {
     bool accepted = false;
     std::vector<std::wstring> games;
+    int folded = 0x3FC;           // which of a game's cards are folded, a bit each (AppCard): the first two open
 };
 
 
@@ -366,6 +372,7 @@ AppData loadData() {
         pos = end + 1;
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
         if (line == "AcceptedSafetyNotice=1") d.accepted = true;
+        else if (line.rfind("Folded=", 0) == 0) d.folded = std::atoi(line.c_str() + 7) & 0x3FF;
         else if (line.rfind("Game=", 0) == 0 && line.size() > 5 && d.games.size() < 500) d.games.push_back(paths::widen(line.substr(5)));
     }
     return d;
@@ -376,6 +383,7 @@ std::vector<std::wstring> loadGames() { return loadData().games; }
 void saveData(const AppData& d) {
     std::string text = "; PushFPS Native app: the games you added.\n";
     if (d.accepted) text += "AcceptedSafetyNotice=1\n";
+    text += "Folded=" + std::to_string(d.folded) + "\n";
     for (const auto& g : d.games) text += "Game=" + paths::narrow(g) + "\n";
     paths::writeFileAtomically(dataFile(), text);
 }
@@ -562,47 +570,13 @@ LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 void style(float scale) {
+    kit::applyStyle();
     ImGuiStyle& st = ImGui::GetStyle();
-    ImGui::StyleColorsDark(&st);
-    st.WindowRounding = 0;
-    st.FrameRounding = 6;
-    st.ChildRounding = 8;
-    st.GrabRounding = 6;
-    st.FramePadding = ImVec2(10, 7);
-    st.ItemSpacing = ImVec2(10, 9);
-    st.WindowPadding = ImVec2(18, 16);
-    ImVec4* c = st.Colors;
-    c[ImGuiCol_WindowBg] = ImVec4(0.075f, 0.082f, 0.094f, 1);
-    c[ImGuiCol_ChildBg] = ImVec4(0.106f, 0.114f, 0.125f, 1);
-    c[ImGuiCol_FrameBg] = ImVec4(0.16f, 0.17f, 0.18f, 1);
-    c[ImGuiCol_FrameBgHovered] = ImVec4(0.21f, 0.23f, 0.24f, 1);
-    c[ImGuiCol_FrameBgActive] = c[ImGuiCol_FrameBgHovered];
-    c[ImGuiCol_Button] = c[ImGuiCol_FrameBg];
-    c[ImGuiCol_ButtonHovered] = c[ImGuiCol_FrameBgHovered];
-    c[ImGuiCol_ButtonActive] = ImVec4(0.30f, 0.45f, 0.17f, 1);
-    c[ImGuiCol_Header] = ImVec4(0.20f, 0.30f, 0.12f, 1);
-    c[ImGuiCol_HeaderHovered] = ImVec4(0.24f, 0.36f, 0.14f, 1);
-    c[ImGuiCol_HeaderActive] = c[ImGuiCol_HeaderHovered];
-    c[ImGuiCol_CheckMark] = kGreen;
-    c[ImGuiCol_SliderGrab] = kGreen;
-    c[ImGuiCol_SliderGrabActive] = ImVec4(0.68f, 1, 0.42f, 1);
-    c[ImGuiCol_Separator] = ImVec4(0.24f, 0.26f, 0.28f, 1);
-    c[ImGuiCol_Text] = ImVec4(0.93f, 0.94f, 0.94f, 1);
-    c[ImGuiCol_PopupBg] = ImVec4(0.106f, 0.114f, 0.125f, 1);
-    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.6f);
     st.ScaleAllSizes(scale);
     st.FontScaleDpi = scale;
 }
 
-bool primary(const char* label) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.70f, 0.16f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.50f, 0.80f, 0.20f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.36f, 0.60f, 0.13f, 1));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.04f, 0.05f, 0.03f, 1));
-    const bool r = ImGui::Button(label);
-    ImGui::PopStyleColor(4);
-    return r;
-}
+bool primary(const char* label) { return kit::button(label, kit::Button::Primary); }
 
 void wrapped(const ImVec4& col, const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, col);
@@ -623,16 +597,75 @@ const char* kSafety =
     "Switched off, its file is still loaded by the game, and an anti-cheat can notice a file it does not "
     "know. Before you play a game online, remove PushFPS Native from it. When in doubt, leave it out.";
 
+// What the list says of a game: 0 not installed, 1 on, 2 switched off, 3 waits for something, 4 not possible.
+struct GameState {
+    int kind = 0;
+    std::string text, name;
+};
+
+// A game's name for people: Steam's name for it where Steam knows it, else its program's file name.
+std::string gameName(const std::wstring& exe, const Scan& s) {
+    if (s.steamGame && !s.steamName.empty()) return s.steamName;
+    std::string name = paths::narrow(fileOf(exe));
+    if (name.size() > 4 && (name.compare(name.size() - 4, 4, ".exe") == 0 || name.compare(name.size() - 4, 4, ".EXE") == 0)) name.resize(name.size() - 4);
+    return name;
+}
+
+bool blockedHere(const Scan& s) {
+    return !s.folderProblem.empty() || !s.antiCheat.empty() || (s.readable && !s.x64 && !s.x86) || !s.blocker32.empty() || !s.oursElsewhere.empty();
+}
+
+GameState stateOf(const std::wstring& exe, const Scan& s, bool enabled) {
+    GameState g;
+    g.name = gameName(exe, s);
+    const bool ours = s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty();
+    if (!s.antiCheat.empty()) { g.kind = 4; g.text = "Not possible: anti-cheat"; }
+    else if (!s.folderProblem.empty() || (s.readable && !s.x64 && !s.x86) || !s.blocker32.empty()) { g.kind = 4; g.text = "Not possible here"; }
+    else if (s.interrupted || (ours && s.needsRepair())) { g.kind = 3; g.text = "Needs Repair"; }
+    else if (ours && !s.needs().empty()) { g.kind = 3; g.text = "Waits for your word"; }
+    else if (ours && !enabled) { g.kind = 2; g.text = "Switched off"; }
+    else if (ours) { g.kind = 1; g.text = "On  \xc2\xb7  " + s.apiSummary(); }
+    else if (!launcher::realProgram(exe).empty()) { g.kind = 3; g.text = "Only starts the game"; }
+    else { g.kind = 0; g.text = s.onlineToo ? "Not installed  \xc2\xb7  has online play" : "Not installed"; }
+    return g;
+}
+
+// A game's cards, a bit each in AppData::folded.
+enum AppCard { cGame = 0, cFg, cAi, cHdr, cPicture, cRecording, cMenu, cHelp, cUpdates, cPlan };
+
 struct Ui {
     AppData data;
     int selected = -1;
+    std::vector<GameState> states;    // of every game in the list, as last looked at
+    char search[96] = {};
+    void lookAt(int i) {
+        if (i < 0 || i >= int(data.games.size())) return;
+        if (states.size() != data.games.size()) states.resize(data.games.size());
+        const std::wstring& exe = data.games[size_t(i)];
+        states[size_t(i)] = stateOf(exe, i == selected ? scan : launcher::scan(exe), i == selected ? settings.enabled : loadSettings(exe).enabled);
+    }
+    void lookAtAll() {
+        states.assign(data.games.size(), GameState{});
+        for (int i = 0; i < int(data.games.size()); ++i) lookAt(i);
+    }
+    // A card of the selected game's panel; which are folded is the app's to remember.
+    bool card(int which, const char* title, const char* summary, bool* on = nullptr, bool* pressed = nullptr, bool canSwitch = true, const ImVec4& summaryColour = kit::kMuted) {
+        bool open = (data.folded & (1 << which)) == 0;
+        const bool was = open;
+        const bool draw = kit::beginCard(title, title, summary, &open, on, pressed, canSwitch, summaryColour);
+        if (open != was) {
+            data.folded ^= 1 << which;
+            saveData(data);
+        }
+        return draw;
+    }
     Scan scan;
     Settings settings;
     std::wstring message;
     bool messageBad = false;
     bool keepOther = false;
     bool playsOffline = false;
-    bool singlePlayer = false;    // the box for a game nobody could check
+    bool singlePlayer = false;    // the player's word for a game nobody could check
     int installAs = 0;            // 0: the library read from the game; 1..5: libraryNames()[n - 1]
     bool safetyAck = false;
     bool aboutOpen = false;
@@ -662,6 +695,7 @@ struct Ui {
             claimSettings(data.games);
         }
         select(int(at));
+        lookAtAll();
         message = note;
         messageBad = false;
     }
@@ -722,6 +756,7 @@ struct Ui {
             scan = launcher::scan(data.games[size_t(i)]);
             starterFor = launcher::realProgram(data.games[size_t(i)]);
             readSettings();
+            lookAt(i);
         }
     }
 
@@ -745,7 +780,7 @@ struct Ui {
         case 10: return L"PushFPS Native does not write into this folder.";
         case 11: return L"A change to this game's folder was interrupted and could not be finished or undone yet. Close the game if it is running, then use Repair.";
         case 12: return L"Another copy of the app is changing this game's folder right now: try again in a moment.";
-        case 13: return L"Not installed yet: nobody could check this game, and the box that says it is a single-player game without anti-cheat is not ticked.";
+        case 13: return L"Not installed yet: nobody could check this game, and you have not said that it is a single-player game without anti-cheat.";
         default: return L"It did not work, even with administrator rights.";
         }
     }
@@ -787,6 +822,7 @@ struct Ui {
             writeSettings();
         }
         appLog(a == Action::Install ? L"install" : a == Action::Remove ? L"remove" : L"repair", exe, resultCode(r), message);
+        lookAt(selected);
     }
 
     // Switched off, PushFPS Native stays beside the game and does nothing in it.
@@ -796,439 +832,762 @@ struct Ui {
         messageBad = !ok;
         readSettings();
         appLog(on ? L"switch on" : L"switch off", exe, ok ? 0 : 1, message);
+        lookAt(selected);
     }
 };
 
+// The selected game's settings, as cards (the same rows as the menu inside the game, without what only a
+// running game knows).
 void drawSettings(Ui& ui) {
+    using namespace kit;
     Settings& s = ui.settings;
     bool changed = false;
-    ImGui::SeparatorText("Frame generation");
-    const char* modes[] = {"Off", "2X", "3X", "4X", "Adaptive"};
-    int m = s.fgMultiplier <= 1 ? 0 : (s.fgMode == 1 ? 4 : s.fgMultiplier - 1);
-    ImGui::SetNextItemWidth(180);
-    if (ImGui::Combo("Frame generation", &m, modes, 5)) {
-        if (m == 4) { s.fgMode = 1; s.fgMultiplier = 4; }
-        else if (m == 0) s.fgMultiplier = 1;
-        else { s.fgMode = 0; s.fgMultiplier = m + 1; }
-        changed = true;
-    }
-    if (s.fgMultiplier > 1 && s.fgMode == 1) {
-        int target = s.fgTarget;
-        ImGui::SetNextItemWidth(260);
-        if (ImGui::SliderInt("Adaptive target", &target, 0, 360, target < 30 ? "The screen's refresh" : "%d FPS")) { s.fgTarget = target < 30 ? 0 : target; changed = true; }
-    }
-    changed |= ImGui::Checkbox("Use the game's depth (Direct3D 11)", &s.useDepth);
-    const char* fast[] = {"Make frames anyway", "Repeat the nearest real frame", "Blend the two frames"};
-    ImGui::SetNextItemWidth(260);
-    if (ImGui::Combo("Motion too fast to follow", &s.fastMotion, fast, 3)) changed = true;
-    changed |= ImGui::Checkbox("Lower delay", &s.lowLatency);
-    const char* pacing[] = {"V-Sync, no tearing", "VRR or tearing (G-SYNC, FreeSync)"};
-    ImGui::SetNextItemWidth(300);
-    if (ImGui::Combo("Pacing", &s.pacing, pacing, 2)) changed = true;
-    changed |= ImGui::Checkbox("Keep pixels that stand still real (HUD)", &s.holdStill);
-    int fps = s.fpsLimit;
-    ImGui::SetNextItemWidth(260);
-    if (ImGui::SliderInt("Frame rate limit", &fps, 0, 240, fps == 0 ? "Off" : "%d FPS")) { s.fpsLimit = fps > 0 && fps < 20 ? 20 : fps; changed = true; }
-    ImGui::SeparatorText("Recording");
+    char summary[200];
+
+    // ---- Frame generation
     {
-        const std::wstring folder = recordingsFolder(s);
-        wrapped(kMuted, ("Saved in " + paths::narrow(folder)).c_str());
-        if (ImGui::Button("Choose folder...")) {
-            const std::wstring f = pickFolder(ui.hwnd);
-            if (!f.empty()) { s.recordFolder = paths::narrow(f); changed = true; }
+        const char* modes[] = {"Off", "2X", "3X", "4X", "Adaptive"};
+        int m = s.fgMultiplier <= 1 ? 0 : (s.fgMode == 1 ? 4 : s.fgMultiplier - 1);
+        if (m == 0) std::snprintf(summary, sizeof summary, "Off");
+        else std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s", modes[m], s.pacing == 1 ? "VRR or tearing" : "V-Sync");
+        bool on = m != 0, pressed = false;
+        const bool draw = ui.card(cFg, "Frame generation", summary, &on, &pressed);
+        if (pressed) {
+            s.fgMultiplier = on ? 2 : 1;
+            if (on) s.fgMode = 0;
+            changed = true;
         }
-        ImGui::SameLine();
-        if (!s.recordFolder.empty() && ImGui::Button("Videos folder")) { s.recordFolder.clear(); changed = true; }
-        if (!s.recordFolder.empty()) ImGui::SameLine();
-        if (ImGui::Button("Open folder##rec")) {
-            SHCreateDirectoryExW(nullptr, folder.c_str(), nullptr);
-            ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        }
-        const char* sizes[] = {"The game's own", "2160p (4K)", "1440p", "1080p", "720p"};
-        const int sizeValues[] = {0, 2160, 1440, 1080, 720};
-        int si = 0;
-        for (int k = 0; k < 5; ++k)
-            if (s.recordSize == sizeValues[k]) si = k;
-        ImGui::SetNextItemWidth(220);
-        if (ImGui::Combo("Size", &si, sizes, 5)) { s.recordSize = sizeValues[si]; changed = true; }
-        int shape = s.recordTall ? 1 : 0;
-        const char* shapes[] = {"Wide, as the game", "Tall 9:16 (TikTok, Shorts, Reels)"};
-        ImGui::SetNextItemWidth(260);
-        if (ImGui::Combo("Shape", &shape, shapes, 2)) { s.recordTall = shape == 1; changed = true; }
-        if (s.recordTall) changed |= ImGui::Checkbox("Fill the tall picture (cut at the sides)", &s.recordFill);
-        const char* qualities[] = {"Best", "High", "Smaller files"};
-        ImGui::SetNextItemWidth(180);
-        if (ImGui::Combo("Quality##rec", &s.recordQuality, qualities, 3)) changed = true;
-        const char* rates[] = {"30 FPS", "60 FPS", "120 FPS", "Every frame shown"};
-        const int rateValues[] = {30, 60, 120, 0};
-        int ri = 1;
-        for (int k = 0; k < 4; ++k)
-            if (s.recordFps == rateValues[k]) ri = k;
-        ImGui::SetNextItemWidth(180);
-        if (ImGui::Combo("Frame rate", &ri, rates, 4)) { s.recordFps = rateValues[ri]; changed = true; }
-        changed |= ImGui::Checkbox("HEVC (where the graphics card encodes it)", &s.recordHevc);
-        changed |= ImGui::Checkbox("The game's sound", &s.recordGameSound);
-        changed |= ImGui::Checkbox("Microphone (a second track)", &s.recordMic);
-        changed |= ImGui::Checkbox("Instant replay", &s.replay);
-        if (s.replay) {
-            ImGui::SetNextItemWidth(260);
-            changed |= ImGui::SliderInt("Replay length", &s.replaySeconds, 10, 600, "%d s");
-        }
-        const char* layouts[] = {"Split", "Side by side", "Vertical 9:16", "Reveal"};
-        ImGui::SetNextItemWidth(180);
-        if (ImGui::Combo("Comparison layout", &s.compareLayout, layouts, 4)) changed = true;
-        int len = s.compareSeconds;
-        ImGui::SetNextItemWidth(260);
-        if (ImGui::SliderInt("Comparison length", &len, 0, 120, len < 10 ? "Until stopped" : "%d s")) { s.compareSeconds = len < 10 ? 0 : len; changed = true; }
-        const char* pictures[] = {"Standard", "High", "Near lossless"};
-        ImGui::SetNextItemWidth(180);
-        if (ImGui::Combo("Comparison quality", &s.comparePicture, pictures, 3)) changed = true;
-        wrapped(kMuted, "In the game: Ctrl+Shift+R records, Ctrl+Shift+S saves the replay, Ctrl+Shift+C makes a comparison clip, Ctrl+Shift+M sets a marker "
-                        "(with the menu's own modifiers if you changed them).");
-    }
-    ImGui::SeparatorText("Native HDR");
-    changed |= ImGui::Checkbox("Show this SDR game in HDR (Windows HDR must be on)", &s.hdr);
-    ImGui::SetNextItemWidth(260);
-    changed |= ImGui::SliderFloat("Paper white", &s.paperNits, 80, 500, "%.0f nits");
-    float peak = s.peakNits;
-    ImGui::SetNextItemWidth(260);
-    if (ImGui::SliderFloat("Peak brightness", &peak, 0, 4000, peak <= 0 ? "The screen's" : "%.0f nits")) { s.peakNits = peak < 200 ? 0 : peak; changed = true; }
-    ImGui::SetNextItemWidth(260);
-    changed |= ImGui::SliderFloat("Highlights", &s.highlights, 0, 1, "%.2f");
-    ImGui::SeparatorText("AI picture enhancement");
-    changed |= ImGui::Checkbox("Re-light the game's picture with a neural model (64-bit games, NVIDIA RTX cards)", &s.enhance);
-    if (s.enhance) {
-        const int look = enhance::lookOf(s.look.tone, s.look.detail);
-        ImGui::TextUnformatted("Look");
-        for (int k = 0; k < enhance::kLookCount; ++k) {
-            ImGui::SameLine();
-            if (ImGui::RadioButton(enhance::kLooks[k].label, look == k)) {
-                s.look.tone = enhance::kLooks[k].tone;
-                s.look.detail = enhance::kLooks[k].detail;
+        if (draw) {
+            if (segRow("Frames shown for each of the game's", &m, modes, 5,
+                       "PushFPS Native works out how everything on screen moves between two of the game's frames and draws the frames in "
+                       "between. The game feels a little later than without it (about one of its own frames), so it suits games that "
+                       "already run at 40 FPS or more. Adaptive makes every shown frame for the moment it is shown, for a steady frame rate.")) {
+                if (m == 4) { s.fgMode = 1; s.fgMultiplier = 4; }
+                else if (m == 0) s.fgMultiplier = 1;
+                else { s.fgMode = 0; s.fgMultiplier = m + 1; }
+                changed = true;
+            }
+            if (s.fgMultiplier > 1 && s.fgMode == 1) {
+                int target = s.fgTarget;
+                if (sliderRow("Aim for", &target, 0, 360, target < 30 ? "The screen's refresh rate" : "%d FPS")) { s.fgTarget = target < 30 ? 0 : target; changed = true; }
+            }
+            const char* fast[] = {"Make frames anyway", "Repeat", "Blend"};
+            changed |= segRow("When motion is too fast to follow", &s.fastMotion, fast, 3,
+                              "A turn so fast that nothing matches between two frames (or a cut to another scene). \"Make frames anyway\" shows the "
+                              "newer frame in between; repeating the nearest real frame keeps every frame sharp; blending looks softer but steadier.");
+            changed |= toggleRow("Keep the HUD and still pixels real", &s.holdStill,
+                                 "A HUD, a crosshair or a map that has not changed for a few frames is shown exactly as the game drew it in the made frames.");
+            changed |= toggleRow("Use the game's depth", &s.useDepth, "Where two motions explain a place equally well, what is nearer stays in front.", "Direct3D 11 games");
+            changed |= toggleRow("Lower delay", &s.lowLatency,
+                                 "The game starts its next frame only once the graphics card has finished the one before. Less delay between your input "
+                                 "and the picture; the game's own frame rate can drop a little.");
+            const char* pacing[] = {"V-Sync", "VRR or tearing"};
+            changed |= segRow("Pacing", &s.pacing, pacing, 2,
+                              "V-Sync: every frame waits for the screen's refresh; smooth on every screen. VRR or tearing (G-SYNC, FreeSync): frames are "
+                              "shown as soon as they are ready; without a variable refresh rate screen, tearing lines can show.");
+            int fps = s.fpsLimit;
+            if (sliderRow("Frame rate limit for the game", &fps, 0, 240, fps == 0 ? "Off" : "%d FPS",
+                          "Holds the game's own frame rate. With frame generation, a limit at the screen's refresh rate divided by the multiplier gives "
+                          "the steadiest picture.")) {
+                s.fpsLimit = fps > 0 && fps < 20 ? 20 : fps;
                 changed = true;
             }
         }
-        const char* sizes[] = {"Up to 1080p (fastest)", "Up to 1440p", "The game's own size"};
-        ImGui::SetNextItemWidth(260);
-        if (ImGui::Combo("The model works at", &s.enhanceSize, sizes, 3)) changed = true;
+        endCard();
     }
-    wrapped(kMuted, "The model is NVIDIA's. PushFPS Native brings no copy of it and downloads none: it uses the one an installed PushFPS has "
-                    "(on RTX 20, 30 and 40 that is one of PushFPS's optional extras). Tone, detail and the fine-tuning are in the in-game menu, "
-                    "which also says whether it runs and what it costs.");
-    ImGui::SeparatorText("Picture");
-    ImGui::SetNextItemWidth(260);
-    changed |= ImGui::SliderFloat("Sharpening", &s.sharpen, 0, 1, s.sharpen <= 0 ? "Off" : "%.2f");
-    ImGui::SetNextItemWidth(260);
-    changed |= ImGui::SliderFloat("Saturation", &s.saturation, 0, 2, "%.2f");
-    ImGui::SeparatorText("Overlay");
-    changed |= ImGui::Checkbox("Show frame rates on screen", &s.perfOverlay);
-    changed |= ImGui::Checkbox("Say how to open the menu when the game starts", &s.startupNotice);
-    ImGui::Spacing();
-    changed |= ImGui::Checkbox("PushFPS Native is on for this game", &s.enabled);
+
+    // ---- AI picture enhancement
+    {
+        const int look = enhance::lookOf(s.look.tone, s.look.detail);
+        const char* sizes[] = {"Up to 1080p", "Up to 1440p", "The game's size"};
+        if (!s.enhance) std::snprintf(summary, sizeof summary, "Off");
+        else std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s", look >= 0 ? enhance::kLooks[look].label : "Your own look", sizes[s.enhanceSize]);
+        bool pressed = false;
+        const bool draw = ui.card(cAi, "AI picture enhancement", summary, &s.enhance, &pressed);
+        changed |= pressed;
+        if (draw) {
+            const char* looks[enhance::kLookCount];
+            for (int k = 0; k < enhance::kLookCount; ++k) looks[k] = enhance::kLooks[k].label;
+            int chosen = look;
+            if (segRow("Look", &chosen, looks, enhance::kLookCount) && chosen >= 0) {
+                s.look.tone = enhance::kLooks[chosen].tone;
+                s.look.detail = enhance::kLooks[chosen].detail;
+                changed = true;
+            }
+            changed |= sliderRow("Tone", &s.look.tone, 0, 100, "%d %%", "How far the model may change light and contrast from place to place.");
+            changed |= sliderRow("Detail", &s.look.detail, 0, 100, "%d %%", "How far the model may change fine structure: surfaces, skin, edges.");
+            changed |= segRow("The model works at", &s.enhanceSize, sizes, 3,
+                              "The size the model sees the picture at. Its change is then laid over the full-size picture along the picture's own edges, "
+                              "so the game stays as sharp as it was. The model's work grows with the size: at a 4K game's own size it is four times that "
+                              "of \"Up to 1080p\".",
+                              s.enhanceSize > 0 ? "Larger costs more" : nullptr, kAmber);
+            noteRow(kMuted, "For 64-bit games on NVIDIA RTX cards. The model is NVIDIA's. PushFPS Native brings no copy of it and downloads none: it uses the one an "
+                            "installed PushFPS has (on RTX 20, 30 and 40 that is one of PushFPS's optional extras). The fine-tuning is in the menu inside the game, "
+                            "which also says whether it runs and what it costs.");
+        }
+        endCard();
+    }
+
+    // ---- Native HDR
+    {
+        if (s.hdr) std::snprintf(summary, sizeof summary, "On  \xc2\xb7  paper white %.0f nits", s.paperNits);
+        else std::snprintf(summary, sizeof summary, "Off");
+        bool pressed = false;
+        const bool draw = ui.card(cHdr, "Native HDR", summary, &s.hdr, &pressed);
+        changed |= pressed;
+        if (draw) {
+            noteRow(kMuted, "Shows an SDR game in HDR: mid tones stay where the game put them, highlights get brighter, up to your screen's peak. \"Use HDR\" must be "
+                            "on in Windows' display settings for the screen.");
+            changed |= sliderRow("Paper white", &s.paperNits, 80.0f, 500.0f, "%.0f nits", "How bright the game's normal white parts are. 200 is like a bright SDR screen.");
+            float peak = s.peakNits;
+            if (sliderRow("Peak brightness", &peak, 0.0f, 4000.0f, peak <= 0 ? "The screen's own" : "%.0f nits")) { s.peakNits = peak < 200 ? 0 : peak; changed = true; }
+            changed |= sliderRow("Highlights", &s.highlights, 0.0f, 1.0f, "%.2f", "How much of the picture's top end gets brighter.");
+            changed |= sliderRow("Colour", &s.hdrSaturation, 0.5f, 1.5f, "%.2f");
+            const char* gammas[] = {"sRGB", "2.2"};
+            changed |= segRow("The game's gamma", &s.gamma, gammas, 2, "2.2 suits most games and keeps dark scenes dark; sRGB lifts the darkest shades a little.");
+        }
+        endCard();
+    }
+
+    // ---- Picture
+    {
+        const bool colour = s.brightness != 1.0f || s.contrast != 1.0f || s.saturation != 1.0f;
+        if (s.sharpen > 0.0f) std::snprintf(summary, sizeof summary, "Sharpening %.0f %%%s", s.sharpen * 100.0f, colour ? "  \xc2\xb7  colour changed" : "");
+        else std::snprintf(summary, sizeof summary, colour ? "Colour changed" : "As the game made it");
+        if (ui.card(cPicture, "Picture", summary)) {
+            changed |= sliderRow("Sharpening", &s.sharpen, 0.0f, 1.0f, s.sharpen <= 0 ? "Off" : "%.2f",
+                                 "Brings back detail that the game's anti-aliasing softened; it never adds halos around edges.");
+            changed |= sliderRow("Brightness", &s.brightness, 0.5f, 2.0f, "%.2f");
+            changed |= sliderRow("Contrast", &s.contrast, 0.5f, 1.5f, "%.2f");
+            changed |= sliderRow("Saturation", &s.saturation, 0.0f, 2.0f, "%.2f");
+        }
+        endCard();
+    }
+
+    // ---- Recording and comparison clips
+    {
+        if (s.replay) std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s  \xc2\xb7  instant replay keeps %d s", rows::sizeName(s.recordSize), rows::kQualityNames[s.recordQuality], s.replaySeconds);
+        else std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s", rows::sizeName(s.recordSize), rows::kQualityNames[s.recordQuality]);
+        if (ui.card(cRecording, "Recording and comparison clips", summary)) {
+            {
+                const std::wstring folder = recordingsFolder(s);
+                const std::string shown = paths::narrow(folder);
+                float w = buttonWidth("Choose\xe2\x80\xa6") + px(8) + buttonWidth("Open");
+                if (!s.recordFolder.empty()) w += px(8) + buttonWidth("Videos folder");
+                const Row r = beginRow("Saved in");
+                rowNote(r, w, shown.c_str());
+                place(r, w, ImGui::GetFrameHeight());
+                if (button("Choose\xe2\x80\xa6")) {
+                    const std::wstring f = pickFolder(ui.hwnd);
+                    if (!f.empty()) { s.recordFolder = paths::narrow(f); changed = true; }
+                }
+                if (!s.recordFolder.empty()) {
+                    ImGui::SameLine(0, px(8));
+                    if (button("Videos folder")) { s.recordFolder.clear(); changed = true; }
+                }
+                ImGui::SameLine(0, px(8));
+                if (button("Open")) {
+                    SHCreateDirectoryExW(nullptr, folder.c_str(), nullptr);
+                    ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
+                endRow(r);
+            }
+            rows::recordingRows(s, changed);
+            changed |= toggleRow("Instant replay", &s.replay,
+                                 "The game is recorded all the time into pieces on your drive (in PushFPS Native's own folder); saving joins the newest into "
+                                 "one video. Turning it off deletes the pieces.");
+            if (s.replay) changed |= sliderRow("Keep the last", &s.replaySeconds, 10, 600, "%d s");
+            changed |= toggleRow("Show a recording's settings before it starts", &s.recordAsk,
+                                 "In the game's menu, the Record button shows the recording's settings first. The key always starts at once.");
+            noteRow(kTextSoft, "A comparison clip: the game's own frames beside what PushFPS Native shows, with labels and the game's sound.");
+            rows::compareRows(s, changed);
+            changed |= toggleRow("Show a clip's settings before it starts", &s.compareAsk,
+                                 "In the game, the comparison key shows these settings first. With this off it starts a clip at once with what is chosen here.");
+            noteRow(kMuted, "In the game: Ctrl+Shift+R records, Ctrl+Shift+S saves the replay, Ctrl+Shift+C makes a comparison clip, Ctrl+Shift+M sets a marker (with the "
+                            "menu key's own Ctrl, Shift and Alt if you changed them).");
+        }
+        endCard();
+    }
+
+    // ---- The menu and the readout
+    {
+        std::snprintf(summary, sizeof summary, "Readout %s  \xc2\xb7  the menu opens with Ctrl+Shift+N unless you changed it in the game", s.perfOverlay ? "on" : "off");
+        if (ui.card(cMenu, "Menu and readout", summary)) {
+            changed |= toggleRow("Show frame rates on screen", &s.perfOverlay);
+            const char* corners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
+            changed |= segRow("Corner", &s.perfCorner, corners, 4);
+            changed |= toggleRow("Say how to open the menu when the game starts", &s.startupNotice);
+            changed |= sliderRow("Menu size", &s.menuScale, 0.75f, 2.0f, "%.2f", "The menu already grows with the game's resolution; this is on top of that.");
+            noteRow(kMuted, "The menu's key is changed in the menu itself, under Readout and keys.");
+        }
+        endCard();
+    }
+
+    // ---- The app's own updates
     if (runningInstalled() && !managedByPushFps()) {
-        ImGui::SeparatorText("Updates (for the app)");
-        bool on = autoCheck();
-        if (ImGui::Checkbox("Check for updates once a day", &on)) setAutoCheck(on);
-        ImGui::SameLine();
-        if (ImGui::Button("Check now")) { ui.updateAsked = true; ui.updater.check(); }
         const auto st = ui.updater.state();
-        if (st == Updater::State::UpToDate) ImGui::TextColored(kMuted, "Up to date.");
-        else if (st == Updater::State::Checking) ImGui::TextColored(kMuted, "Checking...");
-        wrapped(kMuted, "Updates come only from PushFPS Native's own releases on GitHub, and are installed only when their signature matches the key in the app.");
+        bool daily = autoCheck();
+        std::snprintf(summary, sizeof summary, "%s", st == Updater::State::UpToDate ? "Up to date" : st == Updater::State::Checking ? "Checking\xe2\x80\xa6" : daily ? "Looked for once a day" : "Not looked for");
+        if (ui.card(cUpdates, "Updates of the app", summary)) {
+            if (toggleRow("Look for an update once a day", &daily)) setAutoCheck(daily);
+            buttonsRow("Look now", buttonWidth("Check now"), [&] {
+                if (button("Check now")) { ui.updateAsked = true; ui.updater.check(); }
+            });
+            noteRow(kMuted, "Updates come only from PushFPS Native's own releases on GitHub, and are installed only when their signature matches the key in the app.");
+        }
+        endCard();
     }
-    if (changed) ui.writeSettings();
-    else ui.followSettings();
-    wrapped(kMuted, "Saved at once, and a game that is running takes them within a second or two. The in-game menu (Ctrl+Shift+N) has all of these and more.");
+    if (changed) {
+        ui.writeSettings();
+        ui.lookAt(ui.selected);
+    } else {
+        ui.followSettings();
+    }
+}
+
+// A small label that says a game's state: filled green when PushFPS Native is on in it, an outline in the
+// state's colour otherwise.
+void statePill(const GameState& g) {
+    using namespace kit;
+    static const char* const words[] = {"Not installed", "Installed  \xc2\xb7  on", "Installed  \xc2\xb7  switched off", "", "Not possible"};
+    const char* label = g.kind == 3 ? g.text.c_str() : words[g.kind];
+    SmallFont lesser;
+    const ImVec2 ts = ImGui::CalcTextSize(label);
+    const ImVec2 p = ImGui::GetCursorScreenPos(), size(ts.x + px(20), ts.y + px(8));
+    ImGui::Dummy(size);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec4& c = g.kind == 1 ? kGreen : g.kind == 3 ? kAmber : g.kind == 4 ? kRed : kit::kMuted;
+    if (g.kind == 1) dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), col(kGreen), px(6));
+    else dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), col(c), px(6));
+    dl->AddText(ImVec2(p.x + px(10), p.y + px(4)), col(g.kind == 1 ? kGreenInk : c), label);
 }
 
 void drawGame(Ui& ui) {
+    using namespace kit;
     const std::wstring& exe = ui.data.games[size_t(ui.selected)];
     const Scan& s = ui.scan;
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.45f);
-    ImGui::TextUnformatted(paths::narrow(fileOf(exe)).c_str());
-    ImGui::PopFont();
-    ImGui::TextColored(kMuted, "%s", paths::narrow(folderOf(exe)).c_str());
-    ImGui::Spacing();
-    if (!ui.starterFor.empty()) {
-        wrapped(kBad, ("This program only starts the game. The game itself is " + paths::narrow(ui.starterFor.substr(folderOf(exe).size() + 1)) +
-                       ". Beside this one, PushFPS Native is never loaded and nothing happens in the game.")
-                          .c_str());
-        if (primary("Switch to the game itself")) {
-            ui.switchToGame();
+    if (ui.states.size() != ui.data.games.size()) ui.lookAtAll();
+    const GameState state = ui.states[size_t(ui.selected)];
+    const bool blocked = blockedHere(s);
+    const std::string needs = s.needs();
+    const bool oursHere = s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty();
+    const std::string keptName = s.installAs.substr(0, s.installAs.size() - 4) + ".chain.dll";
+
+    // ---- The head: the game, where it is, its state.
+    {
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        {
+            TitleFont heavy(26.0f);
+            ImGui::TextUnformatted(state.name.c_str());
+        }
+        ImGui::SameLine();
+        {
+            SmallFont lesser;
+            const float w = ImGui::CalcTextSize(state.kind == 3 ? state.text.c_str() : "Installed  \xc2\xb7  switched off").x + px(24);
+            ImGui::SetCursorPosX(std::max(right - w, ImGui::GetCursorPosX()));
+        }
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(6));
+        statePill(state);
+        SmallFont lesser;
+        ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+        ImGui::TextWrapped("%s", paths::narrow(exe).c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::Dummy(ImVec2(0, px(4)));
+
+    // ---- What can be done, in one line (it wraps when the window is narrow).
+    {
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        bool first = true;
+        const auto next = [&](const char* label) {
+            if (!first) {
+                ImGui::SameLine(0, px(8));
+                if (ImGui::GetCursorPosX() + buttonWidth(label) > right) ImGui::NewLine();
+            }
+            first = false;
+        };
+        const bool wordMissing = (needs == "offline" && !ui.playsOffline) || (needs == "single-player" && !ui.singlePlayer);
+        if (s.dxgi != Scan::Dxgi::Ours) {
+            const bool twoMods = s.dxgi == Scan::Dxgi::Other && s.chain;
+            const bool waiting = blocked || twoMods || wordMissing || ((s.dxgi == Scan::Dxgi::Other || s.chain) && !ui.keepOther);
+            next("Install");
+            if (waiting) ImGui::BeginDisabled();
+            if (primary("Install")) ui.act(Ui::Action::Install);
+            if (waiting) ImGui::EndDisabled();
+            if (!s.oursElsewhere.empty()) {
+                next("Remove");
+                if (button("Remove")) ui.act(Ui::Action::Remove);
+            }
+        } else {
+            next("Update");
+            if (blocked || wordMissing) ImGui::BeginDisabled();
+            if (primary("Update")) ui.act(Ui::Action::Install);
+            if (blocked || wordMissing) ImGui::EndDisabled();
+            next("Remove");
+            if (button("Remove")) ui.act(Ui::Action::Remove);
+        }
+        if (oursHere) {
+            const char* label = ui.settings.enabled ? "Switch off for this game" : "Switch on again";
+            next(label);
+            if (button(label)) ui.switchOn(!ui.settings.enabled);
+        }
+        // Always there while PushFPS Native is beside the game, not only when the app sees something wrong: a
+        // game that does not start is reason enough to put its own file and notes back.
+        if (s.interrupted || oursHere) {
+            next("Repair");
+            if (button("Repair")) ui.act(Ui::Action::Repair);
+        }
+        next("Open folder");
+        if (button("Open folder", Button::Quiet)) ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + exe + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+        next("Forget this game");
+        if (button("Forget this game", Button::Quiet)) {
+            ui.data.games.erase(ui.data.games.begin() + ui.selected);
+            saveData(ui.data);
+            ui.select(ui.data.games.empty() ? -1 : 0);
+            ui.lookAtAll();
             return;
         }
-        ImGui::Spacing();
-    }
-    ImGui::Text("Graphics: %s, %s", s.apiSummary().c_str(), s.x86 ? "32-bit" : s.x64 ? "64-bit" : "unknown architecture");
-    {
-        // Which library PushFPS Native goes in as: read from the game, or chosen (a game that picks one
-        // at run time, or loads it without listing it).
-        std::string automatic = "Automatic (" + libraryFor(s.graphics, s.agilitySdk) + ")";
-        const char* items[] = {automatic.c_str(), "dxgi.dll (Direct3D 10, 11, 12)", "d3d9.dll (Direct3D 9)", "d3d8.dll (Direct3D 8)",
-                               "opengl32.dll (OpenGL)", "vulkan-1.dll (Vulkan)"};
-        ImGui::SetNextItemWidth(300);
-        if (s.dxgi == Scan::Dxgi::Ours) ImGui::BeginDisabled();
-        if (ImGui::Combo("Installed as", &ui.installAs, items, 6)) ui.rescan();
-        if (s.dxgi == Scan::Dxgi::Ours) ImGui::EndDisabled();
-    }
-    if (s.steamGame) {
-        if (s.steamInfoRead) ImGui::TextColored(kMuted, "Steam: %s (app %u), checked against Steam's record on this PC", s.steamName.c_str(), s.steamAppId);
-        else ImGui::TextColored(kMuted, "Steam game%s: Steam's record of it was not found on this PC", s.steamAppId ? (" " + std::to_string(s.steamAppId)).c_str() : "");
-    }
-    const std::string keptName = s.installAs.substr(0, s.installAs.size() - 4) + ".chain.dll";
-    if (!s.folderProblem.empty()) {
-        ImGui::TextColored(kBad, "PushFPS Native does not write into this folder");
-        wrapped(kMuted, (paths::narrow(s.folderProblem) + ".").c_str());
-    } else if (!s.antiCheat.empty()) {
-        const bool bySteam = s.antiCheatWhere == L"Steam's record of the game";
-        if (bySteam) ImGui::TextColored(kBad, "Blocked: %s", s.antiCheat.c_str());
-        else ImGui::TextColored(kBad, "Blocked: %s found", s.antiCheat.c_str());
-        wrapped(kMuted, bySteam ? "PushFPS Native will not install here. Valve Anti-Cheat bans an account from a game's secured servers when it finds a changed game, and anti-cheat software cannot tell PushFPS Native from a cheat."
-                                : ("PushFPS Native will not install here (" + paths::narrow(fileOf(s.antiCheatWhere)) + "). Anti-cheat software cannot tell it from a cheat, and an account can be banned for it.").c_str());
-    } else if (s.readable && !s.x64 && !s.x86) {
-        ImGui::TextColored(kBad, "Not a program for an x64 or x86 processor: PushFPS Native cannot run in it.");
-    } else if (!s.blocker32.empty()) {
-        ImGui::TextColored(kBad, "%s in the same folder is a %s program that loads %s too", paths::narrow(s.blocker32).c_str(), s.x64 ? "32-bit" : "64-bit",
-                           s.installAs.c_str());
-        wrapped(kMuted, "With a DLL of the other architecture beside it, it would no longer start. If the game's own program is in a subfolder of its own (Binaries\\Win64, for example), choose that one.");
-    } else if (!s.oursElsewhere.empty()) {
-        ImGui::TextColored(kWarn, "PushFPS Native is already beside this game as %s", paths::narrow(s.oursElsewhere).c_str());
-        wrapped(kMuted, "Remove it (choose that name above) before installing it under another one.");
-    } else if (s.dxgi == Scan::Dxgi::Ours) {
-        ImGui::TextColored(kGreen, "Installed as %s (PushFPS Native %s)", s.installAs.c_str(), s.oursVersion.c_str());
-    } else if (s.dxgi == Scan::Dxgi::Other) {
-        ImGui::TextColored(kWarn, "Another mod's %s is here (ReShade, for example).", s.installAs.c_str());
-        if (s.chain) wrapped(kWarn, ("A mod kept before (" + keptName + ") is here as well. PushFPS Native keeps one mod, not two: take one of them away first.").c_str());
-        else ImGui::Checkbox(("Keep it: PushFPS Native loads it after itself (" + keptName + ")").c_str(), &ui.keepOther);
-    } else if (s.chain) {
-        ImGui::TextColored(kWarn, "Not installed. A mod kept before (%s) is here.", keptName.c_str());
-        ImGui::Checkbox("Keep it: PushFPS Native loads it after itself", &ui.keepOther);
-    } else {
-        ImGui::TextColored(kMuted, "Not installed");
-    }
-    if (s.interrupted) wrapped(kWarn, "A change to this game's folder was interrupted (the app was closed, or the PC went off, in the middle of it). Repair finishes it or undoes it; nothing of another mod's is deleted.");
-    else if (s.needsRepair())
-        wrapped(kWarn, s.record == Scan::Record::Missing ? "The app's record of this installation is missing (a version before 1.2 installed it, or the record was deleted). Repair writes it."
-                                                         : "The app's record of this installation does not fit the file that is there. Repair puts PushFPS Native's own file and its notes back.");
-    if (!s.likelySupported()) wrapped(kWarn, "This program is not one PushFPS Native can run in.");
-    if (s.installAs == "d3d8.dll") wrapped(kMuted, "Direct3D 8 goes through Direct3D 9 (d3d8to9). Games with shaders need D3DX 9 (the DirectX End-User Runtime many games install) or Windows' own D3DCompiler; without them PushFPS Native leaves the game alone.");
-    const bool blocked = !s.folderProblem.empty() || !s.antiCheat.empty() || (s.readable && !s.x64 && !s.x86) || !s.blocker32.empty() || !s.oursElsewhere.empty();
-    const std::string needs = s.needs();
-    if (!blocked && s.onlineToo) {
-        wrapped(kWarn, (s.onlineReason + ". Online, the game's servers can ban a changed game: play it offline while PushFPS Native is installed, and remove it before you go online. PushFPS Native cannot keep a game offline for you.").c_str());
-        if (needs == "offline") ImGui::Checkbox("I play this game offline", &ui.playsOffline);
-    } else if (!blocked && s.gameClass == "unknown") {
-        const char* from = s.store == "epic" ? "An Epic Games Store game: " : s.store == "gog" ? "A GOG game: " : "";
-        wrapped(kWarn, (std::string(from) + "nobody could check this game (" + s.classReason + "). PushFPS Native only goes into single-player games without anti-cheat, and what could not be checked is not taken for one.").c_str());
-        if (needs == "single-player") {
-            ImGui::Checkbox("This is a single-player game without anti-cheat, and I play it offline", &ui.singlePlayer);
-            wrapped(kMuted, "Your word, and your account: anti-cheat software cannot tell PushFPS Native from a cheat. If you are not sure, leave it out.");
-        }
-    }
-    const bool oursAnywhere = s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty();
-    if (!blocked && oursAnywhere && !needs.empty())
-        wrapped(kBad, "PushFPS Native is beside this game but does nothing in it until you have given your word above. Tick the box and press Update.");
-    ImGui::Spacing();
-    const bool oursHere = s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty();
-    if (s.dxgi != Scan::Dxgi::Ours) {
-        const bool twoMods = s.dxgi == Scan::Dxgi::Other && s.chain;
-        const bool wordMissing = (needs == "offline" && !ui.playsOffline) || (needs == "single-player" && !ui.singlePlayer);
-        const bool waiting = blocked || twoMods || wordMissing || ((s.dxgi == Scan::Dxgi::Other || s.chain) && !ui.keepOther);
-        if (waiting) ImGui::BeginDisabled();
-        if (primary("Install")) ui.act(Ui::Action::Install);
-        if (waiting) ImGui::EndDisabled();
-        if (!s.oursElsewhere.empty()) {
-            ImGui::SameLine();
-            if (ImGui::Button("Remove")) ui.act(Ui::Action::Remove);
-        }
-    } else {
-        const bool wordMissing = (needs == "offline" && !ui.playsOffline) || (needs == "single-player" && !ui.singlePlayer);
-        if (blocked || wordMissing) ImGui::BeginDisabled();
-        if (primary("Update")) ui.act(Ui::Action::Install);
-        if (blocked || wordMissing) ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button("Remove")) ui.act(Ui::Action::Remove);
-    }
-    // Always there while PushFPS Native is beside the game, not only when the app sees something wrong: a
-    // game that does not start is reason enough to put its own file and notes back.
-    if (s.interrupted || oursHere) {
-        ImGui::SameLine();
-        if (ImGui::Button("Repair")) ui.act(Ui::Action::Repair);
-    }
-    if (oursHere) {
-        ImGui::SameLine();
-        if (ImGui::Button(ui.settings.enabled ? "Switch off for this game" : "Switch on again")) ui.switchOn(!ui.settings.enabled);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Open folder")) ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + exe + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
-    ImGui::SameLine();
-    if (ImGui::Button("Forget this game")) {
-        ui.data.games.erase(ui.data.games.begin() + ui.selected);
-        saveData(ui.data);
-        ui.select(ui.data.games.empty() ? -1 : 0);
-        return;
     }
     if (!ui.message.empty()) wrapped(ui.messageBad ? kBad : kGreen, paths::narrow(ui.message).c_str());
-    if (oursHere) {
-        if (!ui.settings.enabled) wrapped(kWarn, "Switched off for this game: PushFPS Native is beside it and does nothing in it.");
-        if (ImGui::TreeNode("If the game does not start, or does not look right")) {
-            wrapped(kMuted, "None of these starts the game.");
-            ImGui::Bullet();
-            wrapped(kMuted, "Switch off for this game: PushFPS Native stays beside the game and does nothing in it; Windows shows the game by itself. The quickest way to find out whether PushFPS Native is the reason.");
-            ImGui::Bullet();
-            wrapped(kMuted, "Repair: puts PushFPS Native's own file and its notes back as the app wrote them, and finishes or undoes a change that was cut off.");
-            ImGui::Bullet();
-            wrapped(kMuted, "Remove: takes PushFPS Native out of the game's folder and gives a mod it kept its name back. The folder is then as it was before.");
-            ImGui::Bullet();
-            wrapped(kMuted, ("By hand, if the app itself does not start: delete " + s.installAs + ", pushfps-native-target.txt and pushfps-native-install.ini in the game's folder; if " +
-                             keptName + " is there, rename it to " + s.installAs + ".")
-                                .c_str());
-            wrapped(kMuted, "What the app changed, and how each change ended, is in logs\\app.log in PushFPS Native's data folder; what happened inside the game is in the game's own log there.");
-            if (ImGui::SmallButton("Open this game's log")) ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + paths::gameFiles(exe).log + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Open the logs folder")) ShellExecuteW(nullptr, L"open", (paths::dataFolder() + L"\\logs").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            ImGui::TreePop();
+    if (oursHere && !ui.settings.enabled) wrapped(kWarn, "Switched off for this game: PushFPS Native is beside it and does nothing in it.");
+    ImGui::Dummy(ImVec2(0, px(6)));
+
+    // ---- This game: what it is, what stands in the way, and the word that is the player's to give.
+    {
+        char summary[200];
+        std::snprintf(summary, sizeof summary, "%s, %s%s%s", s.apiSummary().c_str(), s.x86 ? "32-bit" : s.x64 ? "64-bit" : "unknown architecture",
+                      s.dxgi == Scan::Dxgi::Ours ? "  \xc2\xb7  as " : "", s.dxgi == Scan::Dxgi::Ours ? s.installAs.c_str() : "");
+        if (ui.card(cGame, "This game", summary)) {
+            if (!ui.starterFor.empty()) {
+                noteRow(kBad, "This program only starts the game. The game itself is %s. Beside this one, PushFPS Native is never loaded and nothing happens in the game.",
+                        paths::narrow(ui.starterFor.substr(folderOf(exe).size() + 1)).c_str());
+                bool switched = false;
+                buttonsRow("The game's own program", buttonWidth("Switch to the game itself"), [&] {
+                    if (primary("Switch to the game itself")) switched = true;
+                });
+                if (switched) {
+                    endCard();
+                    ui.switchToGame();
+                    return;
+                }
+            }
+            {
+                // Which library PushFPS Native goes in as: read from the game, or chosen (a game that picks one
+                // at run time, or loads it without listing it).
+                const std::string automatic = "Automatic (" + libraryFor(s.graphics, s.agilitySdk) + ")";
+                const char* items[] = {automatic.c_str(), "dxgi.dll (Direct3D 10, 11, 12)", "d3d9.dll (Direct3D 9)", "d3d8.dll (Direct3D 8)",
+                                       "opengl32.dll (OpenGL)", "vulkan-1.dll (Vulkan)"};
+                if (s.dxgi == Scan::Dxgi::Ours) ImGui::BeginDisabled();
+                if (comboRow("Installed as", &ui.installAs, items, 6,
+                             "The library PushFPS Native stands in for in this game. Automatic reads it from the game's program; choose it yourself for a "
+                             "game that picks its graphics at run time.",
+                             300.0f))
+                    ui.rescan();
+                if (s.dxgi == Scan::Dxgi::Ours) ImGui::EndDisabled();
+            }
+            if (s.steamGame) {
+                char steam[200];
+                if (s.steamInfoRead) std::snprintf(steam, sizeof steam, "%s (app %u), checked against Steam's record on this PC", s.steamName.c_str(), s.steamAppId);
+                else std::snprintf(steam, sizeof steam, "Steam's record of it was not found on this PC");
+                textRow("Steam", steam);
+            }
+            if (!s.folderProblem.empty()) {
+                noteRow(kBad, "PushFPS Native does not write into this folder: %s.", paths::narrow(s.folderProblem).c_str());
+            } else if (!s.antiCheat.empty()) {
+                const bool bySteam = s.antiCheatWhere == L"Steam's record of the game";
+                if (bySteam)
+                    noteRow(kBad, "Blocked: %s. PushFPS Native will not install here. Valve Anti-Cheat bans an account from a game's secured servers when it finds a "
+                                  "changed game, and anti-cheat software cannot tell PushFPS Native from a cheat.",
+                            s.antiCheat.c_str());
+                else
+                    noteRow(kBad, "Blocked: %s found (%s). PushFPS Native will not install here. Anti-cheat software cannot tell it from a cheat, and an account can be "
+                                  "banned for it.",
+                            s.antiCheat.c_str(), paths::narrow(fileOf(s.antiCheatWhere)).c_str());
+            } else if (s.readable && !s.x64 && !s.x86) {
+                noteRow(kBad, "Not a program for an x64 or x86 processor: PushFPS Native cannot run in it.");
+            } else if (!s.blocker32.empty()) {
+                noteRow(kBad, "%s in the same folder is a %s program that loads %s too. With a DLL of the other architecture beside it, it would no longer start. If the "
+                              "game's own program is in a subfolder of its own (Binaries\\Win64, for example), choose that one.",
+                        paths::narrow(s.blocker32).c_str(), s.x64 ? "32-bit" : "64-bit", s.installAs.c_str());
+            } else if (!s.oursElsewhere.empty()) {
+                noteRow(kWarn, "PushFPS Native is already beside this game as %s. Remove it (choose that name above) before installing it under another one.",
+                        paths::narrow(s.oursElsewhere).c_str());
+            } else if (s.dxgi == Scan::Dxgi::Ours) {
+                noteRow(kGreen, "Installed as %s (PushFPS Native %s).", s.installAs.c_str(), s.oursVersion.c_str());
+            } else if (s.dxgi == Scan::Dxgi::Other) {
+                noteRow(kWarn, "Another mod's %s is here (ReShade, for example).", s.installAs.c_str());
+                if (s.chain) noteRow(kWarn, "A mod kept before (%s) is here as well. PushFPS Native keeps one mod, not two: take one of them away first.", keptName.c_str());
+                else toggleRow(("Keep it: PushFPS Native loads it after itself (" + keptName + ")").c_str(), &ui.keepOther);
+            } else if (s.chain) {
+                noteRow(kWarn, "Not installed. A mod kept before (%s) is here.", keptName.c_str());
+                toggleRow("Keep it: PushFPS Native loads it after itself", &ui.keepOther);
+            }
+            if (s.interrupted)
+                noteRow(kWarn, "A change to this game's folder was interrupted (the app was closed, or the PC went off, in the middle of it). Repair finishes it or undoes "
+                               "it; nothing of another mod's is deleted.");
+            else if (s.needsRepair())
+                noteRow(kWarn, "%s", s.record == Scan::Record::Missing
+                                         ? "The app's record of this installation is missing (a version before 1.2 installed it, or the record was deleted). Repair writes it."
+                                         : "The app's record of this installation does not fit the file that is there. Repair puts PushFPS Native's own file and its notes back.");
+            if (!s.likelySupported()) noteRow(kWarn, "This program is not one PushFPS Native can run in.");
+            if (s.installAs == "d3d8.dll")
+                noteRow(kMuted, "Direct3D 8 goes through Direct3D 9 (d3d8to9). Games with shaders need D3DX 9 (the DirectX End-User Runtime many games install) or Windows' own "
+                                "D3DCompiler; without them PushFPS Native leaves the game alone.");
+            if (!blocked && s.onlineToo) {
+                noteRow(kWarn, "%s. Online, the game's servers can ban a changed game: play it offline while PushFPS Native is installed, and remove it before you go online. "
+                               "PushFPS Native cannot keep a game offline for you.",
+                        s.onlineReason.c_str());
+                if (needs == "offline") toggleRow("I play this game offline", &ui.playsOffline);
+            } else if (!blocked && s.gameClass == "unknown") {
+                const char* from = s.store == "epic" ? "An Epic Games Store game: " : s.store == "gog" ? "A GOG game: " : "";
+                noteRow(kWarn, "%snobody could check this game (%s). PushFPS Native only goes into single-player games without anti-cheat, and what could not be checked is "
+                               "not taken for one.",
+                        from, s.classReason.c_str());
+                if (needs == "single-player") {
+                    toggleRow("This is a single-player game without anti-cheat, and I play it offline", &ui.singlePlayer);
+                    noteRow(kMuted, "Your word, and your account: anti-cheat software cannot tell PushFPS Native from a cheat. If you are not sure, leave it out.");
+                }
+            }
+            if (!blocked && oursHere && !needs.empty())
+                noteRow(kBad, "PushFPS Native is beside this game but does nothing in it until you have given your word above. Switch it on and press Update.");
+            // Before anything is changed: what Install would do in the game's folder.
+            const std::vector<std::string> plan = s.dxgi != Scan::Dxgi::Ours ? s.plan(ui.keepOther) : std::vector<std::string>();
+            if (!plan.empty()) {
+                noteRow(kTextSoft, "What Install changes in the game's folder:");
+                for (const std::string& line : plan) noteRow(kMuted, "\xe2\x80\xa2  %s", line.c_str());
+            }
         }
+        endCard();
     }
-    // Before anything is changed: what Install would do in the game's folder.
-    const std::vector<std::string> plan = s.dxgi != Scan::Dxgi::Ours ? s.plan(ui.keepOther) : std::vector<std::string>();
-    if (!plan.empty() && ImGui::TreeNode("What Install changes in the game's folder")) {
-        for (const std::string& line : plan) {
-            ImGui::Bullet();
-            wrapped(kMuted, line.c_str());
-        }
-        ImGui::TreePop();
-    }
-    ImGui::Spacing();
+
     if (!blocked) drawSettings(ui);
+
+    // ---- When the game does not start, or does not look right.
+    if (oursHere) {
+        if (ui.card(cHelp, "If the game does not start, or does not look right", "Switch off, Repair, Remove, the logs. None of them starts the game")) {
+            noteRow(kMuted, "Switch off for this game: PushFPS Native stays beside the game and does nothing in it; Windows shows the game by itself. The quickest way to "
+                            "find out whether PushFPS Native is the reason.");
+            noteRow(kMuted, "Repair: puts PushFPS Native's own file and its notes back as the app wrote them, and finishes or undoes a change that was cut off.");
+            noteRow(kMuted, "Remove: takes PushFPS Native out of the game's folder and gives a mod it kept its name back. The folder is then as it was before.");
+            noteRow(kMuted, "By hand, if the app itself does not start: delete %s, pushfps-native-target.txt and pushfps-native-install.ini in the game's folder; if %s is "
+                            "there, rename it to %s.",
+                    s.installAs.c_str(), keptName.c_str(), s.installAs.c_str());
+            noteRow(kMuted, "What the app changed, and how each change ended, is in logs\\app.log in PushFPS Native's data folder; what happened inside the game is in the "
+                            "game's own log there. A log never holds your Windows user name.");
+            buttonsRow("The logs", buttonWidth("Open this game's log") + px(8) + buttonWidth("Open the logs folder"), [&] {
+                if (button("Open this game's log")) ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + paths::gameFiles(exe).log + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+                ImGui::SameLine(0, px(8));
+                if (button("Open the logs folder")) ShellExecuteW(nullptr, L"open", (paths::dataFolder() + L"\\logs").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            });
+        }
+        endCard();
+    }
+}
+
+// A band across the game's pane: one line of words, and what can be done about it at its right.
+template <typename Draw>
+void banner(const ImVec4& colour, const char* text, float buttonsWidth, Draw&& buttons) {
+    using namespace kit;
+    const float w = ImGui::GetContentRegionAvail().x, padX = px(14), padY = px(10);
+    const float textW = std::max(w - padX * 2 - (buttonsWidth > 0 ? buttonsWidth + px(14) : 0), px(120));
+    const float textH = ImGui::CalcTextSize(text, nullptr, false, textW).y;
+    const float h = std::max(textH, buttonsWidth > 0 ? ImGui::GetFrameHeight() : 0.0f) + padY * 2;
+    const ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + w, p.y + h);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, q, col(kPanel), px(8));
+    dl->AddRect(p, q, col(colour, 0.55f), px(8));
+    ImGui::SetCursorScreenPos(ImVec2(p.x + padX, p.y + (h - textH) * 0.5f));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textW);
+    ImGui::PushStyleColor(ImGuiCol_Text, colour);
+    ImGui::TextUnformatted(text);
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+    if (buttonsWidth > 0) {
+        ImGui::SetCursorScreenPos(ImVec2(q.x - padX - buttonsWidth, p.y + (h - ImGui::GetFrameHeight()) * 0.5f));
+        buttons();
+    }
+    ImGui::SetCursorScreenPos(ImVec2(p.x, q.y));
+    ImGui::Dummy(ImVec2(w, px(12)));
 }
 
 // Installing on this PC, and updates (an installed copy only; a copy PushFPS brought is PushFPS's to update).
 void drawUpdates(Ui& ui) {
+    using namespace kit;
     if (managedByPushFps()) return;
     if (!runningInstalled()) {
         if (ui.installDismissed) return;
-        ImGui::TextColored(kGreen, "Install PushFPS Native on this PC?");
-        ImGui::SameLine();
-        wrapped(kMuted, "A Start menu entry, removal in Windows' settings, and updates with one click.");
-        if (primary("Install")) {
-            std::wstring why;
-            if (installApp(why, true)) PostQuitMessage(0);
-            else { ui.message = L"Not installed: " + why; ui.messageBad = true; }
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Keep using it from here")) ui.installDismissed = true;
-        ImGui::Separator();
+        banner(kText, "Install PushFPS Native on this PC? A Start menu entry, removal in Windows' settings, and updates with one click.",
+               buttonWidth("Install") + px(8) + buttonWidth("Keep using it from here"), [&] {
+                   if (primary("Install")) {
+                       std::wstring why;
+                       if (installApp(why, true)) PostQuitMessage(0);
+                       else { ui.message = L"Not installed: " + why; ui.messageBad = true; }
+                   }
+                   ImGui::SameLine(0, px(8));
+                   if (button("Keep using it from here", Button::Quiet)) ui.installDismissed = true;
+               });
         return;
     }
     using S = Updater::State;
     const S st = ui.updater.state();
+    char text[320];
     if (st == S::Available) {
-        ImGui::TextColored(kGreen, "PushFPS Native %s is available.", ui.updater.version().c_str());
-        ImGui::SameLine();
-        if (primary("Install update")) ui.updater.install();
-        ImGui::SameLine();
-        if (ImGui::Button("What's new")) openUrl(L"https://github.com/DosukaSOL/PushFPS-Native/releases/latest");
-        ImGui::Separator();
+        std::snprintf(text, sizeof text, "PushFPS Native %s is available.", ui.updater.version().c_str());
+        banner(kGreen, text, buttonWidth("Install update") + px(8) + buttonWidth("What's new"), [&] {
+            if (primary("Install update")) ui.updater.install();
+            ImGui::SameLine(0, px(8));
+            if (button("What's new", Button::Quiet)) openUrl(L"https://github.com/DosukaSOL/PushFPS-Native/releases/latest");
+        });
     } else if (st == S::Installing) {
-        ImGui::TextColored(kMuted, "Updating to %s: downloading and checking its signature...", ui.updater.version().c_str());
-        ImGui::Separator();
+        std::snprintf(text, sizeof text, "Updating to %s: downloading and checking its signature\xe2\x80\xa6", ui.updater.version().c_str());
+        banner(kit::kMuted, text, 0.0f, [] {});
     } else if (st == S::Failed && ui.updateAsked) {
-        ImGui::TextColored(kWarn, "Update: %s", ui.updater.message().c_str());
-        ImGui::Separator();
+        std::snprintf(text, sizeof text, "Update: %s", ui.updater.message().c_str());
+        banner(kWarn, text, 0.0f, [] {});
     } else if (st == S::NotSigned) {
-        ImGui::TextColored(kWarn, "PushFPS Native %s is out but not signed, so it is not installed here. Download it from GitHub if you trust it.",
-                           ui.updater.version().c_str());
-        ImGui::Separator();
+        std::snprintf(text, sizeof text, "PushFPS Native %s is out but not signed, so it is not installed here. Download it from GitHub if you trust it.",
+                      ui.updater.version().c_str());
+        banner(kWarn, text, 0.0f, [] {});
     }
 }
 
 void frame(Ui& ui) {
+    using namespace kit;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
-    ImGui::Begin("##app", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
-    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
-    ImGui::TextUnformatted("Push");
-    ImGui::SameLine(0, 0);
-    ImGui::TextColored(kGreen, "FPS");
-    ImGui::SameLine();
-    ImGui::TextUnformatted("Native");
-    ImGui::PopFont();
-    ImGui::SameLine();
-    ImGui::TextColored(kMuted, PFN_VERSION_STRING);
-    ImGui::SameLine(right - 450 * ImGui::GetStyle().FontScaleDpi);
-    if (primary("Add a game")) {
-        const std::wstring exe = pickExe(ui.hwnd);
-        if (!exe.empty()) ui.add(exe);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Steam games")) {
-        ui.steam = steamGames();
-        ui.steamOpen = true;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Website")) openUrl(kWebsite);
-    ImGui::SameLine();
-    if (ImGui::Button("About")) ui.aboutOpen = true;
-    ImGui::Separator();
-    drawUpdates(ui);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::Begin("##app", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar |
+                                      ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar(3);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 w0 = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    const float headH = px(52), footH = px(34), pad = px(16);
+    if (ui.states.size() != ui.data.games.size()) ui.lookAtAll();
 
-    const float listW = 300 * ImGui::GetStyle().FontScaleDpi;
-    ImGui::BeginChild("games", ImVec2(listW, 0), ImGuiChildFlags_Borders);
-    if (ui.data.games.empty()) wrapped(kMuted, "No games yet. Pick one from \"Steam games\", or \"Add a game\" and choose the game's program yourself.");
-    for (int i = 0; i < int(ui.data.games.size()); ++i) {
-        ImGui::PushID(i);
-        // By the program's file name; two of the same name are told apart by the folder they are in.
-        const std::wstring& entry = ui.data.games[size_t(i)];
-        std::wstring label = fileOf(entry);
-        for (int o = 0; o < int(ui.data.games.size()); ++o) {
-            if (o == i || CompareStringOrdinal(fileOf(ui.data.games[size_t(o)]).c_str(), -1, fileOf(entry).c_str(), -1, TRUE) != CSTR_EQUAL) continue;
-            label += L"  (" + fileOf(folderOf(entry)) + L")";
-            break;
+    // ---- The head: the mark, the name, the version; the two links at the right.
+    {
+        mark(ImVec2(w0.x + pad, w0.y + (headH - px(22)) * 0.5f), px(22));
+        float x = w0.x + pad + px(30);
+        {
+            TitleFont heavy(20.0f);
+            const ImVec2 ts = ImGui::CalcTextSize("PushFPS Native");
+            dl->AddText(ImVec2(x, w0.y + (headH - ts.y) * 0.5f), col(kText), "PushFPS Native");
+            x += ts.x + px(12);
         }
-        if (ImGui::Selectable(paths::narrow(label).c_str(), ui.selected == i)) ui.select(i);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", paths::narrow(entry).c_str());
-        ImGui::PopID();
+        {
+            SmallFont lesser;
+            const ImVec2 ts = ImGui::CalcTextSize(PFN_VERSION_STRING);
+            dl->AddText(ImVec2(x, w0.y + (headH - ts.y) * 0.5f + px(2)), col(kit::kMuted), PFN_VERSION_STRING);
+        }
+        const float bw = buttonWidth("Website") + px(8) + buttonWidth("About");
+        ImGui::SetCursorScreenPos(ImVec2(w0.x + ws.x - pad - bw, w0.y + (headH - ImGui::GetFrameHeight() - px(2)) * 0.5f));
+        if (button("Website", Button::Quiet)) openUrl(kWebsite);
+        ImGui::SameLine(0, px(8));
+        if (button("About", Button::Quiet)) ui.aboutOpen = true;
+        dl->AddLine(ImVec2(w0.x, w0.y + headH), ImVec2(w0.x + ws.x, w0.y + headH), col(kLine), 1.0f);
+    }
+    const float bodyH = std::max(ws.y - headH - footH, px(80));
+    const float listW = std::min(px(300), ws.x * 0.36f);
+
+    // ---- Your games, at the left.
+    ImGui::SetCursorScreenPos(ImVec2(w0.x, w0.y + headH + 1));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    if (ImGui::BeginChild("##games", ImVec2(listW, bodyH - 1))) {
+        const ImVec2 c0 = ImGui::GetWindowPos();
+        ImGui::SetCursorScreenPos(ImVec2(c0.x + px(14), c0.y + px(14)));
+        {
+            SmallFont lesser;
+            ImGui::TextColored(kit::kMuted, "Your games");
+        }
+        const float inner = listW - px(28);
+        ImGui::SetCursorPosX(px(14));
+        ImGui::SetNextItemWidth(inner);
+        ImGui::InputTextWithHint("##search", "Search", ui.search, sizeof ui.search);
+        ImGui::SetCursorPosX(px(14));
+        const float half = (inner - px(8)) * 0.5f;
+        if (button("Steam games", Button::Primary, half)) {
+            ui.steam = steamGames();
+            ui.steamOpen = true;
+        }
+        ImGui::SameLine(0, px(8));
+        if (button("Add a game\xe2\x80\xa6", Button::Plain, half)) {
+            const std::wstring exe = pickExe(ui.hwnd);
+            if (!exe.empty()) ui.add(exe);
+        }
+        ImGui::Dummy(ImVec2(0, px(6)));
+        // The safety line stays at the list's foot whatever the list holds.
+        float noteH;
+        {
+            SmallFont lesser(13.5f);
+            noteH = ImGui::CalcTextSize("Only for single-player games without anti-cheat. Anti-cheat cannot tell it from a cheat, and accounts get banned.", nullptr, false, inner).y + px(24);
+        }
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        if (ImGui::BeginChild("##list", ImVec2(listW, std::max(ImGui::GetContentRegionAvail().y - noteH, px(40))))) {
+            if (ui.data.games.empty()) {
+                ImGui::SetCursorPosX(px(14));
+                ImGui::PushTextWrapPos(listW - px(14));
+                wrapped(kit::kMuted, "No games yet. Pick one from \"Steam games\", or \"Add a game\" and choose the game's program yourself.");
+                ImGui::PopTextWrapPos();
+            }
+            std::string wanted = ui.search;
+            for (char& ch : wanted) ch = redact::lowered(ch);
+            for (int i = 0; i < int(ui.data.games.size()); ++i) {
+                const std::wstring& entry = ui.data.games[size_t(i)];
+                const GameState& g = ui.states[size_t(i)];
+                // By the game's name; two of the same name are told apart by the folder they are in.
+                std::string label = g.name;
+                for (int o = 0; o < int(ui.data.games.size()); ++o) {
+                    if (o == i || ui.states[size_t(o)].name != g.name) continue;
+                    label += "  (" + paths::narrow(fileOf(folderOf(entry))) + ")";
+                    break;
+                }
+                if (!wanted.empty()) {
+                    std::string low = label;
+                    for (char& ch : low) ch = redact::lowered(ch);
+                    if (low.find(wanted) == std::string::npos) continue;
+                }
+                ImGui::PushID(i);
+                const float h = px(52);
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                if (ImGui::InvisibleButton("##game", ImVec2(listW, h))) ui.select(i);
+                const bool hovered = ImGui::IsItemHovered(), chosen = ui.selected == i;
+                if (hovered) ImGui::SetTooltip("%s", paths::narrow(entry).c_str());
+                ImDrawList* gl = ImGui::GetWindowDrawList();
+                const ImVec2 q(p.x + listW, p.y + h);
+                if (chosen) {
+                    gl->AddRectFilled(p, q, col(kPanel));
+                    gl->AddRectFilled(p, ImVec2(p.x + px(3), q.y), col(kGreen));
+                } else if (hovered) {
+                    gl->AddRectFilled(p, q, col(kPanel, 0.6f));
+                }
+                focusRing(p, q, 0);
+                const ImVec4& dot = g.kind == 1 ? kGreen : g.kind == 3 ? kAmber : g.kind == 4 ? kRed : kLineStrong;
+                gl->AddCircleFilled(ImVec2(p.x + px(22), p.y + h * 0.5f), px(4.5f), col(dot), 16);
+                gl->PushClipRect(p, ImVec2(q.x - px(10), q.y), true);
+                gl->AddText(ImVec2(p.x + px(38), p.y + px(8)), col(chosen || hovered ? kText : kTextSoft), label.c_str());
+                {
+                    SmallFont lesser(13.5f);
+                    gl->AddText(ImVec2(p.x + px(38), p.y + px(29)), col(kit::kMuted), g.text.c_str());
+                }
+                gl->PopClipRect();
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(c0.x, p.y), ImVec2(c0.x + listW, p.y), col(kLine), 1.0f);
+            SmallFont lesser(13.5f);
+            ImGui::SetCursorScreenPos(ImVec2(c0.x + px(14), p.y + px(10)));
+            ImGui::PushTextWrapPos(listW - px(14));
+            wrapped(kit::kMuted, "Only for single-player games without anti-cheat. Anti-cheat cannot tell it from a cheat, and accounts get banned.");
+            ImGui::PopTextWrapPos();
+        }
     }
     ImGui::EndChild();
-    ImGui::SameLine();
-    ImGui::BeginChild("game", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    if (ui.selected >= 0 && ui.selected < int(ui.data.games.size())) drawGame(ui);
-    else wrapped(kMuted, "Choose a game on the left, or add one.");
+    ImGui::PopStyleVar();
+    dl->AddLine(ImVec2(w0.x + listW, w0.y + headH), ImVec2(w0.x + listW, w0.y + headH + bodyH), col(kLine), 1.0f);
+
+    // ---- The chosen game, at the right.
+    ImGui::SetCursorScreenPos(ImVec2(w0.x + listW + 1, w0.y + headH + 1));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(20), px(18)));
+    if (ImGui::BeginChild("##game", ImVec2(ws.x - listW - 1, bodyH - 1), ImGuiChildFlags_AlwaysUseWindowPadding)) {
+        drawUpdates(ui);
+        if (ui.selected >= 0 && ui.selected < int(ui.data.games.size())) {
+            drawGame(ui);
+        } else {
+            {
+                TitleFont heavy(24.0f);
+                ImGui::TextUnformatted("Add a game to start");
+            }
+            wrapped(kit::kMuted, "\"Steam games\" lists what Steam has installed on this PC. \"Add a game\" lets you choose a game's program yourself: the one that draws the "
+                                 "game, which for many games is a few folders below the one in the game's top folder. PushFPS Native finds it when you pick the starter.");
+        }
+    }
     ImGui::EndChild();
+    ImGui::PopStyleVar();
+
+    // ---- The strip at the foot.
+    {
+        const float y = w0.y + ws.y - footH;
+        dl->AddLine(ImVec2(w0.x, y), ImVec2(w0.x + ws.x, y), col(kLine), 1.0f);
+        SmallFont lesser;
+        const float ty = y + (footH - ImGui::GetTextLineHeight()) * 0.5f;
+        dl->AddText(ImVec2(w0.x + pad, ty), col(kit::kMuted), "Settings are saved at once; a game that is running takes them within a second or two.");
+        const char* right = "Ctrl+Shift+N opens the menu in a game";
+        const float rw = ImGui::CalcTextSize(right).x;
+        if (ws.x > px(900)) dl->AddText(ImVec2(w0.x + ws.x - pad - rw, ty), col(kit::kMuted), right);
+    }
     ImGui::End();
 
+    // ---- The three sheets: the safety notice, Steam's games, about.
+    const float u = kit::unit();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(22), px(20)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(px(8), px(10)));
     if (!ui.data.accepted) ImGui::OpenPopup("Before you start");
-    ImGui::SetNextWindowSize(ImVec2(620 * ImGui::GetStyle().FontScaleDpi, 0));
-    if (ImGui::BeginPopupModal("Before you start", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
-        ImGui::TextColored(kWarn, "Single-player games without anti-cheat only");
-        ImGui::Spacing();
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(640 * u, 0));
+    if (ImGui::BeginPopupModal("Before you start", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar)) {
+        {
+            TitleFont heavy(22.0f);
+            ImGui::TextColored(kWarn, "Single-player games without anti-cheat only");
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, kTextSoft);
         ImGui::TextWrapped("%s", kSafety);
-        ImGui::Spacing();
-        ImGui::Checkbox("I understand, and I will use it only in single-player games without anti-cheat", &ui.safetyAck);
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, px(2)));
+        toggle("##ack", &ui.safetyAck);
+        ImGui::SameLine(0, px(12));
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted("I understand, and I will use it only in single-player games without anti-cheat");
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(0, px(2)));
         if (!ui.safetyAck) ImGui::BeginDisabled();
         if (primary("Continue")) { ui.data.accepted = true; saveData(ui.data); ImGui::CloseCurrentPopup(); }
         if (!ui.safetyAck) ImGui::EndDisabled();
         ImGui::EndPopup();
     }
     if (ui.steamOpen) { ImGui::OpenPopup("Steam games on this PC"); ui.steamOpen = false; }
-    ImGui::SetNextWindowSize(ImVec2(520 * ImGui::GetStyle().FontScaleDpi, 560 * ImGui::GetStyle().FontScaleDpi), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Steam games on this PC", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
-        wrapped(kMuted, "Read from Steam's own files on this PC. Choose a game: its own program is added to your list (for a game that is started by a small starter, the program it starts).");
-        wrapped(kMuted, "Only single-player games without anti-cheat: PushFPS Native checks each one before it installs.");
-        ImGui::Separator();
-        ImGui::BeginChild("steamlist", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() - 6));
-        if (ui.steam.empty()) wrapped(kMuted, "No Steam games were found. Use \"Add a game\" and choose the game's program yourself.");
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(560 * u, 600 * u), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Steam games on this PC", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar)) {
+        {
+            TitleFont heavy(22.0f);
+            ImGui::TextUnformatted("Steam games on this PC");
+        }
+        wrapped(kit::kMuted, "Read from Steam's own files on this PC. Choose a game: its own program is added to your list (for a game that is started by a small "
+                             "starter, the program it starts). PushFPS Native checks each one before it installs: single-player games without anti-cheat only.");
         std::wstring chosen;
-        for (size_t k = 0; k < ui.steam.size(); ++k) {
-            ImGui::PushID(int(k));
-            if (ImGui::Selectable(paths::narrow(ui.steam[k].name).c_str())) chosen = ui.steam[k].folder;
-            ImGui::PopID();
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        if (ImGui::BeginChild("steamlist", ImVec2(0, -ImGui::GetFrameHeight() - px(14)), ImGuiChildFlags_Borders)) {
+            if (ui.steam.empty()) {
+                ImGui::SetCursorPos(ImVec2(px(14), px(12)));
+                wrapped(kit::kMuted, "No Steam games were found. Use \"Add a game\" and choose the game's program yourself.");
+            }
+            const float rowW = ImGui::GetContentRegionAvail().x, rowH = px(38);
+            for (size_t k = 0; k < ui.steam.size(); ++k) {
+                ImGui::PushID(int(k));
+                const ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + rowW, p.y + rowH);
+                if (ImGui::InvisibleButton("##steam", ImVec2(rowW, rowH))) chosen = ui.steam[k].folder;
+                const bool hovered = ImGui::IsItemHovered();
+                ImDrawList* gl = ImGui::GetWindowDrawList();
+                if (hovered) gl->AddRectFilled(p, q, col(kPanelHover));
+                focusRing(p, q, 0);
+                const std::string name = paths::narrow(ui.steam[k].name);
+                gl->PushClipRect(p, ImVec2(q.x - px(10), q.y), true);
+                gl->AddText(ImVec2(p.x + px(14), p.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f), col(hovered ? kText : kTextSoft), name.c_str());
+                gl->PopClipRect();
+                ImGui::PopID();
+            }
         }
         ImGui::EndChild();
-        if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+        ImGui::PopStyleVar(2);
+        if (button("Close")) ImGui::CloseCurrentPopup();
         if (!chosen.empty()) {
             // The game's program: what Steam starts for it, or the person's choice in the game's folder.
             const std::vector<std::wstring> programs = programsOf(chosen);
@@ -1241,24 +1600,29 @@ void frame(Ui& ui) {
         ImGui::EndPopup();
     }
     if (ui.aboutOpen) { ImGui::OpenPopup("About PushFPS Native"); ui.aboutOpen = false; }
-    ImGui::SetNextWindowSize(ImVec2(620 * ImGui::GetStyle().FontScaleDpi, 0));
-    if (ImGui::BeginPopupModal("About PushFPS Native", nullptr, ImGuiWindowFlags_NoResize)) {
-        ImGui::Text("PushFPS Native %s by DosukaSOL", PFN_VERSION_STRING);
-        wrapped(kMuted, "Frame generation, Native HDR, sharpening, recording and a live in-game menu for single-player PC games on "
-                        "Direct3D 8 to 12, OpenGL and Vulkan. Part of the PushFPS family.");
-        ImGui::Spacing();
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(640 * u, 0));
+    if (ImGui::BeginPopupModal("About PushFPS Native", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar)) {
+        {
+            TitleFont heavy(22.0f);
+            ImGui::Text("PushFPS Native %s", PFN_VERSION_STRING);
+        }
+        wrapped(kit::kMuted, "By DosukaSOL. Frame generation, AI picture enhancement, Native HDR, sharpening, recording and a live in-game menu for single-player PC "
+                             "games on Direct3D 8 to 12, OpenGL and Vulkan. Part of the PushFPS family.");
+        ImGui::PushStyleColor(ImGuiCol_Text, kTextSoft);
         ImGui::TextWrapped("%s", kSafety);
-        ImGui::Spacing();
-        wrapped(kMuted, "Free software under the GNU General Public License 3.0. Uses Dear ImGui (MIT), MinHook (BSD 2-clause), d3d8to9 (BSD 2-clause) and "
-                        "the Vulkan headers (Apache 2.0). No account, no analytics: the only thing the app ever asks the internet is GitHub, for its own "
-                        "update (once a day, which you can turn off); games never go online through PushFPS Native.");
-        if (ImGui::Button("Source code")) openUrl(kRepository);
-        ImGui::SameLine();
-        if (ImGui::Button("Website")) openUrl(kWebsite);
-        ImGui::SameLine();
-        if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+        ImGui::PopStyleColor();
+        wrapped(kit::kMuted, "Free software under the GNU General Public License 3.0. Uses Dear ImGui (MIT), MinHook (BSD 2-clause), d3d8to9 (BSD 2-clause) and "
+                             "the Vulkan headers (Apache 2.0). No account, no analytics: the only thing the app ever asks the internet is GitHub, for its own "
+                             "update (once a day, which you can turn off); games never go online through PushFPS Native.");
+        if (button("Source code")) openUrl(kRepository);
+        ImGui::SameLine(0, px(8));
+        if (button("Website")) openUrl(kWebsite);
+        ImGui::SameLine(0, px(8));
+        if (button("Close", Button::Quiet)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
+    ImGui::PopStyleVar(2);
 }
 
 }  // namespace
@@ -1279,11 +1643,81 @@ void rememberPushFpsFolder() {
     paths::writeFileAtomically(note, wanted);
 }
 
+// The build photographs the app's window (test mode only: PUSHFPS_NATIVE_TEST_DIR names the folder the
+// picture goes to): --shot [--size WxH] [--fold <bits>] [--select <n>] [--sheet safety|steam|about] [--banner]
+// <game's program> ... The games given are the list; nothing is read from or written to the app's own list.
+struct Shot {
+    bool on = false, banner = false;
+    int w = 1280, h = 800, fold = -1, selected = 0;
+    std::wstring folder, sheet;
+    std::vector<std::wstring> games;
+};
+
+Shot shotFrom(int argc, wchar_t** argv) {
+    Shot t;
+    if (!argv || argc < 2 || std::wstring(argv[1]) != L"--shot") return t;
+    wchar_t dir[1024] = {};
+    const DWORD n = GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_DIR", dir, 1024);
+    if (n == 0 || n >= 1024) return t;
+    t.on = true;
+    t.folder = dir;
+    for (int i = 2; i < argc; ++i) {
+        const std::wstring a = argv[i];
+        if (a == L"--size" && i + 1 < argc) {
+            const std::wstring v = argv[++i];
+            const size_t x = v.find(L'x');
+            if (x != std::wstring::npos) {
+                t.w = std::clamp(_wtoi(v.substr(0, x).c_str()), 640, 3840);
+                t.h = std::clamp(_wtoi(v.substr(x + 1).c_str()), 480, 2160);
+            }
+        } else if (a == L"--fold" && i + 1 < argc) {
+            t.fold = _wtoi(argv[++i]) & 0x3FF;
+        } else if (a == L"--select" && i + 1 < argc) {
+            t.selected = _wtoi(argv[++i]);
+        } else if (a == L"--sheet" && i + 1 < argc) {
+            t.sheet = argv[++i];
+        } else if (a == L"--banner") {
+            t.banner = true;
+        } else if (!a.empty() && a[0] != L'-') {
+            t.games.push_back(a);
+        }
+    }
+    return t;
+}
+
+// The window's picture as the test mode's other pictures are written: screen_1_<w>x<h>_fmt28.raw.
+bool writeShot(const Shot& t) {
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> back, copy;
+    if (FAILED(g_swap->GetBuffer(0, IID_PPV_ARGS(&back)))) return false;
+    D3D11_TEXTURE2D_DESC d{};
+    back->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    d.MiscFlags = 0;
+    if (FAILED(g_device->CreateTexture2D(&d, nullptr, &copy))) return false;
+    g_ctx->CopyResource(copy.Get(), back.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(g_ctx->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    std::string bytes(size_t(d.Width) * d.Height * 4, '\0');
+    for (UINT y = 0; y < d.Height; ++y) std::memcpy(&bytes[size_t(y) * d.Width * 4], static_cast<const char*>(m.pData) + size_t(y) * m.RowPitch, size_t(d.Width) * 4);
+    g_ctx->Unmap(copy.Get(), 0);
+    SHCreateDirectoryExW(nullptr, t.folder.c_str(), nullptr);
+    const std::wstring name = t.folder + L"\\screen_1_" + std::to_wstring(d.Width) + L"x" + std::to_wstring(d.Height) + L"_fmt28.raw";
+    HANDLE f = CreateFileW(name.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD done = 0;
+    const bool ok = WriteFile(f, bytes.data(), DWORD(bytes.size()), &done, nullptr) && done == bytes.size();
+    CloseHandle(f);
+    return ok;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     rememberPushFpsFolder();
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (argv && argc >= 2 && argv[1][0] == L'-') {
+    const Shot shot = shotFrom(argc, argv);
+    if (!shot.on && argv && argc >= 2 && argv[1][0] == L'-') {
         const int code = commandLine(argc, argv);
         LocalFree(argv);
         return code;
@@ -1300,12 +1734,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wc.lpszClassName = L"PushFPSNativeApp";
     RegisterClassExW(&wc);
-    const float scale = ImGui_ImplWin32_GetDpiScaleForMonitor(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY));
-    HWND hwnd = CreateWindowW(wc.lpszClassName, L"PushFPS Native", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, int(1040 * scale), int(700 * scale), nullptr,
-                              nullptr, instance, nullptr);
+    const float scale = shot.on ? 1.0f : ImGui_ImplWin32_GetDpiScaleForMonitor(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY));
+    HWND hwnd = shot.on ? CreateWindowW(wc.lpszClassName, L"PushFPS Native", WS_POPUP, 0, 0, shot.w, shot.h, nullptr, nullptr, instance, nullptr)
+                        : CreateWindowW(wc.lpszClassName, L"PushFPS Native", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, int(1180 * scale), int(780 * scale),
+                                        nullptr, nullptr, instance, nullptr);
     DXGI_SWAP_CHAIN_DESC sd{};
     sd.BufferCount = 2;
     sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    if (shot.on) {
+        // The picture has the size asked for, whatever Windows made of a window larger than the screen.
+        sd.BufferDesc.Width = UINT(shot.w);
+        sd.BufferDesc.Height = UINT(shot.h);
+    }
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sd.OutputWindow = hwnd;
     sd.SampleDesc.Count = 1;
@@ -1316,7 +1756,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (FAILED(hr)) hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &sd, &g_swap, &g_device, &level, &g_ctx);
     if (FAILED(hr)) { MessageBoxW(nullptr, L"Direct3D 11 is needed.", L"PushFPS Native", MB_ICONERROR); return 1; }
     makeRtv();
-    ShowWindow(hwnd, show);
+    ShowWindow(hwnd, shot.on ? SW_SHOWNOACTIVATE : show);
     UpdateWindow(hwnd);
 
     ImGui::CreateContext();
@@ -1325,18 +1765,34 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     wchar_t windows[MAX_PATH] = {};
     GetWindowsDirectoryW(windows, MAX_PATH);
     const std::string font = paths::narrow(std::wstring(windows) + L"\\Fonts\\segoeui.ttf");
-    if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES) io.Fonts->AddFontFromFileTTF(font.c_str(), 17.0f);
+    if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        io.Fonts->AddFontFromFileTTF(font.c_str(), 17.0f);
+        // The titles' heavier face, when Windows has it (the second font: src/ui/Kit.h).
+        const std::string heavy = paths::narrow(std::wstring(windows) + L"\\Fonts\\seguisb.ttf");
+        if (GetFileAttributesA(heavy.c_str()) != INVALID_FILE_ATTRIBUTES) io.Fonts->AddFontFromFileTTF(heavy.c_str(), 17.0f);
+    }
     style(scale);
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_device.Get(), g_ctx.Get());
 
     Ui ui;
     ui.hwnd = hwnd;
-    ui.data = loadData();
+    if (shot.on) {
+        ui.data.accepted = shot.sheet != L"safety";
+        ui.data.games = shot.games;
+        if (shot.fold >= 0) ui.data.folded = shot.fold;
+        ui.installDismissed = !shot.banner;
+        if (shot.sheet == L"steam") { ui.steam = steamGames(); ui.steamOpen = true; }
+        ui.aboutOpen = shot.sheet == L"about";
+    } else {
+        ui.data = loadData();
+    }
     claimSettings(ui.data.games);
     // An installed app: what the update before left is removed, the games get this version's DLL (only
     // ever newer), and it looks for an update once a day.
-    if (runningInstalled() && !managedByPushFps()) {
+    if (shot.on) {
+        // The photograph changes nothing on the PC and asks the internet nothing.
+    } else if (runningInstalled() && !managedByPushFps()) {
         cleanUpAfterUpdate();
         int refreshed = 0;
         for (const auto& g : ui.data.games) refreshed += refresh(g, dll64(), dll86(), PFN_VERSION_STRING) ? 1 : 0;
@@ -1348,15 +1804,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         if (waiting > 0)
             ui.message += (ui.message.empty() ? L"" : L" ") + std::to_wstring(waiting) + (waiting == 1 ? L" game needs" : L" games need") +
-                          L" your word before PushFPS Native works there (again): select the game, tick the box and press Update.";
+                          L" your word before PushFPS Native works there (again): select the game, give your word under \"This game\" and press Update.";
         if (checkDue()) ui.updater.check();
     } else {
         // A copy that leaves the games' files to another (PushFPS's own, or one that is not installed) still
         // finishes or undoes a change to a game's folder that was interrupted.
         for (const auto& g : ui.data.games) settleInterrupted(g);
     }
-    if (!ui.data.games.empty()) ui.select(0);
+    if (!ui.data.games.empty()) ui.select(shot.on ? std::clamp(shot.selected, 0, int(ui.data.games.size()) - 1) : 0);
     bool running = true;
+    int frames = 0;
     while (running) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -1365,6 +1822,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             if (msg.message == WM_QUIT) running = false;
         }
         if (!running) break;
+        if (shot.on) g_resizeW = g_resizeH = 0;
         if (g_resizeW && g_resizeH) {
             g_rtv.Reset();
             g_swap->ResizeBuffers(0, g_resizeW, g_resizeH, DXGI_FORMAT_UNKNOWN, 0);
@@ -1373,6 +1831,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
+        if (shot.on) {
+            io.DisplaySize = ImVec2(float(shot.w), float(shot.h));
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);    // the build machine's pointer is not part of the picture
+        }
         ImGui::NewFrame();
         frame(ui);
         ImGui::Render();
@@ -1381,6 +1843,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
         g_ctx->ClearRenderTargetView(rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        if (shot.on && ++frames == 8) {
+            // A few frames in, so that every sheet has its size and its place.
+            const bool ok = writeShot(shot);
+            ImGui_ImplDX11_Shutdown();
+            ImGui_ImplWin32_Shutdown();
+            ImGui::DestroyContext();
+            return ok ? 0 : 1;
+        }
         g_swap->Present(1, 0);
         if (ui.updater.restartWanted()) {
             // The update is in place: the new app starts, this one closes.

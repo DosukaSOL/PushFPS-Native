@@ -6,6 +6,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 tools=${LLVM_MINGW:-/home/claude/tools/llvm-mingw/bin}
 archs=${ARCHS:-"x86_64 i686"}
+# llvm-mingw's headers do not turn `small` into `char` as Microsoft's do: look for those names first.
+python3 "$here/scripts/check_windows_names.py" "$here"
 srcs=(src/core/Log.cpp src/core/Paths.cpp src/core/SteamLookup.cpp src/proxy/Proxy.cpp src/hooks/Hooks.cpp src/engine/Engine.cpp src/engine/FgPipeline.cpp
       src/engine/PresentPass.cpp src/engine/Overlay.cpp src/engine/Ui.cpp src/engine/Input.cpp src/engine/Store.cpp src/engine/TestDump.cpp
       src/swapchain/SwapChainProxy.cpp src/swapchain/GameSide11.cpp src/swapchain/GameSide12.cpp src/enhance/NgxRuntime.cpp src/enhance/Enhancer.cpp

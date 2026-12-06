@@ -233,9 +233,9 @@ void describe(const Scan& s, const GameFolder& folder, bool playsOffline, bool s
 
 std::wstring wordStillNeeded(const Scan& s) {
     const std::string needs = s.needs();
-    if (needs == "offline") return L" It stays off in this game until you have said that you play it offline: tick the box and press Install.";
+    if (needs == "offline") return L" It stays off in this game until you have said that you play it offline: switch that on under \"This game\" and press Install.";
     if (needs == "single-player")
-        return L" It stays off in this game until you have said that it is a single-player game without anti-cheat: tick the box and press Install.";
+        return L" It stays off in this game until you have said that it is a single-player game without anti-cheat: switch that on under \"This game\" and press Install.";
     return {};
 }
 
@@ -507,7 +507,7 @@ Result install(const std::wstring& exe, const std::wstring& dll64, const std::ws
         }
         message = L"Not installed yet: " + paths::widen(s.classReason) +
                   L". PushFPS Native only goes into single-player games without anti-cheat, and what nobody could check is not taken for one. "
-                  L"If this is a single-player game without anti-cheat and you play it offline, say so (the box in the app, or --confirm-single-player).";
+                  L"If this is a single-player game without anti-cheat and you play it offline, say so (the switch under \"This game\" in the app, or --confirm-single-player).";
         return Result::NeedsWord;
     }
     install::Request q;

@@ -129,9 +129,9 @@ int main() {
         // Colour above 100 %: small changes get what was asked, and what is added never passes a quarter
         // of the pixel's brightness per 100 % asked.
         const Rgb base{0.4f, 0.4f, 0.4f};
-        const Rgb small{0.004f, -0.002f, -0.002f}, large{0.5f, -0.25f, -0.25f};
-        const Rgb s2 = colorDelta(base, small, 2.0f), l2 = colorDelta(base, large, 2.0f);
-        const float sGain = (s2.r - luma(s2)) / (small.r - luma(small));
+        const Rgb lesser{0.004f, -0.002f, -0.002f}, large{0.5f, -0.25f, -0.25f};
+        const Rgb s2 = colorDelta(base, lesser, 2.0f), l2 = colorDelta(base, large, 2.0f);
+        const float sGain = (s2.r - luma(s2)) / (lesser.r - luma(lesser));
         check(sGain > 1.9f && sGain <= 2.0f, "a small colour change at 200 % is nearly doubled");
         const float added = std::abs((l2.r - luma(l2)) - (large.r - luma(large)));
         check(added <= kColorKnee * luma(base) + 1e-6f, "a large one adds at most a quarter of the pixel's brightness");

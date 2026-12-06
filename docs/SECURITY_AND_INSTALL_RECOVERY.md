@@ -37,7 +37,7 @@ says so: every version before 1.2 installed without a record.
 1. **Look, change nothing.** The folder's true path (links on the way followed), whether it is a place
    PushFPS Native writes to at all, what is under the library's name now, the anti-cheat and Steam checks,
    the architecture. `--check --json` shows the result, and its `plan` lists every change an installation
-   would make, before anything is changed. Keeping another mod needs your word (the box in the app,
+   would make, before anything is changed. Keeping another mod needs your word (the switch under "This game" in the app,
    `--keep-other` on the command line).
 2. **One copy of the app at a time** for this folder (a lock named after the folder).
 3. **Anything half-done comes first**: a journal from an earlier change is finished or undone (below).

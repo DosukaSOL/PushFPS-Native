@@ -1095,10 +1095,14 @@ jobs:
           Logged "  switch off  .*TestGame11\.exe  -> 0  Switched off for this game" "a switch off that worked"
           Logged "  switch on  .*TestGame11\.exe  -> 0  Switched on for this game" "a switch on that worked"
           Logged "  switch off  .*TestGame11\.exe  -> 1  The settings of this game could not be written" "a switch off that failed"
-          Logged "could not be made sense of: it was kept as TestGame11\.exe\.ini\.damaged" "a damaged settings file that was kept"
+          # (This game is the second one called TestGame11.exe on the build machine, so its files carry its own eight digits.)
+          Logged "could not be made sense of: it was kept as TestGame11\.exe(\.[0-9a-f]{8})?\.ini\.damaged" "a damaged settings file that was kept"
           Logged "  repair  .*TestGame11\.exe  -> 0  .*are as the app wrote them" "a repair with nothing to repair"
           Logged "  repair  .*TestGame11\.exe  -> 0  Repaired:" "a repair that repaired"
           Logged "  remove  .*TestGame11\.exe  -> 0  " "a removal"
+          # No line of the app's log holds the Windows user's own folder: it is written as %USERPROFILE%.
+          Logged "\(%USERPROFILE%\\AppData\\Local\\PushFPS Native\\games\\" "the settings file's place without the user's name"
+          if (Select-String -Path $appLog -SimpleMatch $env:USERPROFILE -Quiet) { throw "the app's log holds the Windows user's folder" }
 
           Remove-Item "$ini.damaged" -ErrorAction SilentlyContinue
           exit 0
@@ -1533,6 +1537,57 @@ jobs:
           }
           Get-ChildItem screenshots
 
+      - name: Screenshots of the app
+        shell: pwsh
+        run: |
+          . .\tests\ci\Native.ps1
+          # A few games as a person has them: one PushFPS Native is in, some it is not in, one with an
+          # anti-cheat beside it (never installed to), each in a folder of its own.
+          $root = "$env:RUNNER_TEMP\appshot"
+          Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+          $games = @(
+            @{ folder = "Meadow Keep"; exe = "MeadowKeep.exe"; from = "TestGame11.exe" },
+            @{ folder = "Harbor Lights"; exe = "HarborLights.exe"; from = "TestGame12.exe" },
+            @{ folder = "Old Quarry"; exe = "OldQuarry.exe"; from = "TestGame9.exe" },
+            @{ folder = "Tin Rocket"; exe = "TinRocket.exe"; from = "TestGameVk.exe" },
+            @{ folder = "Arena Nine"; exe = "ArenaNine.exe"; from = "TestGame11.exe" }
+          )
+          $list = @()
+          foreach ($g in $games) {
+            New-Item -ItemType Directory -Force "$root\$($g.folder)" | Out-Null
+            Copy-Item "$env:TESTS\$($g.from)" "$root\$($g.folder)\$($g.exe)"
+            $list += "`"$root\$($g.folder)\$($g.exe)`""
+          }
+          New-Item -ItemType Directory -Force "$root\Arena Nine\EasyAntiCheat" | Out-Null
+          Install-Native "$root\Meadow Keep\MeadowKeep.exe"
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(0, 0)
+          # fold: a bit for each of a game's cards that is folded (1023: all of them).
+          $shots = @(
+            @{ name = "app-game"; more = @() },
+            @{ name = "app-folded"; more = @("--fold", "1023") },
+            @{ name = "app-recording"; more = @("--fold", "991") },
+            @{ name = "app-not-installed"; more = @("--select", "1") },
+            @{ name = "app-blocked"; more = @("--select", "4") },
+            @{ name = "app-banner"; more = @("--banner", "--fold", "1020") },
+            @{ name = "app-safety"; more = @("--sheet", "safety") },
+            @{ name = "app-about"; more = @("--sheet", "about") },
+            @{ name = "app-wide"; more = @("--size", "1920x1080") },
+            @{ name = "app-narrow"; more = @("--size", "960x640") }
+          )
+          foreach ($shot in $shots) {
+            $dir = "$env:RUNNER_TEMP\shot-$($shot.name)"
+            $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+            $code = Invoke-NativeApp (@("--shot") + $shot.more + $list)
+            if ($code -ne 0) { throw "the app's picture $($shot.name): exit code $code" }
+            python scripts/raw_to_png.py $dir "screenshots" $shot.name
+            if (-not (Test-Path "screenshots\$($shot.name)-1.png")) { throw "no picture of $($shot.name)" }
+          }
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
+          $null = Invoke-NativeApp @("--remove", "`"$root\Meadow Keep\MeadowKeep.exe`"")
+          Get-ChildItem screenshots
+          exit 0
+
       - name: Package
         shell: pwsh
         run: |
@@ -1675,6 +1730,8 @@ jobs:
           git diff --exit-code -- src/proxy
       - name: Shader constants match the reference
         run: python3 scripts/check_shader_constants.py
+      - name: No name that <windows.h> turns into something else (near, far, small)
+        run: python3 scripts/check_windows_names.py
 
   signing-key:
     # Says whether the secret UPDATE_SIGNING_KEY is set and is the key whose public half is in the app (by its
