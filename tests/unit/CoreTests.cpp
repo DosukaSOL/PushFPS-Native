@@ -5,6 +5,8 @@
 #include "../../src/core/DepthChooser.h"
 #include "../../src/core/Pacing.h"
 #include "../../src/core/Settings.h"
+#include "../../src/record/AudioTimeline.h"
+#include "../../src/record/RecordPlan.h"
 
 #include <cmath>
 #include <cstdio>
@@ -45,7 +47,8 @@ int main() {
               "out-of-range values are brought into range, and words where numbers belong keep the default");
     }
     {
-        const Settings r = settings_file::parse(std::string("\0\xff\xfe garbage\n=\n==\n[x]\nFrameGeneration\nFrameGeneration=2", 60));
+        static const char kBroken[] = "\0\xff\xfe garbage\n=\n==\n[x]\nFrameGeneration\nFrameGeneration=2";
+        const Settings r = settings_file::parse(std::string(kBroken, sizeof kBroken - 1));
         check(r.fgMultiplier == 2, "broken lines are skipped");
         const Settings d = settings_file::parse("");
         check(d.fgMultiplier == 1 && !d.hdr && d.enabled, "an empty file gives the defaults: frame generation and HDR off");
@@ -156,6 +159,64 @@ int main() {
         none.bind(shadow, false);
         for (int k = 0; k < 10; ++k) none.draw();
         check(none.endFrame() == 0 && !none.atPresent(), "depth: no buffer of the back buffer's size, no depth");
+    }
+    {
+        pfn::Settings r;
+        r.recordFolder = "D:\\Clips\\Ünïcode";
+        r.recordSize = 1440;
+        r.recordTall = true;
+        r.recordFps = 120;
+        r.replay = true;
+        r.replaySeconds = 90;
+        r.compareLayout = 3;
+        r.compareSeconds = 0;
+        r.comparePicture = 2;
+        const pfn::Settings back = pfn::settings_file::parse(pfn::settings_file::write(r));
+        check(back.recordFolder == r.recordFolder && back.recordSize == 1440 && back.recordTall && back.recordFps == 120 && back.replay && back.replaySeconds == 90 &&
+                  back.compareLayout == 3 && back.compareSeconds == 0 && back.comparePicture == 2,
+              "recording settings survive the file");
+        const pfn::Settings odd = pfn::settings_file::parse("RecordSize=1234\nRecordFPS=75\nCompareSeconds=5\nInstantReplaySeconds=99999\nRecordFolder=a\tb\n");
+        check(odd.recordSize == 1080 && odd.recordFps == 120 && odd.compareSeconds == 10 && odd.replaySeconds == 600 && odd.recordFolder.find('\t') == std::string::npos,
+              "recording settings out of range are brought into range");
+    }
+    {
+        // Sound packets on the recording's clock: jitter laid end to end, a gap filled with silence,
+        // an overlap dropped, and every frame handed out once.
+        pfn::rec::AudioTimeline a;
+        a.start(1000000);
+        std::vector<int16_t> pk(480 * 2, 7), out;
+        a.push(1000000, pk.data(), 480);                     // 0 .. 10 ms
+        a.push(1000000 + 100000 + 3000, pk.data(), 480);     // 10.3 ms: jitter, laid at 10 ms
+        a.push(1000000 + 500000, pk.data(), 480);            // 50 ms: a gap of 30 ms before it
+        a.push(1000000 + 520000, pk.data(), 480);            // 52 ms: overlaps by 8 ms, laid at 60 ms (jitter)
+        const int64_t first = a.take(1000000 + 1000000, out);  // up to 100 ms
+        bool ok = first == 0 && out.size() == 4800u * 2;
+        size_t loud = 0;
+        for (size_t f = 0; f < out.size() / 2; ++f) loud += out[f * 2] != 0;
+        ok = ok && loud == 480 * 4 && out[959 * 2] == 7 && out[960 * 2] == 0 && out[2400 * 2] == 7 && out[3359 * 2] == 7 && out[3360 * 2] == 0;
+        check(ok, "audio: jitter laid end to end, a gap filled with silence, frames handed out once (" + std::to_string(loud) + " loud)");
+        a.push(1000000 + 500000, pk.data(), 480);            // 50 ms, long handed out: dropped
+        a.take(1000000 + 1200000, out);
+        size_t loud2 = 0;
+        for (size_t f = 0; f < out.size() / 2; ++f) loud2 += out[f * 2] != 0;
+        check(loud2 == 0 && a.position() == 5760, "audio: a packet for time already handed out is dropped");
+    }
+    {
+        using namespace pfn::rec;
+        const Size s = outputSize(3840, 2160, 1080, false), t = outputSize(2560, 1440, 0, true), own = outputSize(1281, 721, 0, false);
+        check(s.w == 1920 && s.h == 1080 && t.w == 1080 && t.h == 1920 && own.w == 1280 && own.h == 720, "recording sizes: short side, 9:16, even, never enlarged");
+        const CompareGeometry sbs = compareGeometry(1920, 1080, kSideBySide, 0, 0, 3), v = compareGeometry(1920, 1080, kVertical, 0, 0, 3);
+        check(sbs.out.w == 1920 && sbs.out.h == 1080 && sbs.madeDst.x == 960 && sbs.originalDst.w == 960 && v.out.w == 1080 && v.out.h == 1920 &&
+                  std::fabs(v.originalSrc.w - 1215) < 1 && v.madeDst.y == 960,
+              "comparison layouts: side by side halves, vertical 9:8 crops of the middle");
+        check(revealPosition(0.5, 3) == 0 && revealPosition(3.0, 3) == 1.0 && revealPosition(5.0, 3) == 1.0 && revealPosition(6.0, 3) == 0.0 &&
+                  revealPosition(2.55, 3) > 0.4 && revealPosition(2.55, 3) < 0.6,
+              "reveal: holds, sweeps with ease, holds, sweeps back");
+        check(fileName("comparison", 2026, 12, 6, 9, 5, 3, "My:Game?") == "PushFPS Native 2026-12-06 09-05-03 My_Game_ comparison.mp4", "recording file names");
+        check(markerTime(3725.26) == "1:02:05.3", "marker times");
+        check(replayPieces({10, 10, 10, 4}, 30) == 4 && replayPieces({10, 10, 10, 10}, 30) == 3 && replayPieces({5}, 60) == 1 && replayKeep(60, 10) == 7,
+              "instant replay: the newest pieces that hold the length asked for");
+        check(autoMbps(1920, 1080, 60, false) == 37 && autoMbps(3840, 2160, 120, false) == 160 && autoMbps(1280, 720, 30, false) == 10, "recording bit rate rule");
     }
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

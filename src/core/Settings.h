@@ -47,11 +47,40 @@ struct Settings {
     bool menuCtrl = true;
     bool menuShift = true;
     bool menuAlt = false;
+    // Recording (videos go to recordFolder, or Videos\PushFPS Native when it is empty)
+    std::string recordFolder;     // UTF-8; set by the app's folder picker
+    int recordSize = 1080;        // 0 the game's own, else the short side: 2160, 1440, 1080, 720
+    bool recordTall = false;      // 9:16 (TikTok, Shorts, Reels)
+    bool recordFill = true;       // tall: fill the picture (cut at the sides) instead of fitting it whole
+    int recordQuality = 1;        // 0 best, 1 high, 2 smaller files
+    int recordFps = 60;           // frames a second in the file: 30, 60, 120, or 0 every frame shown
+    bool recordHevc = false;      // HEVC (smaller files where the graphics card encodes it) instead of H.264
+    bool recordGameSound = true;  // the game's own sound (Windows 10 2004 or newer)
+    bool recordMic = false;       // the microphone, as a second sound track
+    bool replay = false;          // instant replay: the last replaySeconds always kept, saved with a key
+    int replaySeconds = 60;
+    int compareLayout = 0;        // comparison clips: 0 split, 1 side by side, 2 vertical (9:16), 3 reveal
+    int compareSeconds = 30;      // 10..120, 0 until stopped
+    int compareHeight = 0;        // split and reveal: 0 automatic (at most 1440 high), 1080, 1440, 2160
+    int comparePicture = 1;       // 0 standard, 1 high, 2 near lossless
+    float compareRevealEvery = 3.0f;
     // For this session only (never written to the file): the split view of the menu's picture tabs.
     bool compare = false;
 
     void clamp() {
         fgMultiplier = std::clamp(fgMultiplier, 1, 4);
+        if (recordFolder.size() > 1024) recordFolder.clear();
+        for (char& c : recordFolder)
+            if (static_cast<unsigned char>(c) < 32) c = '_';
+        recordSize = recordSize <= 0 ? 0 : recordSize >= 2160 ? 2160 : recordSize >= 1440 ? 1440 : recordSize >= 1080 ? 1080 : 720;
+        recordQuality = std::clamp(recordQuality, 0, 2);
+        recordFps = recordFps <= 0 ? 0 : recordFps <= 30 ? 30 : recordFps <= 60 ? 60 : 120;
+        replaySeconds = std::clamp(replaySeconds, 10, 600);
+        compareLayout = std::clamp(compareLayout, 0, 3);
+        compareSeconds = compareSeconds <= 0 ? 0 : std::clamp(compareSeconds, 10, 120);
+        compareHeight = compareHeight <= 0 ? 0 : compareHeight >= 2160 ? 2160 : compareHeight >= 1440 ? 1440 : 1080;
+        comparePicture = std::clamp(comparePicture, 0, 2);
+        compareRevealEvery = std::clamp(compareRevealEvery, 1.0f, 30.0f);
         pacing = std::clamp(pacing, 0, 1);
         fgMode = std::clamp(fgMode, 0, 1);
         fgTarget = fgTarget <= 0 ? 0 : std::clamp(fgTarget, 30, 500);
@@ -153,6 +182,22 @@ inline Settings parse(const std::string& text) {
         else if (k == "MenuCtrl") s.menuCtrl = toBool(v, s.menuCtrl);
         else if (k == "MenuShift") s.menuShift = toBool(v, s.menuShift);
         else if (k == "MenuAlt") s.menuAlt = toBool(v, s.menuAlt);
+        else if (k == "RecordFolder") s.recordFolder = v;
+        else if (k == "RecordSize" && toInt(v, i)) s.recordSize = i;
+        else if (k == "RecordTall") s.recordTall = toBool(v, s.recordTall);
+        else if (k == "RecordFill") s.recordFill = toBool(v, s.recordFill);
+        else if (k == "RecordQuality" && toInt(v, i)) s.recordQuality = i;
+        else if (k == "RecordFPS" && toInt(v, i)) s.recordFps = i;
+        else if (k == "RecordHEVC") s.recordHevc = toBool(v, s.recordHevc);
+        else if (k == "RecordGameSound") s.recordGameSound = toBool(v, s.recordGameSound);
+        else if (k == "RecordMicrophone") s.recordMic = toBool(v, s.recordMic);
+        else if (k == "InstantReplay") s.replay = toBool(v, s.replay);
+        else if (k == "InstantReplaySeconds" && toInt(v, i)) s.replaySeconds = i;
+        else if (k == "CompareLayout" && toInt(v, i)) s.compareLayout = i;
+        else if (k == "CompareSeconds" && toInt(v, i)) s.compareSeconds = i;
+        else if (k == "CompareHeight" && toInt(v, i)) s.compareHeight = i;
+        else if (k == "ComparePicture" && toInt(v, i)) s.comparePicture = i;
+        else if (k == "CompareRevealEvery" && toFloat(v, f)) s.compareRevealEvery = f;
     }
     s.clamp();
     return s;
@@ -161,7 +206,7 @@ inline Settings parse(const std::string& text) {
 inline std::string write(const Settings& in) {
     Settings s = in;
     s.clamp();
-    char buf[2048];
+    char buf[4096];
     std::snprintf(buf, sizeof buf,
                   "; PushFPS Native settings for one game. The in-game menu (Ctrl+Shift+N unless changed) writes this file.\n"
                   "[PushFPS Native]\n"
@@ -192,11 +237,28 @@ inline std::string write(const Settings& in) {
                   "MenuKey=%d\n"
                   "MenuCtrl=%d\n"
                   "MenuShift=%d\n"
-                  "MenuAlt=%d\n",
+                  "MenuAlt=%d\n"
+                  "RecordSize=%d\n"
+                  "RecordTall=%d\n"
+                  "RecordFill=%d\n"
+                  "RecordQuality=%d\n"
+                  "RecordFPS=%d\n"
+                  "RecordHEVC=%d\n"
+                  "RecordGameSound=%d\n"
+                  "RecordMicrophone=%d\n"
+                  "InstantReplay=%d\n"
+                  "InstantReplaySeconds=%d\n"
+                  "CompareLayout=%d\n"
+                  "CompareSeconds=%d\n"
+                  "CompareHeight=%d\n"
+                  "ComparePicture=%d\n"
+                  "CompareRevealEvery=%.1f\n",
                   s.enabled, s.fgMultiplier, s.pacing, s.holdStill, s.fgMode, s.fgTarget, s.fastMotion, s.useDepth, s.lowLatency, s.hdr, s.paperNits, s.peakNits, s.highlights,
                   s.hdrSaturation, s.gamma, s.sharpen, s.brightness, s.contrast, s.saturation, s.fpsLimit, s.perfOverlay,
-                  s.perfCorner, s.startupNotice, s.menuScale, s.menuKey, s.menuCtrl, s.menuShift, s.menuAlt);
-    return buf;
+                  s.perfCorner, s.startupNotice, s.menuScale, s.menuKey, s.menuCtrl, s.menuShift, s.menuAlt, s.recordSize, s.recordTall,
+                  s.recordFill, s.recordQuality, s.recordFps, s.recordHevc, s.recordGameSound, s.recordMic, s.replay, s.replaySeconds, s.compareLayout,
+                  s.compareSeconds, s.compareHeight, s.comparePicture, double(s.compareRevealEvery));
+    return std::string(buf) + "RecordFolder=" + s.recordFolder + "\n";
 }
 
 }  // namespace settings_file

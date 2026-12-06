@@ -92,10 +92,15 @@ jobs:
           Write-Host "$($asset.name) sha256 $hash (release says $($asset.digest))"
           if ($asset.digest -and $asset.digest -ne "sha256:$hash") { throw "mesa-dist-win package digest" }
           7z x -y -o"$env:RUNNER_TEMP\mesa" "$env:RUNNER_TEMP\$($asset.name)" | Out-Null
-          $icd = Get-ChildItem "$env:RUNNER_TEMP\mesa\x64" -Filter "lvp_icd*.json" | Select-Object -First 1
-          if (-not $icd) { throw "no lavapipe in the package" }
-          "VK_DRIVER_FILES=$($icd.FullName)" >> $env:GITHUB_ENV
-          Write-Host "lavapipe: $($icd.FullName)"
+          # Registered as a driver is, in the registry: the loader ignores VK_DRIVER_FILES in an elevated
+          # process, and the runner's processes are elevated.
+          foreach ($a in @(@{ dir = "x64"; key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers" }, @{ dir = "x86"; key = "HKLM:\SOFTWARE\WOW6432Node\Khronos\Vulkan\Drivers" })) {
+            $icd = Get-ChildItem "$env:RUNNER_TEMP\mesa\$($a.dir)" -Filter "lvp_icd*.json" | Select-Object -First 1
+            if (-not $icd) { throw "no lavapipe ($($a.dir)) in the package" }
+            New-Item -Path $a.key -Force | Out-Null
+            New-ItemProperty -Path $a.key -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+            Write-Host "lavapipe ($($a.dir)): $($icd.FullName)"
+          }
         env:
           GH_TOKEN: ${{ github.token }}
 
