@@ -5,22 +5,29 @@
 # @N is an export by ordinal only. scripts/gen_proxy.py turns this file into ExportList.h,
 # exports.def and the jumps (thunks_*.asm for MSVC, thunks_*.S for local checks); CI compares the
 # result with the runner's own libraries. DebugSetMute is in Direct3D 8 and 9 alike: listed once.
+#
+# After a name, what a call gets when the real library has no such function (an older Windows, an older
+# Vulkan loader, no such library at all): ?hr:N E_NOTIMPL, ?zero:N 0 or null, ?fn:N a function written in
+# Proxy.cpp (pfn_fallback_<name>). N is the bytes of arguments a 32-bit caller pushed, which the function
+# takes off the stack (all of these are stdcall). They are the functions a program asks for by name to
+# find out whether it may use them. With nothing after the name the game is stopped, with a line in the
+# log: a call that cannot be answered in the caller's own convention is never answered wrongly.
 
 [dxgi dxgi.dll]
 ApplyCompatResolutionQuirking
 CompatString
 CompatValue
-CreateDXGIFactory*
-CreateDXGIFactory1*
-CreateDXGIFactory2*
+CreateDXGIFactory* ?hr:8
+CreateDXGIFactory1* ?hr:8
+CreateDXGIFactory2* ?hr:12
 DXGID3D10CreateDevice
 DXGID3D10CreateLayeredDevice
 DXGID3D10GetLayeredDeviceSize
 DXGID3D10RegisterLayers
-DXGIDeclareAdapterRemovalSupport
-DXGIDisableVBlankVirtualization
+DXGIDeclareAdapterRemovalSupport ?hr:0
+DXGIDisableVBlankVirtualization ?hr:0
 DXGIDumpJournal
-DXGIGetDebugInterface1
+DXGIGetDebugInterface1 ?hr:12
 DXGIReportAdapterConfiguration
 DXGIRevertToSxS
 PIXBeginCapture
@@ -30,20 +37,20 @@ SetAppCompatStringPointer
 UpdateHMDEmulationStatus
 
 [d3d9 d3d9.dll]
-D3DPERF_BeginEvent
-D3DPERF_EndEvent
-D3DPERF_GetStatus
-D3DPERF_QueryRepeatFrame
-D3DPERF_SetMarker
-D3DPERF_SetOptions
-D3DPERF_SetRegion
+D3DPERF_BeginEvent ?zero:8
+D3DPERF_EndEvent ?zero:0
+D3DPERF_GetStatus ?zero:0
+D3DPERF_QueryRepeatFrame ?zero:0
+D3DPERF_SetMarker ?zero:8
+D3DPERF_SetOptions ?zero:4
+D3DPERF_SetRegion ?zero:8
 DebugSetLevel
 DebugSetMute*
 Direct3D9EnableMaximizedWindowedModeShim
-Direct3DCreate9*
-Direct3DCreate9Ex*
-Direct3DCreate9On12
-Direct3DCreate9On12Ex
+Direct3DCreate9* ?zero:4
+Direct3DCreate9Ex* ?hr:8
+Direct3DCreate9On12 ?zero:12
+Direct3DCreate9On12Ex ?hr:16
 Direct3DShaderValidatorCreate9
 PSGPError
 PSGPSampleTexture
@@ -55,7 +62,7 @@ PSGPSampleTexture
 @23
 
 [d3d8 d3d8.dll]
-Direct3DCreate8*
+Direct3DCreate8* ?zero:4
 Direct3D8EnableMaximizedWindowedModeShim
 ValidatePixelShader
 ValidateVertexShader
@@ -550,7 +557,7 @@ vkCreateGraphicsPipelines
 vkCreateHeadlessSurfaceEXT
 vkCreateImage
 vkCreateImageView
-vkCreateInstance*
+vkCreateInstance* ?fn:12
 vkCreatePipelineCache
 vkCreatePipelineLayout
 vkCreatePrivateDataSlot
@@ -593,9 +600,9 @@ vkDeviceWaitIdle*
 vkEndCommandBuffer
 vkEnumerateDeviceExtensionProperties
 vkEnumerateDeviceLayerProperties
-vkEnumerateInstanceExtensionProperties
-vkEnumerateInstanceLayerProperties
-vkEnumerateInstanceVersion
+vkEnumerateInstanceExtensionProperties ?fn:12
+vkEnumerateInstanceLayerProperties ?fn:8
+vkEnumerateInstanceVersion ?fn:4
 vkEnumeratePhysicalDeviceGroups
 vkEnumeratePhysicalDevices*
 vkFlushMappedMemoryRanges
@@ -616,7 +623,7 @@ vkGetDeviceImageSparseMemoryRequirements
 vkGetDeviceImageSubresourceLayout
 vkGetDeviceMemoryCommitment
 vkGetDeviceMemoryOpaqueCaptureAddress
-vkGetDeviceProcAddr*
+vkGetDeviceProcAddr* ?zero:8
 vkGetDeviceQueue*
 vkGetDeviceQueue2*
 vkGetDisplayModeProperties2KHR
@@ -632,7 +639,7 @@ vkGetImageSparseMemoryRequirements
 vkGetImageSparseMemoryRequirements2
 vkGetImageSubresourceLayout
 vkGetImageSubresourceLayout2
-vkGetInstanceProcAddr*
+vkGetInstanceProcAddr* ?zero:8
 vkGetPhysicalDeviceDisplayPlaneProperties2KHR
 vkGetPhysicalDeviceDisplayPlanePropertiesKHR
 vkGetPhysicalDeviceDisplayProperties2KHR
