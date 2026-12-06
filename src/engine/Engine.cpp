@@ -451,6 +451,13 @@ own::Counters Engine::faults() {
     return counters_;
 }
 
+unsigned Engine::framesWaiting() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    unsigned n = 0;
+    for (const Slot& s : slots_) n += s.own.state == own::State::Queued || s.own.state == own::State::Reading ? 1u : 0u;
+    return n;
+}
+
 void Engine::noteFault(const char* what) {
     const unsigned n = faultLines_.fetch_add(1);
     if (n < 12 || n % 600 == 0) PFN_LOG("%s (%u so far in this session)", what, n + 1);
@@ -1107,18 +1114,32 @@ bool Engine::takeFrame(const Frame& f) {
 }
 
 void Engine::updateDisplay() {
+    bool refresh = false;
     Com<IDXGIOutput> out;
-    if (!swap_ || FAILED(swap_->GetContainingOutput(&out))) return;
     Com<IDXGIOutput6> o6;
-    if (SUCCEEDED(out.As(&o6))) {
+    if (swap_ && SUCCEEDED(swap_->GetContainingOutput(&out)) && SUCCEEDED(out.As(&o6))) {
         DXGI_OUTPUT_DESC1 d{};
         if (SUCCEEDED(o6->GetDesc1(&d))) {
             displayHdr_ = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
             displayPeak_ = d.MaxLuminance;
             DEVMODEW dm{};
             dm.dmSize = sizeof dm;
-            if (EnumDisplaySettingsW(d.DeviceName, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1) refreshHz_ = float(dm.dmDisplayFrequency);
+            if (EnumDisplaySettingsW(d.DeviceName, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1) {
+                refreshHz_ = float(dm.dmDisplayFrequency);
+                refresh = true;
+            }
         }
+    }
+    // A graphics card that names no screen for the window (a card with no screen of its own plugged in,
+    // Windows' software renderer): Windows itself says which screen the window is on, and how fast it is.
+    if (!refresh && hwnd_) {
+        MONITORINFOEXW mi{};
+        mi.cbSize = sizeof mi;
+        DEVMODEW dm{};
+        dm.dmSize = sizeof dm;
+        const HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+        if (monitor && GetMonitorInfoW(monitor, &mi) && EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+            refreshHz_ = float(dm.dmDisplayFrequency);
     }
 }
 

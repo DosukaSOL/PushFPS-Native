@@ -115,6 +115,9 @@ public:
     DXGI_FORMAT storage() const { return storage_; }
     HRESULT status() const { return status_.load(); }
     UINT presentCount() const { return presents_.load(); }
+    // How many of the game's frames have been handed over and have not reached the screen yet (waiting for
+    // the presenter, or being worked on by it): what a game's own count of presents is ahead of the screen by.
+    unsigned framesWaiting();
 
     // The game's thread, with the presenter paused: everything about the swapchain's structure.
     //

@@ -1698,12 +1698,14 @@ jobs:
           $ini = Get-NativeSettings $exe
           (Get-Content $ini) -replace '^FrameGeneration=.*$', 'FrameGeneration=2' | Set-Content $ini
           if (-not (Select-String -Path $ini -Pattern '^FrameGeneration=2$' -Quiet)) { Get-Content $ini | Write-Host; throw "the settings file has no frame generation line" }
-          & $exe --seconds 27 --no-resize
+          # (A little over a minute: a session of less says too little to go by, and the proposal says so.)
+          & $exe --seconds 68 --no-resize
           if ($LASTEXITCODE -ne 0) { throw "the game did not run for its session" }
           Get-ChildItem $sessions | ForEach-Object { Write-Host "session file: $($_.Name)" }
           $s = App @("--session", $exe, "--json")
           Write-Host "session: $($s | ConvertTo-Json -Compress)"
-          if ($s.have -ne $true -or $s.seconds -lt 20 -or $s.seconds -gt 40) { throw "no session was written for a game that ran half a minute" }
+          if ($s.have -ne $true -or $s.seconds -lt 60 -or $s.seconds -gt 80) { throw "no session was written for a game that ran a little over a minute" }
+          if ($s.refreshHz -lt 20) { throw "the session does not say how fast the screen is" }
           if ($s.api -ne "Direct3D 11" -or $s.width -lt 320 -or $s.height -lt 180 -or $s.gameFps -lt 1 -or $s.gameFpsLow -gt $s.gameFps) { throw "the session does not say what the game ran at" }
           # Whether frames were made in between depends on this machine's screen (none are made where the
           # game already runs as fast as the screen refreshes): where they were, the session says what they cost.
@@ -1809,7 +1811,7 @@ jobs:
           # Played for half a minute with frame generation on, so that its page has a session to show.
           $ini = Get-NativeSettings "$root\Meadow Keep\MeadowKeep.exe"
           (Get-Content $ini) -replace '^FrameGeneration=.*$', 'FrameGeneration=2' | Set-Content $ini
-          & "$root\Meadow Keep\MeadowKeep.exe" --seconds 26 --no-resize
+          & "$root\Meadow Keep\MeadowKeep.exe" --seconds 66 --no-resize
           if ($LASTEXITCODE -ne 0) { throw "the game for the pictures did not run" }
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(0, 0)
@@ -2119,6 +2121,59 @@ jobs:
           }
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           if ($failed) { throw "$failed runs failed" }
+
+      - name: The swapchain's answers, held against Windows' own
+        shell: pwsh
+        run: |
+          # A program asks a window's swapchain a fixed list of things and prints each answer. It runs alone
+          # (Windows' own swapchain answers) and then with PushFPS Native installed for it; every line must
+          # be the same, but for the ones listed with their reason in tests/ci/swap-contract-allowed.txt.
+          . .\tests\ci\Native.ps1
+          $dir = "$env:RUNNER_TEMP\contract"
+          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $exe = "$dir\SwapContract.exe"
+          Copy-Item "$env:TESTS\SwapContract.exe" $exe
+          $allowed = @(Get-Content tests\ci\swap-contract-allowed.txt | Where-Object { $_.Trim() -and -not $_.StartsWith("#") } | ForEach-Object { ($_ -split "\|")[0].Trim() })
+          $used = @{}
+          $failed = 0
+          foreach ($flags in "", "--waitable", "--sequential", "--d3d12", "--d3d12 --waitable") {
+            $mode = @($flags -split " " | Where-Object { $_ })
+            $name = if ($flags) { $flags } else { "Direct3D 11" }
+            Write-Host "=== $name"
+            $null = Invoke-NativeApp @("--remove", "`"$exe`"")
+            $own = @(& $exe @mode)
+            if ($LASTEXITCODE -ne 0 -or $own[-1] -ne "END") { $own | Write-Host; Write-Host "::error::the program did not run alone ($name)"; $failed++; continue }
+            Install-Native $exe
+            $log = Get-NativeLog $exe
+            Remove-Item $log -ErrorAction SilentlyContinue
+            $ours = @(& $exe @mode)
+            if ($LASTEXITCODE -ne 0 -or $ours[-1] -ne "END") { $ours | Write-Host; Get-Content $log -ErrorAction SilentlyContinue | Write-Host; Write-Host "::error::the program did not run with PushFPS Native ($name)"; $failed++; continue }
+            if (-not (Select-String -Path $log -Pattern "swapchain: Direct3D" -SimpleMatch -Quiet)) { Get-Content $log | Write-Host; Write-Host "::error::PushFPS Native did not stand in for the swapchain ($name)"; $failed++; continue }
+            if (Select-String -Path $log -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::a hand-over step was refused ($name)"; $failed++ }
+            if ($own.Count -ne $ours.Count) { Write-Host "::error::$($own.Count) answers alone, $($ours.Count) with PushFPS Native ($name)"; $failed++ }
+            $same = 0
+            for ($k = 0; $k -lt [Math]::Min($own.Count, $ours.Count); $k++) {
+              if ($own[$k] -eq $ours[$k]) { $same++; continue }
+              $key = ($own[$k] -split " = ", 2)[0].Trim()
+              if ($allowed -contains $key) {
+                $used[$key] = $true
+                Write-Host "  differs, as listed: $key"
+              } else {
+                Write-Host "::error::${name}: PushFPS Native answers '$key' differently from Windows"
+                $failed++
+              }
+              Write-Host "      Windows:        $(($own[$k] -split ' = ', 2)[1])"
+              Write-Host "      PushFPS Native: $(($ours[$k] -split ' = ', 2)[1])"
+            }
+            Write-Host "  $same of $($own.Count) answers are Windows' own, word for word"
+            if ($name -eq "Direct3D 11" -or $name -eq "--d3d12") { Write-Host "  --- Windows' own answers ($name):"; $own | ForEach-Object { Write-Host "  $_" } }
+          }
+          $null = Invoke-NativeApp @("--remove", "`"$exe`"")
+          # A listed difference that no longer shows is taken off the list: the list says what is, not what was.
+          foreach ($key in $allowed) { if (-not $used[$key]) { Write-Host "::error::'$key' is listed as differing from Windows and no longer does"; $failed++ } }
+          if ($failed) { throw "$failed answers are not as they should be" }
+          exit 0
 
       - uses: actions/upload-artifact@v4
         with:

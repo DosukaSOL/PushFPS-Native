@@ -70,13 +70,24 @@ public:
     HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID g, UINT* size, void* data) override { return real()->GetPrivateData(g, size, data); }
     HRESULT STDMETHODCALLTYPE GetParent(REFIID riid, void** out) override { return factory_ ? factory_->QueryInterface(riid, out) : E_NOINTERFACE; }
 
-    // IDXGIDeviceSubObject
-    HRESULT STDMETHODCALLTYPE GetDevice(REFIID riid, void** out) override { return device_->QueryInterface(riid, out); }
+    // IDXGIDeviceSubObject. What the swapchain was made with: a Direct3D 10 or 11 device, or with Direct3D 12
+    // the queue it presents from. As Windows' own swapchain does, a Direct3D 12 one also answers for the
+    // device the queue belongs to (programs ask it for exactly that).
+    HRESULT STDMETHODCALLTYPE GetDevice(REFIID riid, void** out) override {
+        if (!out) return E_POINTER;
+        const HRESULT hr = device_->QueryInterface(riid, out);
+        if (hr != E_NOINTERFACE) return hr;
+        ComPtr<ID3D12CommandQueue> queue;
+        if (SUCCEEDED(device_.As(&queue))) return queue->GetDevice(riid, out);
+        return hr;
+    }
 
     // IDXGISwapChain
     HRESULT STDMETHODCALLTYPE Present(UINT sync, UINT flags) override { return present(sync, flags); }
     HRESULT STDMETHODCALLTYPE GetBuffer(UINT index, REFIID riid, void** out) override {
         if (!out) return E_POINTER;
+        *out = nullptr;
+        if (index >= desc_.BufferCount) return DXGI_ERROR_INVALID_CALL;
         // With Direct3D 11 the game always draws into buffer 0, as with a real swapchain.
         return side_->getBuffer(side_->bufferCount() == 1 ? 0 : index, riid, out);
     }
@@ -111,7 +122,18 @@ public:
     }
     HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC* mode) override { return real()->ResizeTarget(mode); }
     HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput** out) override { return real()->GetContainingOutput(out); }
-    HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS* s) override { return real()->GetFrameStatistics(s); }
+    // When the screen last showed a frame is Windows' own answer (the screen is the same). How many presents
+    // have been shown is given in the game's own numbers: Windows' count is of PushFPS Native's swapchain,
+    // which also presents the frames in between, and a game that holds it against GetLastPresentCount (how
+    // many of my presents are still on their way?) must get both in the same count.
+    HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS* s) override {
+        const HRESULT hr = real()->GetFrameStatistics(s);
+        if (hr == S_OK && s) {
+            const unsigned waiting = engine_->framesWaiting();
+            s->PresentCount = waiting >= presents_ ? 0 : presents_ - waiting;
+        }
+        return hr;
+    }
     HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* n) override {
         if (!n) return E_POINTER;
         *n = presents_;
@@ -163,19 +185,40 @@ public:
     HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput** out) override { return real()->GetRestrictToOutput(out); }
     HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA* c) override { return real()->SetBackgroundColor(c); }
     HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA* c) override { return real()->GetBackgroundColor(c); }
-    HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION r) override { return real()->SetRotation(r); }
+    // The rotation and the source size are Windows' to honour, on PushFPS Native's own swapchain: that one
+    // has the game's size and shows the game's picture as it is, so what Windows does with it is what it
+    // would have done with the game's. (The menu and a recording are of the whole picture all the same;
+    // the log says once when a program uses either.)
+    HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION r) override {
+        if (r != DXGI_MODE_ROTATION_IDENTITY && r != DXGI_MODE_ROTATION_UNSPECIFIED && !rotationSaid_) {
+            rotationSaid_ = true;
+            PFN_LOG("SetRotation %u: this program draws its picture turned for the screen; Windows shows it as asked, the menu and recordings are turned with it", unsigned(r));
+        }
+        return real()->SetRotation(r);
+    }
     HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION* r) override { return real()->GetRotation(r); }
 
     // IDXGISwapChain2
-    HRESULT STDMETHODCALLTYPE SetSourceSize(UINT w, UINT h) override { return real()->SetSourceSize(w, h); }
+    HRESULT STDMETHODCALLTYPE SetSourceSize(UINT w, UINT h) override {
+        if ((w != desc_.Width || h != desc_.Height) && w && h && !sourceSaid_) {
+            sourceSaid_ = true;
+            PFN_LOG("SetSourceSize %ux%u of %ux%u: this program shows a part of its buffers (a resolution that changes while it plays); Windows shows that part as asked, "
+                    "frames are made from the whole buffer, and the menu and recordings are of the whole buffer",
+                    w, h, desc_.Width, desc_.Height);
+        }
+        return real()->SetSourceSize(w, h);
+    }
     HRESULT STDMETHODCALLTYPE GetSourceSize(UINT* w, UINT* h) override { return real()->GetSourceSize(w, h); }
+    // Only a swapchain made with the waitable object has a frame latency of its own; Windows refuses these
+    // two for any other, and so does this.
     HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT n) override {
-        if (n < 1 || n > 16) return DXGI_ERROR_INVALID_CALL;
-        if (latency_ && n > maxLatency_) ReleaseSemaphore(latency_, LONG(n - maxLatency_), nullptr);
+        if (!latency_ || n < 1 || n > 16) return DXGI_ERROR_INVALID_CALL;
+        if (n > maxLatency_) ReleaseSemaphore(latency_, LONG(n - maxLatency_), nullptr);
         maxLatency_ = n;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetMaximumFrameLatency(UINT* n) override {
+        if (!latency_) return DXGI_ERROR_INVALID_CALL;
         if (!n) return E_POINTER;
         *n = maxLatency_;
         return S_OK;
@@ -328,6 +371,7 @@ private:
     UINT resizes_ = 0;
     bool partial_ = false;          // a present of only parts of the picture has come (Present1)
     bool partialSaid_ = false;
+    bool rotationSaid_ = false, sourceSaid_ = false;
     UINT maxLatency_ = 1;
     HANDLE latency_ = nullptr;
     Deliverer deliverer_;

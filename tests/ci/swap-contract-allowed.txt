@@ -1,0 +1,4 @@
+# The swapchain's answers that PushFPS Native gives differently from Windows' own, on purpose.
+# One a line: the call as tests/games/SwapContract.cpp names it | why. The build holds every other answer
+# to Windows' own (step "The swapchain's answers, held against Windows' own"); docs/DXGI_CONTRACT.md has
+# the same list for people.

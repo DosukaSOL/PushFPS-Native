@@ -150,6 +150,21 @@ int main(int argc, char** argv) {
     }
     for (size_t k = 0; k < d.times.size() && k < 6; ++k) std::printf("  frame %zu: %.1f ms, mean %.3f\n", k, double(d.times[k]) / 10000.0, mean(d.frames[k]));
     check(increasing, "its frame times only increase");
+    {
+        // How evenly the frames lie in time: the usual step, and the three longest with where they are. (A
+        // file that begins with a long step, or has one where two pieces were joined, shows here.)
+        std::vector<std::pair<long long, size_t>> steps;
+        for (size_t k = 1; k < d.times.size(); ++k) steps.push_back({d.times[k] - d.times[k - 1], k});
+        if (steps.size() >= 4) {
+            std::vector<long long> sorted;
+            for (const auto& s : steps) sorted.push_back(s.first);
+            std::sort(sorted.begin(), sorted.end());
+            std::sort(steps.begin(), steps.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            std::printf("  the usual step between frames %.1f ms; the longest: %.0f ms before frame %zu, %.0f ms before frame %zu, %.0f ms before frame %zu (of %zu)\n",
+                        double(sorted[sorted.size() / 2]) / 10000.0, double(steps[0].first) / 10000.0, steps[0].second, double(steps[1].first) / 10000.0, steps[1].second,
+                        double(steps[2].first) / 10000.0, steps[2].second, d.times.size());
+        }
+    }
     if (kind == "replay") check(biggestGap < 4000000, "no gap between the joined pieces (largest " + std::to_string(biggestGap / 10000) + " ms)");
 
     // The truth: the scene at every quarter frame of the test game's first 150 frames, at the game's size.
@@ -187,8 +202,10 @@ int main(int argc, char** argv) {
                 best(crop(d.frames.front(), 0, 0, W, H, a.width, a.height), truth, first);
                 if (b.frames.size() > 1) best(crop(b.frames[b.frames.size() - 2], 0, 0, float(b.w), float(b.h), a.width, a.height), truth, lastBut);
                 std::printf("  the part before ends at scene moment %.2f (the frame before it %.2f); this part begins at %.2f\n", last / 4.0, lastBut / 4.0, first / 4.0);
-                check(first >= last, "this part begins where the part before ended, not before it");
-                check(first - last <= 6, "and right after it: nothing is missing between the two parts (" + std::to_string(first - last) + " quarter frames)");
+                // (On the build machine every joint is two quarter frames, one shown frame at 2X: seen in
+                // fifteen joints of two runs. Three allows for a match that is a quarter off.)
+                check(first > last, "this part begins after the frame the part before ended with (no frame twice)");
+                check(first - last <= 3, "and right after it: nothing is missing between the two parts (" + std::to_string(first - last) + " quarter frames)");
             }
         }
     } else if (kind == "split" || kind == "reveal") {
@@ -230,8 +247,11 @@ int main(int argc, char** argv) {
         std::printf("  the top left corner against the scene: %.1f dB on average, %.1f at worst; the picture below it: %.1f dB\n", cornerMean, cornerWorst, leftMean);
         // A label is a dark badge over a good part of that corner: with one, the corner is far from the
         // scene; without, it is the scene as the rest of the picture is.
+        // (On the build machine: 17 dB with the label against 35 for the picture; 36 without it.)
         if (noLabels && kind == "split")
             check(n > 0 && cornerMean > leftMean - 5.0, "without labels the top left corner is the scene as well (" + std::to_string(int(cornerMean)) + " dB, the picture " + std::to_string(int(leftMean)) + ")");
+        else if (kind == "split")
+            check(n > 0 && cornerMean < leftMean - 8.0, "the original's label stands in the top left corner (" + std::to_string(int(cornerMean)) + " dB against the bare scene, the picture " + std::to_string(int(leftMean)) + ")");
         check(leftScene * 10 >= n * 8 && rightScene * 10 >= n * 8,
               "both sides show the test scene (" + std::to_string(leftScene) + " and " + std::to_string(rightScene) + " of " + std::to_string(n) + ")");
         if (kind == "split")
