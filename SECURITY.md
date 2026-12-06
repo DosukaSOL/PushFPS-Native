@@ -32,7 +32,8 @@
   can be switched off for a game at any time: in its menu, in the app, with a file called
   `pushfps-native.off` beside the game, or with the environment variable `PUSHFPS_NATIVE_DISABLE=1`.
 - Removing it from a game (the app's Remove button, or deleting the one file it put there) leaves the
-  game exactly as it was. Removing the app (Windows' list of apps) removes it from every game first.
+  game exactly as it was. Removing the app (Windows' list of apps) removes it from every game first,
+  unless PushFPS's Native mode still uses it (then the games keep it; remove it from a game there).
 
 ## Checking a download yourself
 
@@ -43,7 +44,8 @@ Every release has `SHA256SUMS.txt` and, signed, `SHA256SUMS.txt.sig`. With OpenS
 openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:32 -verify key.pem -signature SHA256SUMS.txt.sig SHA256SUMS.txt
 ```
 
-then compare the files' SHA-256 with the list (`Get-FileHash` in PowerShell).
+then compare the files' SHA-256 with the list (`Get-FileHash` in PowerShell). Or let the app check it:
+`"PushFPS Native.exe" --verify-signature SHA256SUMS.txt SHA256SUMS.txt.sig`.
 
 ## Reporting a problem
 

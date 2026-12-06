@@ -175,6 +175,8 @@ as you see it, made frames, sharpening and colour included, never the menu.
   when it stops.
 - Encoding uses Windows' Media Foundation: your graphics card's encoder where Windows offers one, else
   Windows' own. Windows "N" editions need the Media Feature Pack for it.
+- Videos are SDR, also of a game played in HDR. When a game changes its resolution, a recording goes on in a
+  new file at the new size.
 
 ## How the frame generation works
 

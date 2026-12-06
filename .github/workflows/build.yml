@@ -223,8 +223,6 @@ jobs:
           $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
           # Each run in a folder of its own: the game, and PushFPS Native's DLL under the name it loads.
           $runs = @(
-            @{ arch = "x64"; game = "TestGame10"; as = "dxgi"; args = @("--hardware"); fg = 2; extra = @(); log = "swapchain: Direct3D 10" },
-            @{ arch = "x86"; game = "TestGame10"; as = "dxgi"; args = @("--bgra", "--hardware"); fg = 3; extra = @("--bgra"); log = "swapchain: Direct3D 10" },
             @{ arch = "x86"; game = "TestGame11"; as = "dxgi"; args = @(); fg = 2; extra = @(); log = "swapchain: Direct3D 11" },
             @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @(); fg = 2; extra = @("--bgra"); log = "Direct3D 9 device:" },
             @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @("--ex"); fg = 3; extra = @("--bgra"); log = "Direct3D 9 device:" },
@@ -256,6 +254,18 @@ jobs:
             & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
             if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $name"; $failed++ }
           }
+          # Diagnosis (never fails): which shared textures Direct3D 10.1 opens here, with Windows' dxgi.dll and
+          # with PushFPS Native's in its place.
+          $probe = "$env:RUNNER_TEMP\probe10"
+          New-Item -ItemType Directory -Force $probe | Out-Null
+          Copy-Item "build\tests\Release\ShareProbe10.exe" $probe
+          Write-Host "=== Shared textures for Direct3D 10.1, Windows' dxgi.dll"
+          & "$probe\ShareProbe10.exe"
+          & "$probe\ShareProbe10.exe" --warp
+          Copy-Item "build\Release\pushfps-native.dll" "$probe\dxgi.dll"
+          New-Item -ItemType File -Force "$probe\pushfps-native.off" | Out-Null
+          Write-Host "=== The same with PushFPS Native's dxgi.dll (switched off: it only passes calls on)"
+          & "$probe\ShareProbe10.exe"
           # A Direct3D 10 device on WARP itself cannot open the engine's shared frames: the game must then get
           # its own swapchain and run untouched.
           $folder = "$env:RUNNER_TEMP\api-TestGame10-warp"
@@ -492,6 +502,39 @@ jobs:
           if (Test-Path $dest) { throw "the app's folder was left" }
           Write-Host "installed, refused inside PushFPS, refused a wrong signature, removed"
 
+
+      - name: Direct3D 10 through PushFPS Native (the build machine's display driver)
+        shell: pwsh
+        run: |
+          $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          $runs = @(
+            @{ arch = "x64"; args = @("--hardware"); fg = 2; extra = @() },
+            @{ arch = "x86"; args = @("--bgra", "--hardware"); fg = 3; extra = @("--bgra") }
+          )
+          $failed = 0
+          foreach ($r in $runs) {
+            $bin = if ($r.arch -eq "x64") { "build" } else { "build32" }
+            $name = "TestGame10-$($r.arch)-$($r.fg)$($r.args -join '')"
+            $folder = "$env:RUNNER_TEMP\api-$name"
+            $dir = "$env:RUNNER_TEMP\frames-$name"
+            Remove-Item $folder, $dir -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $folder | Out-Null
+            Copy-Item "$bin\tests\Release\TestGame10.exe" $folder
+            Copy-Item "$bin\Release\pushfps-native.dll" "$folder\dxgi.dll"
+            $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+            $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
+            Write-Host "=== TestGame10 ($($r.arch)) $($r.args) at $($r.fg)X"
+            Remove-Item "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
+            & "$folder\TestGame10.exe" --frames 40 @($r.args)
+            $code = $LASTEXITCODE
+            Get-Content "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
+            if ($code -ne 0) { Write-Host "::error::$name failed through PushFPS Native"; $failed++; continue }
+            if (-not (Select-String -Path "$logs\TestGame10.exe.log" -Pattern "swapchain: Direct3D 10" -SimpleMatch -Quiet)) { Write-Host "::error::$name did not go through PushFPS Native"; $failed++; continue }
+            & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $name"; $failed++ }
+          }
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
+          if ($failed) { throw "$failed runs failed" }
 
       - uses: actions/upload-artifact@v4
         with:
