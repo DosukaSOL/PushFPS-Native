@@ -1623,20 +1623,26 @@ jobs:
           $exe = "$dir\TestGame11.exe"
           Copy-Item "$env:TESTS\TestGame11.exe" $exe
           Install-Native $exe
-          function App([string[]]$a) { $j = (& $script:NativeApp @a | Out-String | ConvertFrom-Json); $global:LASTEXITCODE = 0; $j }
+          # (The game's path goes as it is: PowerShell quotes an argument for a program itself, and quotes written
+          # into it would arrive as part of the path.)
+          function App([string[]]$a) {
+            $text = (& $script:NativeApp @a | Out-String)
+            $global:LASTEXITCODE = 0
+            try { $text | ConvertFrom-Json } catch { throw "the app's answer to '$($a -join ' ')' is not JSON: $text" }
+          }
           $sessions = "$env:LOCALAPPDATA\PushFPS Native\sessions"
           $pc = App @("--pc", "--json")
           Write-Host "this machine: $($pc | ConvertTo-Json -Compress)"
           if ($pc.schema -ne 1 -or $pc.threads -lt 1 -or $pc.ramMb -lt 512) { throw "the PC was not read" }
-          $s = App @("--session", "`"$exe`"", "--json")
+          $s = App @("--session", $exe, "--json")
           if ($s.have -ne $false) { throw "a game that was never played has a session: $($s | ConvertTo-Json -Compress)" }
-          $o = App @("--optimise", "`"$exe`"", "--json")
+          $o = App @("--optimise", $exe, "--json")
           if ($o.measured -ne $false -or $o.basis -notmatch "hardware alone" -or $o.basis -notmatch "optimise again") { throw "without a session it did not say that it goes by the hardware: $($o | ConvertTo-Json -Compress)" }
 
           # Played for less than twenty seconds: says too little, so nothing is written.
           & $exe --seconds 4 --no-resize
           if ($LASTEXITCODE -ne 0) { throw "the game did not run" }
-          if ((App @("--session", "`"$exe`"", "--json")).have -ne $false) { throw "a session of a few seconds was kept" }
+          if ((App @("--session", $exe, "--json")).have -ne $false) { throw "a session of a few seconds was kept" }
 
           # Played with frame generation on, as a person plays (no test mode): PushFPS Native writes what the
           # game ran at, and the app reads it.
@@ -1646,7 +1652,7 @@ jobs:
           & $exe --seconds 27 --no-resize
           if ($LASTEXITCODE -ne 0) { throw "the game did not run for its session" }
           Get-ChildItem $sessions | ForEach-Object { Write-Host "session file: $($_.Name)" }
-          $s = App @("--session", "`"$exe`"", "--json")
+          $s = App @("--session", $exe, "--json")
           Write-Host "session: $($s | ConvertTo-Json -Compress)"
           if ($s.have -ne $true -or $s.seconds -lt 20 -or $s.seconds -gt 40) { throw "no session was written for a game that ran half a minute" }
           if ($s.api -ne "Direct3D 11" -or $s.width -lt 320 -or $s.height -lt 180 -or $s.gameFps -lt 1 -or $s.gameFpsLow -gt $s.gameFps) { throw "the session does not say what the game ran at" }
@@ -1661,27 +1667,29 @@ jobs:
           if ($s.shownFps -lt $s.gameFps * 0.9) { throw "fewer frames shown than the game made" }
           if ($s.enhanceRan -ne $false -or $s.ownDlss -ne $false -or $s.ownFrameGen -ne $false) { throw "the session says something ran that did not" }
           # Nothing in the file says who plays or where: no path, no user name.
-          $file = Get-ChildItem $sessions -Filter "TestGame11.exe.*.ini" | Sort-Object LastWriteTime | Select-Object -Last 1
-          $text = Get-Content $file.FullName -Raw
+          # (The session's file is always under the game's own name: its file name and the first eight digits of its id.)
+          $file = Join-Path $sessions "TestGame11.exe.$((Get-NativeCheck $exe).gameId.Substring(0, 8)).ini"
+          if (-not (Test-Path $file)) { throw "the session file is not where the game's own name says: $file" }
+          $text = Get-Content $file -Raw
           if ($text -match [regex]::Escape($env:USERNAME) -or $text -match '[A-Za-z]:\\' -or $text -match [regex]::Escape($env:COMPUTERNAME)) { $text | Write-Host; throw "the session file holds a path or a name" }
           if (-not (Select-String -Path (Get-NativeLog $exe) -Pattern "session: \d+ s measured" -Quiet)) { throw "the game's log does not say that the session was written" }
 
           # The proposal now goes by it; taking it leaves nothing more to propose; a second look says so.
-          $o = App @("--optimise", "`"$exe`"", "--json")
+          $o = App @("--optimise", $exe, "--json")
           Write-Host "proposal: $($o | ConvertTo-Json -Compress -Depth 4)"
           if ($o.measured -ne $true -or $o.basis -notmatch "last session" -or $o.basis -notmatch "FPS") { throw "with a session it did not go by it" }
           foreach ($c in $o.changes) { if (-not $c.key -or -not $c.why -or $c.from -eq $c.to) { throw "a change without a reason, or one that changes nothing: $($c | ConvertTo-Json -Compress)" } }
           $before = (Get-FileHash $ini).Hash
-          $a = App @("--optimise", "`"$exe`"", "--apply", "--json")
+          $a = App @("--optimise", $exe, "--apply", "--json")
           if (@($o.changes).Count -gt 0) {
             if ($a.applied -ne $true -or (Get-FileHash $ini).Hash -eq $before) { throw "the proposal was not written" }
           } else {
             if ($a.applied -ne $false -or (Get-FileHash $ini).Hash -ne $before) { throw "with nothing to change, something was written" }
           }
-          $again = App @("--optimise", "`"$exe`"", "--json")
+          $again = App @("--optimise", $exe, "--json")
           if (@($again.changes).Count -ne 0) { throw "after taking the proposal there is more to propose: $($again | ConvertTo-Json -Compress -Depth 4)" }
           foreach ($goal in "lower-delay", "quality") {
-            $g = App @("--optimise", "`"$exe`"", "--goal", $goal, "--json")
+            $g = App @("--optimise", $exe, "--goal", $goal, "--json")
             if ($g.goal -ne $goal -or $g.measured -ne $true) { throw "the goal $goal was not taken" }
           }
           # The game still runs with what was written.
