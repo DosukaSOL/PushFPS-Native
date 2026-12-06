@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "../../src/fg/Quality.h"
 #include "../games/TestCommon.h"
 
 namespace fs = std::filesystem;
@@ -137,6 +138,7 @@ int main(int argc, char** argv) {
 
     pfn::fg::Still still;
     double sumRef = 0, minRef = 99, sumGain = 0;
+    std::vector<double> truthPsnr, truthPlace, truthSsim, blendPlace, blendSsim;
     int count = 0, lastB = -1, gaps = 0, sinceGap = 0, depthPairs = 0, depthRight = 0;
     int truthCount = 0, enhancedPairs = 0;
     bool lastEnhanced = false, haveLast = false;
@@ -270,6 +272,12 @@ int main(int argc, char** argv) {
             sumRef += pRef;
             minRef = std::min(minRef, pRef);
             sumGain += pTruth - pBlend;
+            // Where a fault would be (src/fg/Quality.h): measured, printed, and so far no pass mark of their own.
+            truthPsnr.push_back(pTruth);
+            truthPlace.push_back(pfn::quality::worstPlace(G, truth));
+            truthSsim.push_back(pfn::quality::ssim(G, truth));
+            blendPlace.push_back(pfn::quality::worstPlace(blend, truth));
+            blendSsim.push_back(pfn::quality::ssim(blend, truth));
             if (sinceGap > 7) hudWorst = std::max(hudWorst, hud);       // the HUD is held once it stood still kStillPairs pairs
             ++count;
             ++truthCount;
@@ -279,6 +287,15 @@ int main(int argc, char** argv) {
         std::printf("average: card vs reference %.2f dB (worst %.2f)", sumRef / count, minRef);
         if (truthCount) std::printf(", %.2f dB better than a blend", sumGain / truthCount);
         std::printf("\n");
+        if (truthCount) {
+            const pfn::quality::Spread f = pfn::quality::spreadOf(truthPsnr), pl = pfn::quality::spreadOf(truthPlace), ss = pfn::quality::spreadOf(truthSsim);
+            const pfn::quality::Spread bp = pfn::quality::spreadOf(blendPlace), bs = pfn::quality::spreadOf(blendSsim);
+            std::printf("quality vs truth over %d made frames: PSNR %.2f dB (worst tenth %.2f, worst %.2f)\n", f.count, f.mean, f.worstTenth, f.worst);
+            std::printf("quality vs truth, the worst of %d x %d places: %.2f dB (worst tenth %.2f, worst %.2f); a blend: %.2f dB (worst tenth %.2f)\n", pfn::quality::kPlacesX,
+                        pfn::quality::kPlacesY, pl.mean, pl.worstTenth, pl.worst, bp.mean, bp.worstTenth);
+            std::printf("quality vs truth, structural similarity: %.4f (worst tenth %.4f, worst %.4f); a blend: %.4f (worst tenth %.4f)\n", ss.mean, ss.worstTenth, ss.worst, bs.mean,
+                        bs.worstTenth);
+        }
         check(sumRef / count > 38.0, "the graphics card's frames match the reference (average above 38 dB)");
         check(minRef > 30.0, "no frame strays far from the reference (every frame above 30 dB)");
         if (truthCount) {
