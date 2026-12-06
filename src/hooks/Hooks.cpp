@@ -22,14 +22,11 @@
 #include "../core/Log.h"
 #include "../core/Paths.h"
 #include "../core/Settings.h"
+#include "../proxy/Proxy.h"
 #include "../swapchain/SwapChainProxy.h"
 
 using Microsoft::WRL::ComPtr;
 
-namespace pfn::proxy {
-HMODULE systemDxgi();
-bool chained();
-}
 
 #if defined(_MSC_VER)
 #define PFN_RETURN_ADDRESS() _ReturnAddress()
@@ -44,6 +41,7 @@ std::atomic<bool> g_menuOpen{false};
 namespace {
 
 std::once_flag g_once;
+bool hookImpl(void* target, void* detour, void** original, const char* what);
 std::atomic<bool> g_active{false};
 thread_local int g_internal = 0;
 
@@ -58,11 +56,13 @@ CreateSwapChainForHwndFn g_createSwapChainForHwnd = nullptr;
 
 // A swapchain a graphics driver makes for itself (its Vulkan or OpenGL layer presenting through DXGI)
 // is the driver's business: such callers live in the driver store, and are left alone.
-bool calledByDriver(void* returnAddress) {
+bool calledByDriverImpl(void* returnAddress) {
     HMODULE m = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                             reinterpret_cast<LPCWSTR>(returnAddress), &m) || !m)
         return false;
+    // Another copy of PushFPS Native loaded under another name (its own swapchain): left alone too.
+    if (m != proxy::self() && GetProcAddress(m, "PushFPSNativeVersion")) return true;
     wchar_t path[MAX_PATH * 2] = {};
     GetModuleFileNameW(m, path, MAX_PATH * 2);
     std::wstring p = path;
@@ -71,7 +71,7 @@ bool calledByDriver(void* returnAddress) {
 }
 
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* factory, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** out) {
-    if (g_internal > 0 || !desc || !out || !device || calledByDriver(PFN_RETURN_ADDRESS())) return g_createSwapChain(factory, device, desc, out);
+    if (g_internal > 0 || !desc || !out || !device || calledByDriverImpl(PFN_RETURN_ADDRESS())) return g_createSwapChain(factory, device, desc, out);
     DXGI_SWAP_CHAIN_DESC1 d1{};
     d1.Width = desc->BufferDesc.Width;
     d1.Height = desc->BufferDesc.Height;
@@ -99,7 +99,7 @@ HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* factory, IUnknown* d
 
 HRESULT STDMETHODCALLTYPE hookCreateSwapChainForHwnd(IDXGIFactory2* factory, IUnknown* device, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc,
                                                      const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fs, IDXGIOutput* output, IDXGISwapChain1** out) {
-    if (g_internal > 0 || !desc || !out || !device || calledByDriver(PFN_RETURN_ADDRESS()))
+    if (g_internal > 0 || !desc || !out || !device || calledByDriverImpl(PFN_RETURN_ADDRESS()))
         return g_createSwapChainForHwnd(factory, device, hwnd, desc, fs, output, out);
     DXGI_SWAP_CHAIN_DESC1 d1 = *desc;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC f{};
@@ -350,7 +350,7 @@ BOOL WINAPI hClipCursor(const RECT* r) {
 
 // ---------------------------------------------------------------------------------------------
 
-bool hook(void* target, void* detour, void** original, const char* what) {
+bool hookImpl(void* target, void* detour, void** original, const char* what) {
     if (!target) { PFN_LOG("hook %s: no target", what); return false; }
     MH_STATUS s = MH_CreateHook(target, detour, original);
     if (s == MH_OK) s = MH_EnableHook(target);
@@ -358,7 +358,6 @@ bool hook(void* target, void* detour, void** original, const char* what) {
     return true;
 }
 
-void* vtableEntry(void* object, int index) { return (*reinterpret_cast<void***>(object))[index]; }
 
 // An anti-cheat beside the game (up to three folders up: many games keep the executable in a
 // subfolder such as Binaries\Win64) or loaded in the process.
@@ -397,33 +396,37 @@ bool antiCheatPresent(std::string& which) {
     return false;
 }
 
-void start() {
+// Whether PushFPS Native works in this program at all: the off switch, the program it was installed
+// for, anti-cheat, Steam's record of the game, the game's own settings. Asked once, by whichever
+// library's first call comes first.
+bool allowed() {
     log::open(paths::logFile());
-    PFN_LOG("PushFPS Native %s in %s", PFN_VERSION_STRING, paths::narrow(paths::gameExeName()).c_str());
-    if (proxy::chained()) PFN_LOG("the calls go on to dxgi.chain.dll beside the game (another mod)");
+    PFN_LOG("PushFPS Native %s in %s, loaded as %s", PFN_VERSION_STRING, paths::narrow(paths::gameExeName()).c_str(),
+            paths::narrow(proxy::groupFile()).c_str());
+    if (proxy::chained()) PFN_LOG("the calls go on to another mod beside the game (its file was renamed to *.chain.dll)");
     wchar_t env[8] = {};
     if (GetEnvironmentVariableW(L"PUSHFPS_NATIVE_DISABLE", env, 8) && env[0] == L'1') {
         PFN_LOG("off: PUSHFPS_NATIVE_DISABLE=1");
-        return;
+        return false;
     }
     if (GetFileAttributesW((paths::gameFolder() + L"\\pushfps-native.off").c_str()) != INVALID_FILE_ATTRIBUTES) {
         PFN_LOG("off: pushfps-native.off beside the game");
-        return;
+        return false;
     }
     // The app writes the name of the game it installed for beside the DLL: other programs in the same
-    // folder (a launcher, a crash reporter) load this dxgi.dll too, and get Windows' own behaviour.
+    // folder (a launcher, a crash reporter) load the same file too, and get Windows' own behaviour.
     std::string target;
     if (paths::readFile(paths::gameFolder() + L"\\pushfps-native-target.txt", target, 1024)) {
         while (!target.empty() && (target.back() == '\n' || target.back() == '\r' || target.back() == ' ')) target.pop_back();
         if (!target.empty() && anticheat::lower(target) != anticheat::lower(paths::narrow(paths::gameExeName()))) {
             PFN_LOG("off: installed for %s, not for this program", target.c_str());
-            return;
+            return false;
         }
     }
     std::string which;
     if (antiCheatPresent(which)) {
         PFN_LOG("off: %s found. PushFPS Native does nothing in games with anti-cheat or online protection.", which.c_str());
-        return;
+        return false;
     }
     // What Steam itself says about the game (its store categories, read from Steam's files here).
     const steam::Lookup st = steam::lookUp(paths::gameExePath());
@@ -431,7 +434,7 @@ void start() {
         PFN_LOG("Steam game %u: %s", st.appid, st.infoRead ? ("\"" + st.facts.name + "\", record read").c_str() : "no record of it found");
     if (st.judgement.verdict == steam::Verdict::Blocked) {
         PFN_LOG("off: %s. PushFPS Native does nothing in games with anti-cheat or online play only.", st.judgement.reason.c_str());
-        return;
+        return false;
     }
     if (st.judgement.verdict == steam::Verdict::OfflineOnly) {
         session::onlineToo.store(true);
@@ -440,9 +443,16 @@ void start() {
     std::string text;
     paths::readFile(paths::settingsFile(paths::gameExeName()), text, 64 * 1024);
     const Settings s = settings_file::parse(text);
-    if (!s.enabled) { PFN_LOG("off: switched off for this game in its settings"); return; }
+    if (!s.enabled) { PFN_LOG("off: switched off for this game in its settings"); return false; }
+    if (MH_Initialize() != MH_OK) { PFN_LOG("off: MinHook did not start"); return false; }
+    return true;
+}
 
-    if (MH_Initialize() != MH_OK) { PFN_LOG("off: MinHook did not start"); return; }
+std::once_flag g_decideOnce;
+std::atomic<bool> g_allowed{false};
+
+void startDxgi() {
+    if (!decide()) return;
     HMODULE sys = proxy::systemDxgi();
     auto create1 = sys ? reinterpret_cast<HRESULT(WINAPI*)(REFIID, void**)>(GetProcAddress(sys, "CreateDXGIFactory1")) : nullptr;
     ComPtr<IDXGIFactory1> factory;
@@ -451,24 +461,38 @@ void start() {
     ComPtr<IDXGIFactory2> f2;
     if (SUCCEEDED(factory.As(&f2)))
         ok = hook(vtableEntry(f2.Get(), 15), reinterpret_cast<void*>(&hookCreateSwapChainForHwnd), reinterpret_cast<void**>(&g_createSwapChainForHwnd), "CreateSwapChainForHwnd") && ok;
-    if (!ok) { PFN_LOG("off: the swapchain functions could not be taken over"); MH_DisableHook(MH_ALL_HOOKS); return; }
+    if (!ok) { PFN_LOG("off: the swapchain functions could not be taken over"); return; }
     g_active.store(true);
     PFN_LOG("ready: swapchains made from now on go through PushFPS Native");
 }
 
 }  // namespace
 
+bool hook(void* target, void* detour, void** original, const char* what) { return hookImpl(target, detour, original, what); }
+void* vtableEntry(void* object, int index) { return (*reinterpret_cast<void***>(object))[index]; }
+bool calledByDriver(void* returnAddress) { return calledByDriverImpl(returnAddress); }
+bool internalCall() { return g_internal > 0; }
+
 Internal::Internal() { ++g_internal; }
 Internal::~Internal() { --g_internal; }
+
+bool decide() {
+    std::call_once(g_decideOnce, [] {
+        Internal guard;
+        g_allowed.store(allowed());
+    });
+    return g_allowed.load();
+}
 
 void onFactory() {
     std::call_once(g_once, [] {
         Internal guard;            // the factory made while deciding goes nowhere
-        start();
+        startDxgi();
     });
 }
 
 bool active() { return g_active.load(); }
+void setActive() { g_active.store(true); }
 
 HRESULT createSwapChainForHwnd(IDXGIFactory2* factory, IUnknown* device, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc,
                                const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fs, IDXGIOutput* output, IDXGISwapChain1** out) {

@@ -3,7 +3,8 @@
 //
 // The few functions PushFPS Native takes over (with MinHook, in place in Windows' own modules):
 // swapchain creation, view creation and GetDesc for the back buffers it hands the game, and, while
-// its menu is open, raw mouse input and cursor clipping.
+// its menu is open, raw mouse input and cursor clipping. The other libraries' own functions are in
+// src/front.
 #pragma once
 #include <windows.h>
 #include <d3d11_4.h>
@@ -14,10 +15,23 @@
 
 namespace pfn::hooks {
 
-// Called by the factory exports. The first call decides whether PushFPS Native works in this game
-// at all (anti-cheat, the off switch, the settings) and installs the swapchain hooks if so.
+// The first call decides whether PushFPS Native works in this program at all (the off switch, the
+// program it was installed for, anti-cheat, Steam's record, the settings); every library's first
+// call asks. MinHook is started when the answer is yes.
+bool decide();
+// Called by the DXGI factory exports: decide(), then the swapchain hooks (once).
 void onFactory();
+// Some library's frames go through PushFPS Native (for the readout and the tests).
 bool active();
+void setActive();
+
+// MinHook in place in a Windows module's function; logs and returns false when it fails.
+bool hook(void* target, void* detour, void** original, const char* what);
+void* vtableEntry(void* object, int index);
+// A graphics driver's own module (in the driver store) made the call: its business, left alone.
+bool calledByDriver(void* returnAddress);
+// The calling thread is inside PushFPS Native's own work (Internal below).
+bool internalCall();
 
 // While set on a thread, the hooks pass every call straight on (PushFPS Native's own objects).
 struct Internal {

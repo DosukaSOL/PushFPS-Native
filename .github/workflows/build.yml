@@ -21,7 +21,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       TESTS: ${{ github.workspace }}\build\tests\Release
     steps:
@@ -45,6 +45,18 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
+      - name: Configure and build for 32-bit games
+        run: |
+          cmake -S . -B build32 -G "Visual Studio 17 2022" -A Win32 -DPFN_BUILD_LAUNCHER=OFF "-DPFN_VERSION_STRING=${{ steps.version.outputs.version }}"
+          cmake --build build32 --config Release --parallel
+
+      - name: The DLL under the name of each library
+        shell: pwsh
+        run: |
+          # One DLL per architecture; the steps below use it under the name a game loads.
+          Copy-Item build\Release\pushfps-native.dll build\Release\dxgi.dll
+          Get-Item build\Release\pushfps-native.dll, build32\Release\pushfps-native.dll | Format-Table Name, Length, DirectoryName
+
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
@@ -56,15 +68,48 @@ jobs:
       - name: Shader constants match the reference
         run: python scripts/check_shader_constants.py
 
-      - name: Every export of Windows' dxgi.dll is there
+      - name: Vulkan for the build machine (the loader from source, Mesa's software Vulkan)
+        shell: pwsh
+        run: |
+          # The Khronos loader at a pinned commit (tag v1.4.370), installed where a driver puts it.
+          git clone -q https://github.com/KhronosGroup/Vulkan-Loader.git "$env:RUNNER_TEMP\vkloader"
+          git -C "$env:RUNNER_TEMP\vkloader" checkout -q 6e44707543b06978419e7e702f32aed9f6928b0f
+          foreach ($a in @(@{ arch = "x64"; dest = "System32" }, @{ arch = "Win32"; dest = "SysWOW64" })) {
+            $b = "$env:RUNNER_TEMP\vkloader\build-$($a.arch)"
+            cmake -S "$env:RUNNER_TEMP\vkloader" -B $b -A $a.arch -DUPDATE_DEPS=ON -DBUILD_TESTS=OFF | Out-Null
+            cmake --build $b --config Release --parallel | Out-Null
+            $dll = Get-ChildItem $b -Recurse -Filter vulkan-1.dll | Where-Object { $_.FullName -match 'Release' } | Select-Object -First 1
+            if (-not $dll) { throw "the Vulkan loader ($($a.arch)) was not built" }
+            Copy-Item $dll.FullName "C:\Windows\$($a.dest)\vulkan-1.dll"
+          }
+          # Mesa's software Vulkan (lavapipe) from mesa-dist-win, checked against the release's own digest.
+          $tag = "26.3.1"
+          $rel = gh api "repos/pal1000/mesa-dist-win/releases/tags/$tag" | ConvertFrom-Json
+          $asset = $rel.assets | Where-Object { $_.name -match '^mesa3d-.*-release-msvc\.7z$' } | Select-Object -First 1
+          if (-not $asset) { throw "mesa-dist-win $tag has no MSVC package" }
+          gh release download $tag -R pal1000/mesa-dist-win -p $asset.name -D "$env:RUNNER_TEMP"
+          $hash = (Get-FileHash "$env:RUNNER_TEMP\$($asset.name)" -Algorithm SHA256).Hash.ToLower()
+          Write-Host "$($asset.name) sha256 $hash (release says $($asset.digest))"
+          if ($asset.digest -and $asset.digest -ne "sha256:$hash") { throw "mesa-dist-win package digest" }
+          7z x -y -o"$env:RUNNER_TEMP\mesa" "$env:RUNNER_TEMP\$($asset.name)" | Out-Null
+          $icd = Get-ChildItem "$env:RUNNER_TEMP\mesa\x64" -Filter "lvp_icd*.json" | Select-Object -First 1
+          if (-not $icd) { throw "no lavapipe in the package" }
+          "VK_DRIVER_FILES=$($icd.FullName)" >> $env:GITHUB_ENV
+          Write-Host "lavapipe: $($icd.FullName)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Every export of the five libraries is there (64-bit and 32-bit)
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
           $env:PATH = "$($dumpbin.DirectoryName);$env:PATH"
-          python scripts/check_exports.py build\Release\dxgi.dll
-          if ($LASTEXITCODE -ne 0) { throw "exports" }
-          dumpbin /dependents build\Release\dxgi.dll
+          python scripts/check_exports.py build\Release\pushfps-native.dll x64
+          if ($LASTEXITCODE -ne 0) { throw "exports (64-bit)" }
+          python scripts/check_exports.py build32\Release\pushfps-native.dll x86
+          if ($LASTEXITCODE -ne 0) { throw "exports (32-bit)" }
+          dumpbin /dependents build\Release\pushfps-native.dll
 
       - name: Test games run on their own
         shell: pwsh
@@ -73,6 +118,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "TestGame11 alone" }
           & "$env:TESTS\TestGame12.exe" --frames 20
           if ($LASTEXITCODE -ne 0) { throw "TestGame12 alone" }
+          foreach ($g in @("TestGame10", "TestGame9", "TestGameGL", "TestGameVk")) {
+            & "$env:TESTS\$g.exe" --frames 20
+            if ($LASTEXITCODE -ne 0) { throw "$g alone" }
+          }
+          foreach ($g in @("TestGame9", "TestGame8", "TestGameGL")) {
+            & "build32\tests\Release\$g.exe" --frames 20
+            if ($LASTEXITCODE -ne 0) { throw "$g (32-bit) alone" }
+          }
 
       - name: Frame generation through PushFPS Native (WARP)
         shell: pwsh
@@ -102,6 +155,48 @@ jobs:
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           if ($failed) { throw "$failed runs failed" }
 
+      - name: Older games and other libraries through PushFPS Native (WARP, Mesa's software Vulkan)
+        shell: pwsh
+        run: |
+          $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          # Each run in a folder of its own: the game, and PushFPS Native's DLL under the name it loads.
+          $runs = @(
+            @{ arch = "x64"; game = "TestGame10"; as = "dxgi"; args = @(); fg = 2; extra = @(); log = "swapchain: Direct3D 10" },
+            @{ arch = "x86"; game = "TestGame10"; as = "dxgi"; args = @("--bgra"); fg = 3; extra = @("--bgra"); log = "swapchain: Direct3D 10" },
+            @{ arch = "x86"; game = "TestGame11"; as = "dxgi"; args = @(); fg = 2; extra = @(); log = "swapchain: Direct3D 11" },
+            @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @(); fg = 2; extra = @("--bgra"); log = "Direct3D 9 device:" },
+            @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @("--ex"); fg = 3; extra = @("--bgra"); log = "Direct3D 9 device:" },
+            @{ arch = "x86"; game = "TestGame9"; as = "d3d9"; args = @(); fg = 4; extra = @("--bgra"); log = "Direct3D 9 device:" },
+            @{ arch = "x86"; game = "TestGame8"; as = "d3d8"; args = @(); fg = 2; extra = @("--bgra"); log = "Direct3D 8: through d3d8to9" },
+            @{ arch = "x64"; game = "TestGameGL"; as = "opengl32"; args = @(); fg = 2; extra = @("--bgra"); log = "OpenGL window:" },
+            @{ arch = "x86"; game = "TestGameGL"; as = "opengl32"; args = @(); fg = 3; extra = @("--bgra"); log = "OpenGL window:" },
+            @{ arch = "x64"; game = "TestGameVk"; as = "vulkan-1"; args = @(); fg = 2; extra = @("--bgra"); log = "Vulkan swapchain:" }
+          )
+          $failed = 0
+          foreach ($r in $runs) {
+            $bin = if ($r.arch -eq "x64") { "build" } else { "build32" }
+            $name = "$($r.game)-$($r.arch)-$($r.as)-$($r.fg)$($r.args -join '')"
+            $folder = "$env:RUNNER_TEMP\api-$name"
+            $dir = "$env:RUNNER_TEMP\frames-$name"
+            Remove-Item $folder, $dir -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $folder | Out-Null
+            Copy-Item "$bin\tests\Release\$($r.game).exe" $folder
+            Copy-Item "$bin\Release\pushfps-native.dll" "$folder\$($r.as).dll"
+            $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+            $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
+            Write-Host "=== $($r.game) ($($r.arch)) as $($r.as).dll $($r.args) at $($r.fg)X"
+            Remove-Item "$logs\$($r.game).exe.log" -ErrorAction SilentlyContinue
+            & "$folder\$($r.game).exe" --frames 40 @($r.args)
+            $code = $LASTEXITCODE
+            Get-Content "$logs\$($r.game).exe.log" -ErrorAction SilentlyContinue
+            if ($code -ne 0) { Write-Host "::error::$name failed through PushFPS Native"; $failed++; continue }
+            if (-not (Select-String -Path "$logs\$($r.game).exe.log" -Pattern $r.log -SimpleMatch -Quiet)) { Write-Host "::error::$name did not go through PushFPS Native"; $failed++; continue }
+            & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $name"; $failed++ }
+          }
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
+          if ($failed) { throw "$failed runs failed" }
+
       - name: The off switch and anti-cheat keep PushFPS Native out
         shell: pwsh
         run: |
@@ -122,7 +217,8 @@ jobs:
         shell: pwsh
         run: |
           $app = "build\launcher\Release\PushFPS Native.exe"
-          Copy-Item build\Release\dxgi.dll "build\launcher\Release\pushfps-native-dxgi.dll"
+          Copy-Item build\Release\pushfps-native.dll "build\launcher\Release\pushfps-native-dxgi.dll"
+          Copy-Item build32\Release\pushfps-native.dll "build\launcher\Release\pushfps-native-x86.dll"
           $game = "$env:RUNNER_TEMP\appgame"
           New-Item -ItemType Directory -Force $game | Out-Null
           Copy-Item "$env:TESTS\TestGame11.exe" $game
@@ -155,12 +251,39 @@ jobs:
           Run 0 @("--remove", "`"$game\TestGame11.exe`"")
           Get-ChildItem $game | Format-Table Name, Length | Out-String | Write-Host
           if (-not (Test-Path "$game\dxgi.dll") -or (Get-FileHash "$game\dxgi.dll").Hash -ne $other -or (Test-Path "$game\dxgi.chain.dll")) { throw "the other dxgi.dll was not put back" }
+          # A 32-bit program beside a 64-bit game that loads the same library: refused. One that does not
+          # (a 32-bit cmd.exe) is no reason to refuse.
           $mixed = "$env:RUNNER_TEMP\mixedgame"
           New-Item -ItemType Directory -Force $mixed | Out-Null
           Copy-Item "$env:TESTS\TestGame11.exe" $mixed
-          Copy-Item C:\Windows\SysWOW64\cmd.exe "$mixed\launcher32.exe"
+          Copy-Item build32\tests\Release\TestGame11.exe "$mixed\launcher32.exe"
           Run 7 @("--install", "`"$mixed\TestGame11.exe`"")
-          if (Test-Path "$mixed\dxgi.dll") { throw "installed beside a 32-bit program" }
+          if (Test-Path "$mixed\dxgi.dll") { throw "installed beside a 32-bit program that loads dxgi.dll" }
+          $plain = "$env:RUNNER_TEMP\plaingame"
+          New-Item -ItemType Directory -Force $plain | Out-Null
+          Copy-Item "$env:TESTS\TestGame11.exe" $plain
+          Copy-Item C:\Windows\SysWOW64\cmd.exe "$plain\tool32.exe"
+          Run 0 @("--install", "`"$plain\TestGame11.exe`"")
+          Run 0 @("--remove", "`"$plain\TestGame11.exe`"")
+          # Older games: a 32-bit Direct3D 9 game gets the 32-bit DLL as d3d9.dll, and runs through it.
+          $old = "$env:RUNNER_TEMP\oldgame"
+          New-Item -ItemType Directory -Force $old | Out-Null
+          Copy-Item build32\tests\Release\TestGame9.exe $old
+          $j = (& $app --check "$old\TestGame9.exe" --json | Out-String | ConvertFrom-Json)
+          if ($j.code -ne 0 -or $j.arch -ne "x86" -or $j.installAs -ne "d3d9.dll" -or $j.graphics -ne "Direct3D 9") { throw "json for the Direct3D 9 game: $($j | ConvertTo-Json -Compress)" }
+          Run 0 @("--install", "`"$old\TestGame9.exe`"")
+          if (-not (Test-Path "$old\d3d9.dll") -or (Get-FileHash "$old\d3d9.dll").Hash -ne (Get-FileHash build32\Release\pushfps-native.dll).Hash) { throw "the 32-bit DLL was not installed as d3d9.dll" }
+          & "$old\TestGame9.exe" --frames 20
+          if ($LASTEXITCODE -ne 0) { throw "the Direct3D 9 game did not run with PushFPS Native" }
+          if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame9.exe.log" -Pattern "Direct3D 9 device:" -SimpleMatch -Quiet)) { throw "the Direct3D 9 game did not go through PushFPS Native" }
+          Run 1 @("--install", "`"$old\TestGame9.exe`"", "--as", "opengl32.dll")
+          Run 0 @("--remove", "`"$old\TestGame9.exe`"")
+          if (Test-Path "$old\d3d9.dll") { throw "d3d9.dll was not removed" }
+          # Chosen by hand: the OpenGL test game as opengl32.dll.
+          Copy-Item "$env:TESTS\TestGameGL.exe" $old
+          Run 0 @("--install", "`"$old\TestGameGL.exe`"", "--as", "opengl32.dll")
+          if (-not (Test-Path "$old\opengl32.dll")) { throw "not installed as opengl32.dll" }
+          Run 0 @("--remove", "`"$old\TestGameGL.exe`"")
           New-Item -ItemType Directory -Force "$game\BattlEye" | Out-Null
           Remove-Item "$game\dxgi.dll"
           Run 3 @("--install", "`"$game\TestGame11.exe`"")
@@ -244,7 +367,8 @@ jobs:
           $pkg = "package\PushFPS-Native-$v"
           New-Item -ItemType Directory -Force $pkg | Out-Null
           Copy-Item "build\launcher\Release\PushFPS Native.exe" $pkg
-          Copy-Item build\Release\dxgi.dll "$pkg\pushfps-native-dxgi.dll"
+          Copy-Item build\Release\pushfps-native.dll "$pkg\pushfps-native-dxgi.dll"
+          Copy-Item build32\Release\pushfps-native.dll "$pkg\pushfps-native-x86.dll"
           Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md, SECURITY.md $pkg
           Copy-Item packaging\READ-ME-FIRST.txt $pkg
           Compress-Archive -Path "$pkg\*" -DestinationPath "package\PushFPS-Native-$v-win64.zip" -Force

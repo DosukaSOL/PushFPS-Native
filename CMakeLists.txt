@@ -8,8 +8,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")   # no runtime DLL to install beside a game
 
-if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "PushFPS Native is 64-bit only")
+# One DLL per architecture: 64-bit games get the x64 build, 32-bit games (most Direct3D 8 and 9 games,
+# and many older Direct3D 10 and 11 ones) the x86 build.
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(PFN_X86 OFF)
+else()
+    set(PFN_X86 ON)
 endif()
 
 option(PFN_BUILD_TESTS "Build the unit tests and the test games" ON)
@@ -68,6 +72,7 @@ add_library(pfn_minhook STATIC
     third_party/minhook/src/buffer.c
     third_party/minhook/src/hook.c
     third_party/minhook/src/trampoline.c
+    third_party/minhook/src/hde/hde32.c
     third_party/minhook/src/hde/hde64.c)
 target_include_directories(pfn_minhook PUBLIC third_party/minhook/include)
 
@@ -81,12 +86,19 @@ target_include_directories(pfn_imgui PUBLIC third_party/imgui third_party/imgui/
 target_compile_definitions(pfn_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS)
 
 # ---------------------------------------------------------------------------------------------
-# The DLL: dxgi.dll beside a game.
+# The DLL: copied beside a game as dxgi.dll, d3d9.dll, d3d8.dll, opengl32.dll or vulkan-1.dll.
 set(PFN_DLL_SOURCES
     src/core/Log.cpp
     src/core/Paths.cpp
     src/core/SteamLookup.cpp
     src/proxy/Proxy.cpp
+    src/front/Dxgi.cpp
+    src/front/D3D9.cpp
+    src/front/D3D8.cpp
+    src/front/OpenGL.cpp
+    src/front/Vulkan.cpp
+    src/front/Common.cpp
+    src/front/Copier12.cpp
     src/hooks/Hooks.cpp
     src/engine/Engine.cpp
     src/engine/FgPipeline.cpp
@@ -99,26 +111,58 @@ set(PFN_DLL_SOURCES
     src/swapchain/SwapChainProxy.cpp
     src/swapchain/GameSide11.cpp
     src/swapchain/GameSide12.cpp
-    src/proxy/dxgi.def
+    src/swapchain/GameSide10.cpp
+    src/proxy/exports.def
     resources/dll.rc)
+if(PFN_X86)
+    set(PFN_THUNKS src/proxy/thunks_x86)
+else()
+    set(PFN_THUNKS src/proxy/thunks_x64)
+endif()
 if(MSVC)
     enable_language(ASM_MASM)
-    list(APPEND PFN_DLL_SOURCES src/proxy/thunks.asm)
+    list(APPEND PFN_DLL_SOURCES ${PFN_THUNKS}.asm)
+    if(PFN_X86)
+        set_source_files_properties(${PFN_THUNKS}.asm PROPERTIES COMPILE_OPTIONS "/safeseh")
+    endif()
 else()
     enable_language(ASM)
-    list(APPEND PFN_DLL_SOURCES src/proxy/thunks_gnu.S)
+    list(APPEND PFN_DLL_SOURCES ${PFN_THUNKS}.S)
+endif()
+# d3d8to9 (BSD 2-clause, third_party/d3d8to9): Direct3D 8 games through Direct3D 9. Its own entry point is
+# replaced by src/front/D3D8.cpp, and it writes no log file (D3D8TO9NOLOG).
+set(PFN_D3D8TO9_SOURCES
+    third_party/d3d8to9/d3d8to9_base.cpp
+    third_party/d3d8to9/d3d8to9_device.cpp
+    third_party/d3d8to9/d3d8to9_index_buffer.cpp
+    third_party/d3d8to9/d3d8to9_surface.cpp
+    third_party/d3d8to9/d3d8to9_swap_chain.cpp
+    third_party/d3d8to9/d3d8to9_texture.cpp
+    third_party/d3d8to9/d3d8to9_vertex_buffer.cpp
+    third_party/d3d8to9/d3d8to9_volume.cpp
+    third_party/d3d8to9/d3d8types.cpp
+    third_party/d3d8to9/interface_query.cpp)
+list(APPEND PFN_DLL_SOURCES ${PFN_D3D8TO9_SOURCES})
+if(MSVC)
+    set_source_files_properties(${PFN_D3D8TO9_SOURCES} PROPERTIES COMPILE_OPTIONS "/W0")
 endif()
 add_library(pushfps_native SHARED ${PFN_DLL_SOURCES})
 add_dependencies(pushfps_native pfn_shaders)
-set_target_properties(pushfps_native PROPERTIES OUTPUT_NAME dxgi PREFIX "")
-target_include_directories(pushfps_native PRIVATE "${PFN_SHADER_DIR}" src)
-target_compile_definitions(pushfps_native PRIVATE PFN_VERSION_STRING="${PFN_VERSION_STRING}" UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
+set_target_properties(pushfps_native PROPERTIES OUTPUT_NAME pushfps-native PREFIX "")
+target_include_directories(pushfps_native PRIVATE "${PFN_SHADER_DIR}" src third_party/vulkan/include third_party/d3d8to9)
+target_compile_definitions(pushfps_native PRIVATE PFN_VERSION_STRING="${PFN_VERSION_STRING}" UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN D3D8TO9NOLOG
                            PFN_VERSION_COMMA=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0)
-# Never dxgi.lib: this DLL is dxgi.dll, and an import of itself would resolve to itself.
+# Never dxgi.lib, d3d9.lib, opengl32.lib or vulkan-1.lib: this DLL stands in for them, and an import of
+# itself would resolve to itself. Their functions are looked up in System32's own files at run time.
 target_link_libraries(pushfps_native PRIVATE pfn_minhook pfn_imgui d3d11 d3dcompiler user32 shell32 ole32 gdi32 advapi32)
 if(MSVC)
     target_compile_options(pushfps_native PRIVATE /W4 /permissive- /guard:cf /Zi /EHsc /utf-8)
-    target_link_options(pushfps_native PRIVATE /GUARD:CF /DEBUG /OPT:REF /OPT:ICF /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT)
+    target_link_options(pushfps_native PRIVATE /GUARD:CF /DEBUG /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT)
+    if(PFN_X86)
+        target_link_options(pushfps_native PRIVATE /SAFESEH /LARGEADDRESSAWARE)
+    else()
+        target_link_options(pushfps_native PRIVATE /HIGHENTROPYVA /CETCOMPAT)
+    endif()
     target_compile_options(pfn_imgui PRIVATE /utf-8)
 endif()
 

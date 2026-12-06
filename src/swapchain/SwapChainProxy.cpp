@@ -2,6 +2,7 @@
 // Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 #include "SwapChainProxy.h"
 
+#include <d3d10_1.h>
 #include <d3d11_4.h>
 #include <d3d12.h>
 #include <wrl/client.h>
@@ -15,6 +16,7 @@
 #include "../core/Pacing.h"
 #include "../engine/Engine.h"
 #include "../engine/Store.h"
+#include "../front/Deliver.h"
 #include "../hooks/Hooks.h"
 #include "GameSide.h"
 
@@ -28,9 +30,6 @@ public:
     SwapChainProxy(IUnknown* factory, IUnknown* device, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1& desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC& fs,
                    std::unique_ptr<Engine> engine, std::unique_ptr<GameSide> side)
         : factory_(factory), device_(device), hwnd_(hwnd), desc_(desc), fullscreen_(fs), engine_(std::move(engine)), side_(std::move(side)) {
-        LARGE_INTEGER f{};
-        QueryPerformanceFrequency(&f);
-        freq_ = double(f.QuadPart);
         if (desc_.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) {
             latency_ = CreateSemaphoreW(nullptr, LONG(maxLatency_), 16, nullptr);
             engine_->setLatencySemaphore(latency_);
@@ -205,35 +204,14 @@ public:
 private:
     IDXGISwapChain4* real() const { return engine_->realSwapChain(); }
 
-    double now() const {
-        LARGE_INTEGER t{};
-        QueryPerformanceCounter(&t);
-        return double(t.QuadPart) / freq_;
-    }
-
     HRESULT present(UINT sync, UINT flags) {
         if (flags & DXGI_PRESENT_TEST) return engine_->status() == DXGI_STATUS_OCCLUDED ? DXGI_STATUS_OCCLUDED : S_OK;
-        engine_->maintain();
-        const Settings s = Store::get().settings();
-        if (s.enabled && s.fpsLimit > 0) {
-            const double start = now();
-            const double wait = limiter_.wait(start, s.fpsLimit);
-            if (wait > 0.0) {
-                if (wait > 0.002) Sleep(DWORD((wait - 0.0015) * 1000.0));
-                while (now() < start + wait) YieldProcessor();
-            }
-        }
-        UINT64 freeValue = 0;
-        const int slot = engine_->acquire((flags & DXGI_PRESENT_DO_NOT_WAIT) ? 0 : 1000, freeValue);
-        if (slot < 0) {
-            if (flags & DXGI_PRESENT_DO_NOT_WAIT) return DXGI_ERROR_WAS_STILL_DRAWING;
-            ++dropped_;
-            if (dropped_ < 10 || (dropped_ % 600) == 0) PFN_LOG("a frame was dropped: nothing was free for 1 s (%u so far)", dropped_);
-        } else {
-            const UINT64 ready = engine_->nextReadyValue();
-            if (side_->copy(*engine_, index_, slot, freeValue, ready)) engine_->submit(slot, ready, sync, flags);
-            else engine_->giveBack(slot);
-        }
+        const bool doNotWait = (flags & DXGI_PRESENT_DO_NOT_WAIT) != 0;
+        const bool handed = deliverer_.deliver(*engine_, sync, flags, doNotWait, [&](int slot, UINT64 waitFree, UINT64 signalReady) {
+            if (!side_->copy(*engine_, index_, slot, waitFree, signalReady)) return Deliverer::Copied::Failed;
+            return side_->keyed() ? Deliverer::Copied::Keyed : Deliverer::Copied::Gpu;
+        });
+        if (!handed && doNotWait) return DXGI_ERROR_WAS_STILL_DRAWING;
         if (side_->bufferCount() > 1) index_ = (index_ + 1) % side_->bufferCount();
         ++presents_;
         const HRESULT st = engine_->status();
@@ -282,11 +260,9 @@ private:
     std::unique_ptr<GameSide> side_;
     UINT index_ = 0;
     UINT presents_ = 0;
-    UINT dropped_ = 0;
     UINT maxLatency_ = 1;
     HANDLE latency_ = nullptr;
-    FrameLimiter limiter_;
-    double freq_ = 1;
+    Deliverer deliverer_;
 };
 
 }  // namespace
@@ -306,7 +282,18 @@ HRESULT createSwapChainProxy(IUnknown* factory, IUnknown* device, HWND hwnd, DXG
     std::unique_ptr<GameSide> side;
     ComPtr<ID3D12CommandQueue> queue;
     ComPtr<ID3D11Device> d11;
-    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&queue)))) {
+    ComPtr<ID3D10Device> d10;
+    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&d10)))) {
+        // Asked first: a Direct3D 10 device may answer for Direct3D 11 too, but its game wants Direct3D 10 buffers.
+        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<IDXGIAdapter> adapter;
+        DXGI_ADAPTER_DESC ad{};
+        if (FAILED(d10.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&ad))) return S_FALSE;
+        init.luid = ad.AdapterLuid;
+        init.api = "Direct3D 10";
+        init.keyedMutex = true;
+        side = makeGameSide10(d10.Get());
+    } else if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&queue)))) {
         ComPtr<ID3D12Device> d12;
         if (FAILED(queue->GetDevice(IID_PPV_ARGS(&d12)))) return S_FALSE;
         init.luid = d12->GetAdapterLuid();
@@ -323,7 +310,7 @@ HRESULT createSwapChainProxy(IUnknown* factory, IUnknown* device, HWND hwnd, DXG
         side = makeGameSide11(d11.Get());
         if (typelessFormat(desc.Format) != DXGI_FORMAT_UNKNOWN) hooks::hookD3D11Views(d11.Get());
     } else {
-        PFN_LOG("not handled: neither a Direct3D 11 device nor a Direct3D 12 queue");
+        PFN_LOG("not handled: neither a Direct3D 10 or 11 device nor a Direct3D 12 queue");
         return S_FALSE;
     }
     if (desc.Width == 0 || desc.Height == 0) {

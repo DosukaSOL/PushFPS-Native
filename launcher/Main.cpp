@@ -4,10 +4,12 @@
 // The PushFPS Native app: the games PushFPS Native is installed in, their settings, and the safety
 // notice. It never runs a game, never reads a game's memory and never connects to the internet; its
 // links open in the browser. From a command line (for scripts and tests):
-//   "PushFPS Native.exe" --check <game.exe>      what it finds (exit 0 fine, 3 blocked, 4 not 64-bit,
-//                                                 7 a 32-bit program beside it, 8 online play too)
-//   "PushFPS Native.exe" --install <game.exe> [--keep-other] [--offline]
+//   "PushFPS Native.exe" --check <game.exe>      what it finds (exit 0 fine, 3 blocked, 4 not an x64 or
+//                                                 x86 program, 7 a program of the other architecture beside
+//                                                 it that loads the same library, 8 online play too)
+//   "PushFPS Native.exe" --install <game.exe> [--keep-other] [--offline] [--as <library>]
 //       --offline: the player will play this game offline (needed where Steam lists online play too)
+//       --as: dxgi.dll, d3d9.dll, d3d8.dll, opengl32.dll or vulkan-1.dll instead of the one read from the game
 //   "PushFPS Native.exe" --check <game.exe> --json  the same, as one line of JSON (for PushFPS's Native mode)
 //   "PushFPS Native.exe" --remove <game.exe>
 #include <windows.h>
@@ -50,7 +52,9 @@ std::wstring appFolder() {
     return folderOf(p);
 }
 
-std::wstring ourDll() { return appFolder() + L"\\pushfps-native-dxgi.dll"; }
+// The two builds of the DLL the app copies beside games (the 64-bit one keeps its old file name).
+std::wstring dll64() { return appFolder() + L"\\pushfps-native-dxgi.dll"; }
+std::wstring dll86() { return appFolder() + L"\\pushfps-native-x86.dll"; }
 
 void out(const std::wstring& line) {
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -80,6 +84,9 @@ std::string checkJson(const Scan& s, int code) {
     j += ",\"code\":" + std::to_string(code);
     j += std::string(",\"readable\":") + (s.readable ? "true" : "false");
     j += std::string(",\"x64\":") + (s.x64 ? "true" : "false");
+    j += std::string(",\"arch\":\"") + (s.x64 ? "x64" : s.x86 ? "x86" : "other") + "\"";
+    j += ",\"installAs\":" + jsonText(s.installAs);
+    j += ",\"oursElsewhere\":" + jsonText(paths::narrow(s.oursElsewhere));
     j += ",\"graphics\":" + jsonText(s.apiSummary());
     j += std::string(",\"likelySupported\":") + (s.likelySupported() ? "true" : "false");
     j += ",\"antiCheat\":" + jsonText(s.antiCheat);
@@ -113,33 +120,36 @@ int resultCode(Result r) {
 
 int commandLine(int argc, wchar_t** argv) {
     const std::wstring cmd = argv[1];
-    if (argc < 3) { out(L"usage: --check|--install|--remove <game.exe> [--keep-other] [--offline]"); return 2; }
+    if (argc < 3) { out(L"usage: --check|--install|--remove <game.exe> [--keep-other] [--offline] [--as <library>]"); return 2; }
     const std::wstring exe = argv[2];
     bool keep = false, offline = false;
+    std::string as;
     for (int i = 3; i < argc; ++i) {
         keep = keep || std::wstring(argv[i]) == L"--keep-other";
         offline = offline || std::wstring(argv[i]) == L"--offline";
+        if (std::wstring(argv[i]) == L"--as" && i + 1 < argc) as = paths::narrow(argv[++i]);
     }
     bool json = false;
     for (int i = 3; i < argc; ++i) json = json || std::wstring(argv[i]) == L"--json";
     if (cmd == L"--check" && json) {
-        const Scan s = scan(exe);
-        const int code = !s.antiCheat.empty() ? 3 : (s.readable && !s.x64) ? 4 : !s.blocker32.empty() ? 7 : s.onlineToo ? 8 : 0;
+        const Scan s = scan(exe, as);
+        const int code = !s.antiCheat.empty() ? 3 : (s.readable && !s.x64 && !s.x86) ? 4 : !s.blocker32.empty() ? 7 : s.onlineToo ? 8 : 0;
         out(paths::widen(checkJson(s, code)));
         return code;
     }
     if (cmd == L"--check") {
-        const Scan s = scan(exe);
-        out(L"program: " + std::wstring(s.readable ? (s.x64 ? L"64-bit" : L"not 64-bit") : L"not readable"));
-        out(L"graphics: " + paths::widen(s.apiSummary()));
+        const Scan s = scan(exe, as);
+        out(L"program: " + std::wstring(s.readable ? (s.x64 ? L"64-bit" : s.x86 ? L"32-bit" : L"not for x64 or x86") : L"not readable"));
+        out(L"graphics: " + paths::widen(s.apiSummary()) + L", installed as " + paths::widen(s.installAs));
         out(L"anti-cheat: " + (s.antiCheat.empty() ? std::wstring(L"none found") : paths::widen(s.antiCheat) + L" (" + s.antiCheatWhere + L")"));
-        out(L"dxgi.dll: " + std::wstring(s.dxgi == Scan::Dxgi::None ? L"none" : s.dxgi == Scan::Dxgi::Ours ? L"PushFPS Native " + paths::widen(s.oursVersion) : L"another mod's"));
-        if (!s.blocker32.empty()) out(L"32-bit program in the folder: " + s.blocker32);
+        out(paths::widen(s.installAs) + L": " + std::wstring(s.dxgi == Scan::Dxgi::None ? L"none" : s.dxgi == Scan::Dxgi::Ours ? L"PushFPS Native " + paths::widen(s.oursVersion) : L"another mod's"));
+        if (!s.oursElsewhere.empty()) out(L"PushFPS Native is already beside it as " + s.oursElsewhere);
+        if (!s.blocker32.empty()) out(L"a program of the other architecture in the folder loads it too: " + s.blocker32);
         if (s.steamGame)
             out(L"Steam: app " + std::to_wstring(s.steamAppId) + (s.steamInfoRead ? L", \"" + paths::widen(s.steamName) + L"\"" : std::wstring(L", no record of it found")) +
                 (s.onlineToo ? L", " + paths::widen(s.onlineReason) : std::wstring()));
         if (!s.antiCheat.empty()) return 3;
-        if (s.readable && !s.x64) return 4;
+        if (s.readable && !s.x64 && !s.x86) return 4;
         if (!s.blocker32.empty()) return 7;
         if (s.onlineToo) return 8;
         return 0;
@@ -148,7 +158,7 @@ int commandLine(int argc, wchar_t** argv) {
     Result r = Result::Failed;
     if (cmd == L"--install") {
         out(L"PushFPS Native is only for single-player games without anti-cheat: anti-cheat software cannot tell it from a cheat.");
-        r = install(exe, ourDll(), keep, offline, message);
+        r = install(exe, dll64(), dll86(), keep, offline, as, message);
     } else if (cmd == L"--remove") {
         r = remove(exe, message);
     } else {
@@ -336,6 +346,7 @@ struct Ui {
     bool messageBad = false;
     bool keepOther = false;
     bool playsOffline = false;
+    int installAs = 0;            // 0: the library read from the game; 1..5: libraryNames()[n - 1]
     bool safetyAck = false;
     bool aboutOpen = false;
     HWND hwnd = nullptr;
@@ -345,26 +356,31 @@ struct Ui {
         message.clear();
         keepOther = false;
         playsOffline = false;
+        installAs = 0;
         if (i >= 0 && i < int(data.games.size())) {
             scan = launcher::scan(data.games[size_t(i)]);
             settings = loadSettings(data.games[size_t(i)]);
         }
     }
 
+    std::string as() const { return installAs > 0 ? libraryNames()[size_t(installAs - 1)] : std::string(); }
+
+    void rescan() { scan = launcher::scan(data.games[size_t(selected)], as()); }
+
     void act(bool installing) {
         const std::wstring exe = data.games[size_t(selected)];
         // An update keeps the word given at the first install (the game was installed for offline play).
         const bool offline = playsOffline || scan.dxgi == Scan::Dxgi::Ours;
-        Result r = installing ? install(exe, ourDll(), keepOther, offline, message) : remove(exe, message);
+        Result r = installing ? install(exe, dll64(), dll86(), keepOther, offline, as(), message) : remove(exe, message);
         if (r == Result::AccessDenied) {
             const int code = elevated((installing ? L"--install \"" : L"--remove \"") + exe + L"\"" + (keepOther ? L" --keep-other" : L"") +
-                                      (installing && offline ? L" --offline" : L""));
+                                      (installing && offline ? L" --offline" : L"") + (installing && installAs > 0 ? L" --as " + paths::widen(as()) : L""));
             r = code == 0 ? Result::Ok : Result::Failed;
             message = code == 0 ? (installing ? L"Installed (with administrator rights)." : L"Removed (with administrator rights).")
                                 : code == -1 ? L"Administrator rights were not given; nothing was changed." : L"It did not work, even with administrator rights.";
         }
         messageBad = r != Result::Ok;
-        scan = launcher::scan(exe);
+        rescan();
     }
 };
 
@@ -414,7 +430,18 @@ void drawGame(Ui& ui) {
     ImGui::PopFont();
     ImGui::TextColored(kMuted, "%s", paths::narrow(folderOf(exe)).c_str());
     ImGui::Spacing();
-    ImGui::Text("Graphics: %s", s.apiSummary().c_str());
+    ImGui::Text("Graphics: %s, %s", s.apiSummary().c_str(), s.x86 ? "32-bit" : s.x64 ? "64-bit" : "unknown architecture");
+    {
+        // Which library PushFPS Native goes in as: read from the game, or chosen (a game that picks one
+        // at run time, or loads it without listing it).
+        std::string automatic = "Automatic (" + libraryFor(s.graphics, s.agilitySdk) + ")";
+        const char* items[] = {automatic.c_str(), "dxgi.dll (Direct3D 10, 11, 12)", "d3d9.dll (Direct3D 9)", "d3d8.dll (Direct3D 8)",
+                               "opengl32.dll (OpenGL)", "vulkan-1.dll (Vulkan)"};
+        ImGui::SetNextItemWidth(300);
+        if (s.dxgi == Scan::Dxgi::Ours) ImGui::BeginDisabled();
+        if (ImGui::Combo("Installed as", &ui.installAs, items, 6)) ui.rescan();
+        if (s.dxgi == Scan::Dxgi::Ours) ImGui::EndDisabled();
+    }
     if (s.steamGame) {
         if (s.steamInfoRead) ImGui::TextColored(kMuted, "Steam: %s (app %u), checked against Steam's record on this PC", s.steamName.c_str(), s.steamAppId);
         else ImGui::TextColored(kMuted, "Steam game%s: Steam's record of it was not found on this PC", s.steamAppId ? (" " + std::to_string(s.steamAppId)).c_str() : "");
@@ -425,21 +452,27 @@ void drawGame(Ui& ui) {
         else ImGui::TextColored(kBad, "Blocked: %s found", s.antiCheat.c_str());
         wrapped(kMuted, bySteam ? "PushFPS Native will not install here. Valve Anti-Cheat bans an account from a game's secured servers when it finds a changed game, and anti-cheat software cannot tell PushFPS Native from a cheat."
                                 : ("PushFPS Native will not install here (" + paths::narrow(fileOf(s.antiCheatWhere)) + "). Anti-cheat software cannot tell it from a cheat, and an account can be banned for it.").c_str());
-    } else if (s.readable && !s.x64) {
-        ImGui::TextColored(kBad, "A 32-bit program: PushFPS Native is 64-bit only.");
+    } else if (s.readable && !s.x64 && !s.x86) {
+        ImGui::TextColored(kBad, "Not a program for an x64 or x86 processor: PushFPS Native cannot run in it.");
     } else if (!s.blocker32.empty()) {
-        ImGui::TextColored(kBad, "%s in the same folder is a 32-bit program", paths::narrow(s.blocker32).c_str());
-        wrapped(kMuted, "With a 64-bit dxgi.dll beside it, it would no longer start. If the game's own program is in a subfolder of its own (Binaries\\Win64, for example), choose that one.");
+        ImGui::TextColored(kBad, "%s in the same folder is a %s program that loads %s too", paths::narrow(s.blocker32).c_str(), s.x64 ? "32-bit" : "64-bit",
+                           s.installAs.c_str());
+        wrapped(kMuted, "With a DLL of the other architecture beside it, it would no longer start. If the game's own program is in a subfolder of its own (Binaries\\Win64, for example), choose that one.");
+    } else if (!s.oursElsewhere.empty()) {
+        ImGui::TextColored(kWarn, "PushFPS Native is already beside this game as %s", paths::narrow(s.oursElsewhere).c_str());
+        wrapped(kMuted, "Remove it (choose that name above) before installing it under another one.");
     } else if (s.dxgi == Scan::Dxgi::Ours) {
-        ImGui::TextColored(kGreen, "Installed (PushFPS Native %s)", s.oursVersion.c_str());
+        ImGui::TextColored(kGreen, "Installed as %s (PushFPS Native %s)", s.installAs.c_str(), s.oursVersion.c_str());
     } else if (s.dxgi == Scan::Dxgi::Other) {
-        ImGui::TextColored(kWarn, "Another mod's dxgi.dll is here (ReShade, for example).");
-        ImGui::Checkbox("Keep it: PushFPS Native loads it after itself (dxgi.chain.dll)", &ui.keepOther);
+        ImGui::TextColored(kWarn, "Another mod's %s is here (ReShade, for example).", s.installAs.c_str());
+        const std::string chainName = s.installAs.substr(0, s.installAs.size() - 4) + ".chain.dll";
+        ImGui::Checkbox(("Keep it: PushFPS Native loads it after itself (" + chainName + ")").c_str(), &ui.keepOther);
     } else {
         ImGui::TextColored(kMuted, "Not installed");
     }
-    if (!s.likelySupported()) wrapped(kWarn, "This game does not seem to use Direct3D 11 or 12. PushFPS Native works only with those; in other games it simply does nothing.");
-    const bool blocked = !s.antiCheat.empty() || (s.readable && !s.x64) || !s.blocker32.empty();
+    if (!s.likelySupported()) wrapped(kWarn, "This program is not one PushFPS Native can run in.");
+    if (s.installAs == "d3d8.dll") wrapped(kMuted, "Direct3D 8 goes through Direct3D 9 (d3d8to9). Games with shaders need D3DX 9 (the DirectX End-User Runtime many games install) or Windows' own D3DCompiler; without them PushFPS Native leaves the game alone.");
+    const bool blocked = !s.antiCheat.empty() || (s.readable && !s.x64 && !s.x86) || !s.blocker32.empty() || !s.oursElsewhere.empty();
     if (!blocked && s.onlineToo) {
         wrapped(kWarn, (s.onlineReason + ". Online, the game's servers can ban a changed game: play it offline while PushFPS Native is installed, or remove it before you go online.").c_str());
         if (s.dxgi != Scan::Dxgi::Ours) ImGui::Checkbox("I play this game offline", &ui.playsOffline);

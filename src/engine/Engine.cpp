@@ -8,12 +8,10 @@
 
 #include "../core/Log.h"
 #include "../hooks/Hooks.h"
+#include "../proxy/Proxy.h"
 #include "Store.h"
 #include "TestDump.h"
 
-namespace pfn::proxy {
-HMODULE systemDxgi();
-}
 
 namespace pfn {
 namespace {
@@ -30,6 +28,8 @@ const char* formatName(DXGI_FORMAT f) {
     case DXGI_FORMAT_B8G8R8A8_UNORM: return "8-bit";
     case DXGI_FORMAT_R10G10B10A2_UNORM: return "10-bit";
     case DXGI_FORMAT_R16G16B16A16_FLOAT: return "16-bit float";
+    case DXGI_FORMAT_B8G8R8X8_UNORM: return "8-bit";
+    case DXGI_FORMAT_B5G6R5_UNORM: case DXGI_FORMAT_B5G5R5A1_UNORM: return "16-bit";
     default: return "other";
     }
 }
@@ -70,6 +70,9 @@ bool Engine::start(const Init& init, std::string& why) {
     encoding_ = encodingFor(storage_, gameColorSpace_);
     api_ = init.api;
     fullscreen_ = !init.fullscreen.Windowed;
+    keyed_ = init.keyedMutex;
+    reenterFullscreen_ = init.reenterFullscreen;
+    wantFullscreen_ = !init.fullscreen.Windowed;
 
     HMODULE sys = proxy::systemDxgi();
     auto createFactory2 = sys ? reinterpret_cast<HRESULT(WINAPI*)(UINT, REFIID, void**)>(GetProcAddress(sys, "CreateDXGIFactory2")) : nullptr;
@@ -150,7 +153,9 @@ DXGI_FORMAT Engine::outputFormat(bool hdr) const {
     if (encoding_ == 1) return DXGI_FORMAT_R16G16B16A16_FLOAT;
     if (encoding_ == 2) return DXGI_FORMAT_R10G10B10A2_UNORM;
     if (hdr) return DXGI_FORMAT_R16G16B16A16_FLOAT;
-    return storage_;
+    // A swapchain takes only these; Direct3D 9's own formats (16-bit colour, no alpha) are shown in 8-bit BGRA.
+    if (storage_ == DXGI_FORMAT_R8G8B8A8_UNORM || storage_ == DXGI_FORMAT_B8G8R8A8_UNORM) return storage_;
+    return DXGI_FORMAT_B8G8R8A8_UNORM;
 }
 
 bool Engine::makeSwapChain(const Init& init, std::string& why) {
@@ -198,15 +203,28 @@ bool Engine::makeSlots(std::string& why) {
         d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_DEFAULT;
         d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-        d.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
-        if (FAILED(device_->CreateTexture2D(&d, nullptr, &s.tex)) || FAILED(device_->CreateShaderResourceView(s.tex.Get(), nullptr, &s.srv))) {
+        d.MiscFlags = keyed_ ? D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX : D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
+        HRESULT hr = device_->CreateTexture2D(&d, nullptr, &s.tex);
+        if (FAILED(hr)) {                // 16-bit colour (Direct3D 9) may not be a render target on every card
+            d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            hr = device_->CreateTexture2D(&d, nullptr, &s.tex);
+        }
+        if (FAILED(hr) || FAILED(device_->CreateShaderResourceView(s.tex.Get(), nullptr, &s.srv))) {
             why = "shared frame textures";
             return false;
         }
-        Com<IDXGIResource1> r;
-        if (FAILED(s.tex.As(&r)) || FAILED(r->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &s.shared))) {
-            why = "shared frame handles";
-            return false;
+        if (keyed_) {
+            Com<IDXGIResource> r;
+            if (FAILED(s.tex.As(&s.mutex)) || FAILED(s.tex.As(&r)) || FAILED(r->GetSharedHandle(&s.shared))) {
+                why = "shared frame textures with a keyed mutex";
+                return false;
+            }
+        } else {
+            Com<IDXGIResource1> r;
+            if (FAILED(s.tex.As(&r)) || FAILED(r->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &s.shared))) {
+                why = "shared frame handles";
+                return false;
+            }
         }
         s.state = Slot::Free;
         s.freeValue = freeCounter_;
@@ -217,7 +235,7 @@ bool Engine::makeSlots(std::string& why) {
 
 void Engine::dropSlots() {
     for (Slot& s : slots_) {
-        if (s.shared) CloseHandle(s.shared);
+        if (s.shared && !keyed_) CloseHandle(s.shared);
         s = Slot{};
     }
 }
@@ -289,6 +307,39 @@ void Engine::submit(int slot, UINT64 readyValue, UINT syncInterval, UINT flags) 
     cv_.notify_all();
 }
 
+void Engine::submitPixels(int slot, std::shared_ptr<std::vector<unsigned char>> pixels, UINT pitch, UINT syncInterval, UINT flags) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        slots_[slot].state = Slot::Queued;
+        Frame f;
+        f.slot = slot;
+        f.sync = syncInterval;
+        f.flags = flags;
+        f.time = now();
+        f.pixels = std::move(pixels);
+        f.pitch = pitch;
+        queue_.push_back(std::move(f));
+    }
+    cv_.notify_all();
+}
+
+bool Engine::waitReady(UINT64 value, DWORD timeoutMs) {
+    if (!readyFence_ || readyFence_->GetCompletedValue() >= value) return true;
+    HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!e) return false;
+    bool done = SUCCEEDED(readyFence_->SetEventOnCompletion(value, e)) && WaitForSingleObject(e, timeoutMs) == WAIT_OBJECT_0;
+    CloseHandle(e);
+    return done;
+}
+
+// A frame taken out of the queue unshown (a pause): a texture behind a keyed mutex is handed back
+// to the game with key 0, as the presenter would have.
+void Engine::dropQueued(const Frame& f) {
+    Slot& s = slots_[f.slot];
+    if (s.mutex && SUCCEEDED(s.mutex->AcquireSync(1, 500))) s.mutex->ReleaseSync(0);
+    s.state = Slot::Free;
+}
+
 void Engine::pause() {
     std::unique_lock<std::mutex> lock(mutex_);
     pauseWanted_ = true;
@@ -296,7 +347,7 @@ void Engine::pause() {
     if (!cv_.wait_for(lock, std::chrono::seconds(3), [&] { return paused_ || quit_ || failed_; }))
         PFN_LOG("pause: the presenter did not stop within 3 s");
     while (!queue_.empty()) {
-        slots_[queue_.front().slot].state = Slot::Free;
+        dropQueued(queue_.front());
         queue_.pop_front();
         if (latencySemaphore_) ReleaseSemaphore(latencySemaphore_, 1, nullptr);
     }
@@ -343,6 +394,7 @@ HRESULT Engine::resize(UINT width, UINT height, DXGI_FORMAT storage) {
 }
 
 HRESULT Engine::setFullscreenState(BOOL fullscreen, IDXGIOutput* target) {
+    wantFullscreen_ = fullscreen != FALSE;
     pause();
     const HRESULT hr = swap_->SetFullscreenState(fullscreen, target);
     BOOL now = FALSE;
@@ -375,6 +427,16 @@ HRESULT Engine::setHdrMetadata(DXGI_HDR_METADATA_TYPE type, UINT size, void* dat
 }
 
 void Engine::maintain() {
+    // Direct3D 9 knows nothing of DXGI's fullscreen: after alt-tab it is entered again by PushFPS
+    // Native once the game's window is in front again (tried at most once a second).
+    if (reenterFullscreen_ && wantFullscreen_ && !fullscreen_.load() && !failed_ && GetForegroundWindow() == hwnd_ && !IsIconic(hwnd_)) {
+        const double t = now();
+        if (t - fullscreenTriedAt_ > 1.0) {
+            fullscreenTriedAt_ = t;
+            const HRESULT hr = setFullscreenState(TRUE, nullptr);
+            PFN_LOG("fullscreen entered again: 0x%08lx", static_cast<unsigned long>(hr));
+        }
+    }
     const bool want = hdrWanted_.load() && encoding_ == 0 && !fullscreen_.load();
     if (want == hdrActive_ || failed_) return;
     pause();
@@ -475,6 +537,7 @@ void Engine::presenterLoop() {
 
 void Engine::releaseSlot(int slot) {
     ctx_->Signal(freeFence_.Get(), ++freeCounter_);
+    if (slots_[slot].mutex) slots_[slot].mutex->ReleaseSync(0);
     ctx_->Flush();
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -505,7 +568,9 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     const double t0 = now();
     if (t0 - displayCheckedAt_ > 2.0) { updateDisplay(); displayCheckedAt_ = t0; }
     hdrWanted_ = s.enabled && s.hdr && displayHdr_ && encoding_ == 0;
-    ctx_->Wait(readyFence_.Get(), f.ready);
+    if (f.pixels) ctx_->UpdateSubresource(slots_[f.slot].tex.Get(), 0, nullptr, f.pixels->data(), f.pitch, 0);
+    if (f.ready) ctx_->Wait(readyFence_.Get(), f.ready);
+    if (slots_[f.slot].mutex && slots_[f.slot].mutex->AcquireSync(1, 2000) != S_OK) PFN_LOG("a frame's keyed mutex was not handed over in 2 s");
 
     const int wanted = s.enabled ? s.fgMultiplier : 1;
     if (wanted > 1) pacer_.realFrame(f.time);

@@ -5,6 +5,7 @@
 // API), and the copy of a finished one into PushFPS Native's shared texture, on the game's queue,
 // ordered by the shared fences.
 #pragma once
+#include <d3d10_1.h>
 #include <d3d11_4.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -29,9 +30,12 @@ public:
     virtual HRESULT getBuffer(UINT index, REFIID riid, void** out) = 0;
     virtual UINT bufferCount() const = 0;     // how many the game can address (1 for Direct3D 11)
     virtual bool copy(Engine& engine, UINT buffer, int slot, UINT64 waitFree, UINT64 signalReady) = 0;
+    // The copy hands the texture over with its keyed mutex rather than the shared fences (Direct3D 10).
+    virtual bool keyed() const { return false; }
     virtual const char* api() const = 0;
 };
 
+std::unique_ptr<GameSide> makeGameSide10(ID3D10Device* device);
 std::unique_ptr<GameSide> makeGameSide11(ID3D11Device* device);
 std::unique_ptr<GameSide> makeGameSide12(ID3D12CommandQueue* queue);
 

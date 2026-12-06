@@ -19,6 +19,11 @@ struct Settings {
     int fgMultiplier = 1;         // 1 off, 2, 3 or 4: frames shown for every frame the game makes
     int pacing = 0;               // 0 V-Sync (no tearing), 1 VRR / tearing (G-SYNC, FreeSync)
     bool holdStill = true;        // keep pixels that stood still for several frames (HUDs) real
+    int fgMode = 0;               // 0 the multiplier above, 1 adaptive: as many frames as reach fgTarget per second
+    int fgTarget = 0;             // adaptive: frames shown per second; 0 the screen's own refresh rate
+    int fastMotion = 0;           // motion too fast to follow: 0 make frames anyway, 1 repeat a real frame, 2 blend the two
+    bool useDepth = true;         // use the game's depth buffer to tell what is in front, when PushFPS Native finds one
+    bool lowLatency = false;      // Lower delay: the game's next frame starts once the card has finished the one before
     // Native HDR
     bool hdr = false;             // SDR game on an HDR screen: brighter highlights (needs Windows HDR on)
     float paperNits = 200.0f;
@@ -48,6 +53,9 @@ struct Settings {
     void clamp() {
         fgMultiplier = std::clamp(fgMultiplier, 1, 4);
         pacing = std::clamp(pacing, 0, 1);
+        fgMode = std::clamp(fgMode, 0, 1);
+        fgTarget = fgTarget <= 0 ? 0 : std::clamp(fgTarget, 30, 500);
+        fastMotion = std::clamp(fastMotion, 0, 2);
         paperNits = std::clamp(paperNits, 80.0f, 500.0f);
         peakNits = peakNits <= 0.0f ? 0.0f : std::clamp(peakNits, 200.0f, 10000.0f);
         highlights = std::clamp(highlights, 0.0f, 1.0f);
@@ -121,6 +129,11 @@ inline Settings parse(const std::string& text) {
         else if (k == "FrameGeneration" && toInt(v, i)) s.fgMultiplier = i;
         else if (k == "Pacing" && toInt(v, i)) s.pacing = i;
         else if (k == "HoldStillPixels") s.holdStill = toBool(v, s.holdStill);
+        else if (k == "FrameGenerationMode" && toInt(v, i)) s.fgMode = i;
+        else if (k == "FrameGenerationTarget" && toInt(v, i)) s.fgTarget = i;
+        else if (k == "FastMotion" && toInt(v, i)) s.fastMotion = i;
+        else if (k == "UseDepth") s.useDepth = toBool(v, s.useDepth);
+        else if (k == "LowerDelay") s.lowLatency = toBool(v, s.lowLatency);
         else if (k == "NativeHDR") s.hdr = toBool(v, s.hdr);
         else if (k == "PaperWhite" && toFloat(v, f)) s.paperNits = f;
         else if (k == "PeakBrightness" && toFloat(v, f)) s.peakNits = f;
@@ -156,6 +169,11 @@ inline std::string write(const Settings& in) {
                   "FrameGeneration=%d\n"
                   "Pacing=%d\n"
                   "HoldStillPixels=%d\n"
+                  "FrameGenerationMode=%d\n"
+                  "FrameGenerationTarget=%d\n"
+                  "FastMotion=%d\n"
+                  "UseDepth=%d\n"
+                  "LowerDelay=%d\n"
                   "NativeHDR=%d\n"
                   "PaperWhite=%.0f\n"
                   "PeakBrightness=%.0f\n"
@@ -175,7 +193,7 @@ inline std::string write(const Settings& in) {
                   "MenuCtrl=%d\n"
                   "MenuShift=%d\n"
                   "MenuAlt=%d\n",
-                  s.enabled, s.fgMultiplier, s.pacing, s.holdStill, s.hdr, s.paperNits, s.peakNits, s.highlights,
+                  s.enabled, s.fgMultiplier, s.pacing, s.holdStill, s.fgMode, s.fgTarget, s.fastMotion, s.useDepth, s.lowLatency, s.hdr, s.paperNits, s.peakNits, s.highlights,
                   s.hdrSaturation, s.gamma, s.sharpen, s.brightness, s.contrast, s.saturation, s.fpsLimit, s.perfOverlay,
                   s.perfCorner, s.startupNotice, s.menuScale, s.menuKey, s.menuCtrl, s.menuShift, s.menuAlt);
     return buf;

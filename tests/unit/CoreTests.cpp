@@ -27,6 +27,16 @@ int main() {
               "settings written and read back are the same");
     }
     {
+        Settings s;
+        s.fgMode = 1; s.fgTarget = 144; s.fastMotion = 2; s.useDepth = false; s.lowLatency = true;
+        const Settings r = settings_file::parse(settings_file::write(s));
+        check(r.fgMode == 1 && r.fgTarget == 144 && r.fastMotion == 2 && !r.useDepth && r.lowLatency,
+              "adaptive frame generation, fast motion, depth and Lower delay are written and read back");
+        const Settings d = settings_file::parse("FrameGenerationMode=7\nFrameGenerationTarget=9\nFastMotion=-3\n");
+        check(d.fgMode == 1 && d.fgTarget == 30 && d.fastMotion == 0 && d.useDepth && !d.lowLatency,
+              "their values out of range are brought into range; the rest keep their defaults");
+    }
+    {
         const Settings r = settings_file::parse("FrameGeneration=9\nPaperWhite=5\nPeakBrightness=99999\nSharpen=abc\nFPSLimit=-4\nMenuKey=0\n");
         check(r.fgMultiplier == 4 && r.paperNits == 80 && r.peakNits == 10000 && r.sharpen == 0 && r.fpsLimit == 0 && r.menuKey == 0x4E,
               "out-of-range values are brought into range, and words where numbers belong keep the default");

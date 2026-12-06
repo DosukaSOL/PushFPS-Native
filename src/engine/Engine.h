@@ -21,6 +21,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "../core/Pacing.h"
 #include "../core/Settings.h"
@@ -44,6 +45,12 @@ public:
         DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen{};
         IDXGIOutput* output = nullptr;
         const char* api = "";
+        // Direct3D 10 cannot open shared fences: its frames come through textures with a keyed mutex
+        // (key 0: the game may write, key 1: PushFPS Native may read), shared by legacy handles.
+        bool keyedMutex = false;
+        // A library without DXGI's own fullscreen calls (Direct3D 9) asked for fullscreen: it is
+        // entered again whenever the game's window comes back to the front after alt-tab.
+        bool reenterFullscreen = false;
     };
     static std::unique_ptr<Engine> create(const Init& init, std::string& why);
     ~Engine();
@@ -60,6 +67,16 @@ public:
     void giveBack(int slot);
     UINT64 nextReadyValue() { return ++readyCounter_; }
     void submit(int slot, UINT64 readyValue, UINT syncInterval, UINT flags);
+    // A frame copied through the processor (OpenGL and Vulkan without sharing between the two
+    // libraries): the presenter uploads `pixels` (rows `pitch` bytes apart, the storage format) into
+    // the texture before it is used.
+    void submitPixels(int slot, std::shared_ptr<std::vector<unsigned char>> pixels, UINT pitch, UINT syncInterval, UINT flags);
+    // Waits (at most `timeoutMs`) until the ready fence has reached `value`: the game's copy of that
+    // frame, and so everything the game drew before it, is finished.
+    bool waitReady(UINT64 value, DWORD timeoutMs);
+    // The keyed mutex of a shared texture (Init::keyedMutex), for the game side; null otherwise.
+    bool keyedMutex() const { return keyed_; }
+    DXGI_FORMAT storage() const { return storage_; }
     HRESULT status() const { return status_.load(); }
     UINT presentCount() const { return presents_.load(); }
 
@@ -82,7 +99,8 @@ private:
     struct Slot {
         Com<ID3D11Texture2D> tex;
         Com<ID3D11ShaderResourceView> srv;
-        HANDLE shared = nullptr;
+        HANDLE shared = nullptr;           // an NT handle (closed with the slot), or a legacy one (never closed)
+        Com<IDXGIKeyedMutex> mutex;        // with Init::keyedMutex
         UINT64 freeValue = 0;
         enum State { Free, Writing, Queued, Held } state = Free;
     };
@@ -91,6 +109,8 @@ private:
         UINT64 ready = 0;
         UINT sync = 1, flags = 0;
         double time = 0;
+        std::shared_ptr<std::vector<unsigned char>> pixels;   // a frame copied through the processor
+        UINT pitch = 0;
     };
     Engine() = default;
     bool start(const Init& init, std::string& why);
@@ -109,6 +129,7 @@ private:
     void process(const Frame& f, const Settings& s);
     void show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags);
     void releaseSlot(int slot);
+    void dropQueued(const Frame& f);
     void updateDisplay();
     double now() const;
     void waitUntil(double t);
@@ -140,6 +161,10 @@ private:
     DXGI_COLOR_SPACE_TYPE outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     UINT encoding_ = 0;
     bool tearing_ = false;
+    bool keyed_ = false;
+    bool reenterFullscreen_ = false;
+    bool wantFullscreen_ = false;
+    double fullscreenTriedAt_ = 0;
     std::atomic<bool> fullscreen_{false};
     std::atomic<bool> hdrWanted_{false};
     bool hdrActive_ = false;
