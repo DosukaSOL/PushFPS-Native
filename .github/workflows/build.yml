@@ -386,7 +386,7 @@ jobs:
           Remove-Item Env:OTHERMOD_CALL_BACK
           Get-Content "$game\othermod-callback.txt" -ErrorAction SilentlyContinue
           if (-not (Select-String -Path "$game\othermod-callback.txt" -Pattern "passed on: as Windows answers" -SimpleMatch -Quiet)) { throw "the kept mod's call back into PushFPS Native was not passed on to Windows" }
-          if (-not (Select-String -Path "$game\othermod-callback.txt" -Pattern "factory: made" -SimpleMatch -Quiet)) { throw "the kept mod's call back got no factory" }
+          if (-not (Select-String -Path "$game\othermod-callback.txt" -Pattern "factory: as Windows answers" -SimpleMatch -Quiet)) { throw "the kept mod's call for a factory did not get Windows' own answer" }
           Remove-Item "$game\othermod-callback.txt"
           if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log" -Pattern "dxgi.chain.dll beside the game" -Quiet)) { throw "the chained mod was not loaded" }
           if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log" -Pattern "^\[.*\] swapchain:" -Quiet)) { throw "PushFPS Native did not take the swapchain with a chained mod" }
