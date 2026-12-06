@@ -801,19 +801,19 @@ jobs:
             if ($j.code -ne 0 -or $j.dxgi -ne "ours" -or $j.version -ne "${{ steps.version.outputs.version }}" -or -not $j.x64 -or $j.graphics -notmatch "Direct3D 11" -or $j.class -ne "verified" -or
                 $j.needs -ne "" -or $j.record -ne "ok") { throw "json for the single-player game: $($j | ConvertTo-Json -Compress)" }
             # The DLL reads Steam's record for itself, every time the game starts.
-            Works \"$apps\OnlineToo" "on your word that you play it offline" "a single-player game with online play ($v)"
-            Works \"$apps\SinglePlayer" "this game: verified" "a single-player Steam game ($v)"
+            Works "$apps\OnlineToo" "on your word that you play it offline" "a single-player game with online play ($v)"
+            Works "$apps\SinglePlayer" "this game: verified" "a single-player Steam game ($v)"
             if (-not (Select-String -Path $log -Pattern "record read" -SimpleMatch -Quiet)) { throw "Steam's record was not read ($v)" }
             # The player's word taken out of the record by hand: the online game is left alone.
             $ini = "$apps\OnlineToo\pushfps-native-install.ini"
             (Get-Content $ini) -replace "^PlaysOffline=1", "PlaysOffline=0" | Set-Content $ini
-            StaysOut \"$apps\OnlineToo" "does not hold your word that you play it offline" "the online game without the player's word ($v)"
+            StaysOut "$apps\OnlineToo" "does not hold your word that you play it offline" "the online game without the player's word ($v)"
             Run 0 @("--install", $online, "--offline")
             # An update changes the games: the single-player one now lists Valve Anti-Cheat, the other one
             # multiplayer only. PushFPS Native is still beside both, and stays out of both.
             python scripts/make_steam_fixture.py $lib "$env:TESTS\TestGame11.exe" $v turned
-            StaysOut \"$apps\SinglePlayer" "off: Steam lists Valve Anti-Cheat" "a game that got Valve Anti-Cheat with an update ($v)"
-            StaysOut \"$apps\OnlineToo" "off: Steam lists this game as multiplayer without a single-player mode" "a game that became multiplayer only ($v)"
+            StaysOut "$apps\SinglePlayer" "off: Steam lists Valve Anti-Cheat" "a game that got Valve Anti-Cheat with an update ($v)"
+            StaysOut "$apps\OnlineToo" "off: Steam lists this game as multiplayer without a single-player mode" "a game that became multiplayer only ($v)"
             $j = Get-NativeCheck "$apps\SinglePlayer\TestGame11.exe"
             if ($j.code -ne 3 -or $j.class -ne "blocked" -or $j.dxgi -ne "ours") { throw "json for the game that got VAC: $($j | ConvertTo-Json -Compress)" }
             Run 3 @("--install", $single, "--confirm-single-player")
@@ -821,18 +821,18 @@ jobs:
             # no word was ever given for the single-player one. Neither is taken for safe.
             foreach ($state in "broken", "absent") {
               python scripts/make_steam_fixture.py $lib "$env:TESTS\TestGame11.exe" $v $state
-              StaysOut \"$apps\SinglePlayer" "Steam's record of this game could not be read" "Steam's record $state, single-player game ($v)"
-              StaysOut \"$apps\OnlineToo" "Steam's record of this game could not be read" "Steam's record $state, online game ($v)"
+              StaysOut "$apps\SinglePlayer" "Steam's record of this game could not be read" "Steam's record $state, single-player game ($v)"
+              StaysOut "$apps\OnlineToo" "Steam's record of this game could not be read" "Steam's record $state, online game ($v)"
               $j = Get-NativeCheck "$apps\SinglePlayer\TestGame11.exe"
               if ($j.code -ne 13 -or $j.class -ne "unknown" -or $j.needs -ne "single-player" -or $j.steamInfoRead) { throw "json with Steam's record $state`: $($j | ConvertTo-Json -Compress)" }
             }
             # With the player's own word it works again, and says on whose word.
             Run 0 @("--install", $single, "--confirm-single-player")
-            Works \"$apps\SinglePlayer" "on your word that it is a single-player game without anti-cheat" "a game nobody could check, on the player's word ($v)"
+            Works "$apps\SinglePlayer" "on your word that it is a single-player game without anti-cheat" "a game nobody could check, on the player's word ($v)"
             # Steam's record back as it was: the record decides again.
             python scripts/make_steam_fixture.py $lib "$env:TESTS\TestGame11.exe" $v
-            Works \"$apps\SinglePlayer" "this game: verified" "Steam's record readable again ($v)"
-            Works \"$apps\OnlineToo" "on your word that you play it offline" "Steam's record readable again, online game ($v)"
+            Works "$apps\SinglePlayer" "this game: verified" "Steam's record readable again ($v)"
+            Works "$apps\OnlineToo" "on your word that you play it offline" "Steam's record readable again, online game ($v)"
             Run 0 @("--remove", $online)
             Run 0 @("--remove", $single)
             if ((Test-Path "$apps\OnlineToo\dxgi.dll") -or (Test-Path "$apps\SinglePlayer\pushfps-native-install.ini")) { throw "not removed from the Steam games" }
