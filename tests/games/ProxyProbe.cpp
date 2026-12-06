@@ -138,11 +138,12 @@ void callsDxgi(const Library& l, int turn) {
             const HRESULT sys = l.sys<Debug1>("DXGIGetDebugInterface1")(0, kIidUnknown, reinterpret_cast<void**>(&b));
             // PushFPS Native can answer this call in three ways only: with what Windows' function returns
             // (it passes the call on), with its own "not there" (E_NOTIMPL, when it found no function to pass
-            // on to), or by stopping the program. Windows' function itself gives different failures while
-            // its debug library is being looked for from several threads at once (seen once in two hundred
-            // starts on the build machine), so two failures that differ are not PushFPS Native's doing unless
-            // its own is the "not there".
-            const bool passedOn = ours == sys || (FAILED(ours) && FAILED(sys) && ours != E_NOTIMPL);
+            // on to), or by stopping the program. Windows' function itself answers differently from one call
+            // to the next while its debug library is being looked for from several threads at once (on the
+            // build machine, about once in two hundred starts: 0x887A002D "component missing" for the first
+            // call and success for the one right after it). So a difference is PushFPS Native's doing only
+            // when its answer is its own "not there".
+            const bool passedOn = ours == sys || ours != E_NOTIMPL;
             if (ours != sys) std::printf("%s dxgi: DXGIGetDebugInterface1 gave 0x%08lX through PushFPS Native and 0x%08lX from System32 directly\n", passedOn ? "NOTE" : "FAIL", static_cast<unsigned long>(ours), static_cast<unsigned long>(sys));
             check(passedOn, "dxgi: DXGIGetDebugInterface1 is passed on to System32's");
             if (a) a->Release();
