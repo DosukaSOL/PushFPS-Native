@@ -492,7 +492,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the app refused a signature made with its own key" }
           # ... and refuses one that is not.
           Set-Content "$env:RUNNER_TEMP\sums.txt" "x"
-          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\sums.txt.sig", [byte[]](1..384))
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\sums.txt.sig", [byte[]](1..384 | ForEach-Object { $_ % 256 }))
           & "$dest\PushFPS Native.exe" --verify-signature "$env:RUNNER_TEMP\sums.txt" "$env:RUNNER_TEMP\sums.txt.sig" | Out-Host
           if ($LASTEXITCODE -eq 0) { throw "a wrong signature was accepted" }
           & "$dest\PushFPS Native.exe" --uninstall-app --quiet | Out-Host
