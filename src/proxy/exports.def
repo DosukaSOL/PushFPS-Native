@@ -43,6 +43,11 @@ EXPORTS
     PSGPError=pfn_PSGPError
     PSGPSampleTexture=pfn_PSGPSampleTexture
     pfn_ord_d3d9_16=pfn_ord_d3d9_16 @16 NONAME
+    pfn_ord_d3d9_17=pfn_ord_d3d9_17 @17 NONAME
+    pfn_ord_d3d9_18=pfn_ord_d3d9_18 @18 NONAME
+    pfn_ord_d3d9_19=pfn_ord_d3d9_19 @19 NONAME
+    pfn_ord_d3d9_22=pfn_ord_d3d9_22 @22 NONAME
+    pfn_ord_d3d9_23=pfn_ord_d3d9_23 @23 NONAME
     Direct3DCreate8=pfn_Direct3DCreate8
     Direct3D8EnableMaximizedWindowedModeShim=pfn_Direct3D8EnableMaximizedWindowedModeShim
     ValidatePixelShader=pfn_ValidatePixelShader

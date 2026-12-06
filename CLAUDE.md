@@ -1,8 +1,9 @@
 # PushFPS Native — notes for Claude and other agents
 
 PushFPS Native is the PC-game member of the PushFPS family (https://github.com/DosukaSOL/PushFPS):
-a `dxgi.dll` placed beside a single-player Direct3D 11 or 12 game that adds frame generation, Native
-HDR, sharpening and a live in-game menu, plus an app that installs it. Owner: DosukaSOL. Repository:
+one DLL placed beside a single-player game (as `dxgi.dll`, `d3d9.dll`, `d3d8.dll`, `opengl32.dll` or
+`vulkan-1.dll`: Direct3D 8 to 12, OpenGL and Vulkan, 32-bit and 64-bit) that adds frame generation,
+Native HDR, sharpening and a live in-game menu, plus an app that installs it. Owner: DosukaSOL. Repository:
 https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.io/PushFPS-Native/
 (`website/`, published by `.github/workflows/pages.yml`).
 
@@ -15,39 +16,49 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
    tell it from a cheat; accounts get banned). Add names to the lists when a game or anti-cheat is
    reported; never remove one without a reason written in the commit.
 2. **No network code**, in the DLL or the app: no update check, no telemetry, no downloads. Links open
-   in the browser. Nothing is written outside `%LOCALAPPDATA%\PushFPS Native` except the one `dxgi.dll`
-   (and a kept mod's rename to `dxgi.chain.dll`) the app puts beside a game when the user asks.
+   in the browser. Nothing is written outside `%LOCALAPPDATA%\PushFPS Native` except the one DLL the app
+   puts beside a game when the user asks (under one of the five names, with `pushfps-native-target.txt`),
+   and a kept mod's rename to `<name>.chain.dll`.
 3. **Anything PushFPS Native cannot handle goes to Windows untouched.** `createSwapChainProxy` returns
-   `S_FALSE` (the game gets a real swapchain) for any unusual request or failure; never fail the game's
-   call because of PushFPS Native.
+   `S_FALSE` (the game gets a real swapchain) for any unusual request or failure; the Direct3D 9 front
+   creates the device again exactly as asked, Direct3D 8 without an assembler gets the real `d3d8.dll`,
+   Vulkan devices with presentation extensions are left alone. Never fail the game's call because of
+   PushFPS Native.
 4. **No vendor SDKs, models or marks.** No NVIDIA/AMD/Intel code or files; marketing describes features,
    never "DLSS", "RTX HDR" or vendor logos as ours (a factual comparison in the FAQ is fine).
 5. **Commits** are the owner's: `git -c user.name=DosukaSOL -c user.email=DosukaSOL@users.noreply.github.com`,
    never a private address. Work on `dev`; `main` gets what is released.
-6. **Be honest about verification.** The CI runs everything on WARP (Windows' software renderer); say
-   "on WARP" for that, and never claim a real graphics card or a real game was tested unless one was.
+6. **Be honest about verification.** The CI runs everything on WARP (Windows' software renderer) and
+   Vulkan on Mesa's lavapipe; say "on WARP" / "on lavapipe" for that, and never claim a real graphics card
+   or a real game was tested unless one was. On WARP the OpenGL test runs the processor copy (no
+   `WGL_NV_DX_interop2`); whether the Vulkan test took the shared path or the processor copy is in its log.
 
 ## Map
 
 | What | Where |
 |---|---|
-| The proxy: every export of Windows' `dxgi.dll`, loading the real one (or `dxgi.chain.dll`) | `src/proxy/` (`dxgi.def`, `thunks.asm` for MSVC, `thunks_gnu.S` for local checks, `ExportList.h` generated with them) |
-| Hooks (MinHook): swapchain creation, views and GetDesc of typeless back buffers, raw input while the menu is open | `src/hooks/Hooks.cpp` |
+| The proxy: every export of the five libraries; the file name it was loaded under picks the group, the real library comes from System32 (or `<name>.chain.dll`) | `src/proxy/exports.txt` (`*` ours, `@N` ordinal only) -> `scripts/gen_proxy.py` writes `ExportList.h`, `exports.def` and the MASM/GNU thunks for x64 and x86; `Proxy.cpp`; checked by `scripts/check_exports.py` |
+| The fronts: each library's entry points | `src/front/` (`Dxgi.cpp`; `D3D9.cpp` through D3D9On12 + `Copier12`; `D3D8.cpp` through `third_party/d3d8to9`; `OpenGL.cpp` (WGL_NV_DX_interop2 + `Copier11`, else glReadPixels); `Vulkan.cpp` (fake swapchain, D3D11 texture/fence import, else a buffer copy); `Deliver.h` (fps limit, slot, copy, submit, Lower delay)) |
+| Hooks (MinHook): swapchain creation, views and GetDesc of typeless back buffers, raw input while the menu is open | `src/hooks/Hooks.cpp` (`allowed()`, `decide()`, `startDxgi()`) |
+| The game's depth (Direct3D 11 only) | choice `src/core/DepthChooser.h` (pure, tested in `CoreTests`), hooks `src/swapchain/DepthCapture.h` (vtable indices checked by `src/hooks/VtableCheck.c` at build time), copy into the engine's depth twins in `GameSide11.cpp`, `Engine::enableDepth` |
 | The swapchain the game gets (IDXGISwapChain4) | `src/swapchain/SwapChainProxy.cpp`; the game's side (its back buffers and the copy into the shared texture) in `GameSide11.cpp` / `GameSide12.cpp` |
-| The engine: own D3D11 device, own swapchain, three shared textures, two shared fences, presenter thread | `src/engine/Engine.cpp` |
+| The engine: own D3D11 device, own swapchain, three shared textures (with depth twins, keyed mutexes for D3D10, CPU uploads for GL/Vulkan), two shared fences, presenter thread; adaptive output clock `OutputClock` in `src/core/Pacing.h` | `src/engine/Engine.cpp` |
 | Frame generation | reference `src/fg/FgReference.h` (plain C++) and `src/shaders/fg_*.hlsl` (mirror it statement for statement), run by `src/engine/FgPipeline.cpp`; shared constants checked by `scripts/check_shader_constants.py` |
 | Native HDR, sharpening, colour, the menu's composite | reference `src/hdr/HdrReference.h`, shader `src/shaders/present.hlsl`, `src/engine/PresentPass.cpp` |
 | The menu and readout (Dear ImGui into their own texture) | `src/engine/Overlay.cpp`, `Ui.cpp`, `Input.cpp`; settings `src/core/Settings.h` (INI, pure), `src/engine/Store.cpp` |
 | The app | `launcher/Main.cpp` (window and command line), `launcher/Install.cpp` (scan, install, remove) |
 | Steam's record of a game (VAC, MMO, multiplayer only refused; online play too = the player's word to play offline, `--offline`, exit 8) | rules and readers `src/core/SteamInfo.h` (pure: app manifest, `appinfo.vdf` v39-41 and the v42 shards of November 2026, `judge`), files `src/core/SteamLookup.cpp` (registry, manifests, the shard `appinfo_XX.vdf`), used in `Hooks.cpp` `start()` and `Install.cpp` `scan()`; reminder `src/core/Session.h` `onlineToo`; tests `tests/unit/SteamInfoTests.cpp` (g++ too, ASan/UBSan) and the CI step with `scripts/make_steam_fixture.py` (a second writer of the formats). Category 8 = VAC; the v42 layout is SteamDB's description (ValveResourceFormat/SteamAppInfo, MIT): re-check it when Steam changes the magic |
-| Tests | `tests/unit` (pure, also g++), `tests/games` (D3D11 and D3D12 test games, `OtherMod` as another mod's dxgi), `tests/integration/CheckFrames.cpp` (GPU frames vs reference and vs truth); test mode in `src/engine/TestDump.cpp` (only with `PUSHFPS_NATIVE_TEST_DIR`) |
+| Tests | `tests/unit` (pure, also g++), `tests/games` (test games for D3D8, 9, 10, 11 (`--depth`), 12, OpenGL and Vulkan, `OtherMod` as another mod's dxgi), `tests/integration/CheckFrames.cpp` (GPU frames vs reference and vs truth, `--depth`); test mode in `src/engine/TestDump.cpp` (only with `PUSHFPS_NATIVE_TEST_DIR`) |
 | Brand | `scripts/brand/make_logo.py` (icon: PushFPS chevrons in corner marks; wordmark: PushFPS logo with "Native"), `make_og.py` |
 
 ## Safety rules in the code
 
-- The app writes `pushfps-native-target.txt` (the game's program name) beside `dxgi.dll`; the DLL stays
-  out of every other program in that folder (launchers, crash reporters load the same `dxgi.dll`).
-- The app refuses a folder with a 32-bit program in it: a 64-bit `dxgi.dll` would stop it starting.
+- The app writes `pushfps-native-target.txt` (the game's program name) beside the DLL; the DLL stays
+  out of every other program in that folder (launchers, crash reporters load the same library).
+- The app installs the DLL of the game's architecture and refuses a folder with a program of the other
+  architecture that loads the same library (it would no longer start).
+- A second PushFPS Native in the same process (a game that loads two of the libraries) is passed on by the
+  first (`calledByDriverImpl`: the caller module exports `PushFPSNativeVersion`).
 - Swapchains made by a graphics driver for itself (callers in the driver store) are passed on.
 
 ## Lessons (do not relearn)
@@ -62,6 +73,10 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
   `GetProcAddress` on `System32\dxgi.dll`. Any import missing on a supported Windows stops the game
   from starting: look newer functions up at run time.
 - A function with `__try` may hold no C++ object with a destructor (C2712).
+- A function declared in a header and never written compiles everywhere and fails only at the link: the
+  local check links the app as well as the DLL since the D3D9-to-Vulkan commit did exactly that.
+- A shader pass binds at most `FgPipeline::kInputs` inputs: raise it before adding one, or the extra input
+  is silently unbound.
 - fxc runs with `/WX`: an integer division in a shader is a warning, so an error, and so is a
   function whose paths return early in a way fxc cannot follow (X4000): one return per path. `line`,
   `point` and `triangle` are HLSL keywords, never names.

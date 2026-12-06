@@ -48,6 +48,11 @@ Direct3DShaderValidatorCreate9
 PSGPError
 PSGPSampleTexture
 @16
+@17
+@18
+@19
+@22
+@23
 
 [d3d8 d3d8.dll]
 Direct3DCreate8*

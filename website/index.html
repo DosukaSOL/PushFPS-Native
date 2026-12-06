@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PushFPS Native: frame generation, HDR and a live menu for single-player PC games</title>
-<meta name="description" content="PushFPS Native adds frame generation, Native HDR and sharpening to Direct3D 11 and 12 PC games, with a menu you open while you play. Free and open source, for single-player games without anti-cheat.">
+<meta name="description" content="PushFPS Native adds frame generation, Native HDR and sharpening to PC games on Direct3D 8 to 12, OpenGL and Vulkan, with a menu you open while you play. Free and open source, for single-player games without anti-cheat.">
 <meta name="theme-color" content="#0e1013">
 <meta property="og:title" content="PushFPS Native">
 <meta property="og:description" content="Frame generation, HDR and a live settings menu for your single-player PC games.">
@@ -43,7 +43,7 @@
     <div class="hero-copy">
       <img class="hero-logo" src="assets/logo.webp" alt="PushFPS Native" width="380" height="151">
       <h1>More frames, real HDR, tuned while you play.</h1>
-      <p class="lede">PushFPS Native works on every frame a Direct3D 11 or 12 game shows. It makes the frames in between, turns an SDR picture into HDR and sharpens it, with a menu you open over the game.</p>
+      <p class="lede">PushFPS Native works on every frame a game shows, from Direct3D 8 classics to Direct3D 12, OpenGL and Vulkan. It makes the frames in between, turns an SDR picture into HDR and sharpens it, with a menu you open over the game.</p>
       <div class="cta">
         <a class="btn" href="https://github.com/DosukaSOL/PushFPS-Native/releases/latest">Download for Windows</a>
         <a class="btn btn-ghost" href="https://github.com/DosukaSOL/PushFPS-Native">Source code</a>
@@ -92,12 +92,12 @@
   <div class="wrap">
     <h2>What it does</h2>
     <dl class="feature-list">
-      <div><dt>Frame generation</dt><dd>2X, 3X or 4X. PushFPS Native works out how everything on screen moves between two of the game's frames and draws the frames in between on your graphics card. A 60 FPS game fills a 120 or 240 Hz screen.</dd></div>
+      <div><dt>Frame generation</dt><dd>2X, 3X, 4X or adaptive. PushFPS Native works out how everything on screen moves between two of the game's frames and draws the frames in between on your graphics card. A 60 FPS game fills a 120 or 240 Hz screen, and adaptive mode turns an uneven 45 FPS into an even 120.</dd></div>
       <div><dt>Native HDR</dt><dd>An SDR game on an HDR screen: mid tones stay where the game put them, highlights reach your screen's peak. Peak brightness, paper white, highlights and colour are yours to set.</dd></div>
       <div><dt>A menu over the game</dt><dd>Ctrl+Shift+N opens it while you play. Every change shows at once and is kept for that game. It sits on top of the finished picture, so it never smears.</dd></div>
-      <div><dt>HUDs stay sharp</dt><dd>A HUD, crosshair or map that stands still is shown exactly as the game drew it in the made frames, not dragged along with the world behind it.</dd></div>
+      <div><dt>Sharper made frames</dt><dd>A HUD that stands still is kept exactly as the game drew it. In Direct3D 11 games the game's own depth buffer tells what is in front, so edges stay where they belong.</dd></div>
       <div><dt>Sharpening and colour</dt><dd>Contrast-adaptive sharpening without halos, and brightness, contrast and saturation.</dd></div>
-      <div><dt>Steady frame rates</dt><dd>A frame rate limit for the game, V-Sync pacing without tearing or VRR pacing for G-SYNC and FreeSync screens, and an on-screen readout.</dd></div>
+      <div><dt>Steady and responsive</dt><dd>A frame rate limit for the game, V-Sync pacing without tearing or VRR pacing for G-SYNC and FreeSync screens, Lower delay, and an on-screen readout.</dd></div>
     </dl>
     <p class="note">Works with NVIDIA, AMD and Intel graphics cards. Nothing from a graphics card maker is needed or included: the frame generation and the HDR conversion are PushFPS Native's own.</p>
   </div>
@@ -125,7 +125,7 @@
       <ol class="steps">
         <li><b>Download</b> the latest release and unzip it anywhere.</li>
         <li><b>Start PushFPS Native.exe</b> and read the notice.</li>
-        <li><b>Add a game</b>: choose the program that starts it, then Install. One file, <code>dxgi.dll</code>, goes beside the game's program.</li>
+        <li><b>Add a game</b>: choose the program that starts it, then Install. One file goes beside the game's program, named after the graphics library the game uses.</li>
         <li><b>Play</b>. Ctrl+Shift+N opens the menu.</li>
       </ol>
       <a class="btn" href="https://github.com/DosukaSOL/PushFPS-Native/releases/latest">Download for Windows</a>
@@ -135,11 +135,11 @@
       <ul>
         <li>Windows 10 (1809 or newer) or Windows 11, 64-bit</li>
         <li>A graphics card that runs Direct3D 11</li>
-        <li>A 64-bit game on Direct3D 11 or 12 (not Vulkan, OpenGL or Direct3D 9)</li>
+        <li>A game on Direct3D 8, 9, 10, 11 or 12, OpenGL or Vulkan, 32-bit or 64-bit (Direct3D 8 and 9 need Windows 10 2004 or newer)</li>
         <li>For Native HDR: an HDR screen with Use HDR on in Windows</li>
       </ul>
       <h3>Taking it out</h3>
-      <p>Remove in the app, or delete the <code>dxgi.dll</code> it put beside the game. The game is then exactly as it was.</p>
+      <p>Remove in the app, or delete the one file it put beside the game. The game is then exactly as it was.</p>
     </div>
   </div>
 </section>
@@ -215,19 +215,19 @@
     </details>
     <details>
       <summary>Which games work?</summary>
-      <p>64-bit games that draw with Direct3D 11 or Direct3D 12, which is most PC games of the last decade. Games on Vulkan, OpenGL or Direct3D 9 are not supported; PushFPS Native simply does nothing in them. The app shows what a game uses before you install.</p>
+      <p>Single-player games that draw with Direct3D 8, 9, 10, 11 or 12, OpenGL or Vulkan, 32-bit or 64-bit: most PC games from the early 2000s to today. Direct3D 8 and 9 games are shown through Windows' own Direct3D 9 on 12 and need Windows 10 version 2004 or newer. The app shows what a game uses before you install, and installs the file under the matching name.</p>
     </details>
     <details>
       <summary>Is it the same as DLSS frame generation, FSR or RTX HDR?</summary>
-      <p>No. Those come from graphics card makers and are built into games or drivers. PushFPS Native's frame generation and its SDR to HDR conversion are its own, work on every graphics card, and only see the finished picture the game shows. A game's own frame generation, which can use the game's depth and motion, is usually better where a game has it: use one or the other, not both.</p>
+      <p>No. Those come from graphics card makers and are built into games or drivers. PushFPS Native's frame generation and its SDR to HDR conversion are its own and work on every graphics card. It sees the finished picture, and in Direct3D 11 games also the game's depth buffer; a game's own frame generation, which also gets the game's motion vectors, is usually better where a game has it: use one or the other, not both.</p>
     </details>
     <details>
       <summary>Does it add input delay?</summary>
-      <p>Frame generation does: a frame in between can only be made once the game's next frame exists, which adds about one of the game's frames. Without frame generation, HDR and sharpening add very little.</p>
+      <p>Frame generation does: a frame in between can only be made once the game's next frame exists, which adds about one of the game's frames. Lower delay in the menu takes back part of it by never letting the game's frames queue up. Without frame generation, HDR and sharpening add very little.</p>
     </details>
     <details>
       <summary>I already use ReShade.</summary>
-      <p>When the app finds another mod's dxgi.dll beside a game, you can keep it: it is renamed to dxgi.chain.dll and PushFPS Native loads it after itself, so its effects are in the frames PushFPS Native works on.</p>
+      <p>When the app finds another mod's file of the same name beside a game (dxgi.dll or d3d9.dll, for example), you can keep it: it is renamed to dxgi.chain.dll or d3d9.chain.dll and PushFPS Native loads it after itself, so its effects are in the frames PushFPS Native works on.</p>
     </details>
     <details>
       <summary>Does it send anything anywhere?</summary>

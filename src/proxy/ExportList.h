@@ -53,6 +53,11 @@ inline constexpr Export kExports[] = {
     {"PSGPError", 0, kD3d9, false},
     {"PSGPSampleTexture", 0, kD3d9, false},
     {nullptr, 16, kD3d9, false},
+    {nullptr, 17, kD3d9, false},
+    {nullptr, 18, kD3d9, false},
+    {nullptr, 19, kD3d9, false},
+    {nullptr, 22, kD3d9, false},
+    {nullptr, 23, kD3d9, false},
     {"Direct3DCreate8", 0, kD3d8, true},
     {"Direct3D8EnableMaximizedWindowedModeShim", 0, kD3d8, false},
     {"ValidatePixelShader", 0, kD3d8, false},
@@ -691,7 +696,7 @@ inline constexpr Export kExports[] = {
     {"vkWaitForFences", 0, kVulkan, false},
     {"vkWaitSemaphores", 0, kVulkan, false},
 };
-inline constexpr int kExportCount = 676;
+inline constexpr int kExportCount = 681;
 
 namespace index {
 inline constexpr int CreateDXGIFactory = 3;
@@ -700,35 +705,35 @@ inline constexpr int CreateDXGIFactory2 = 5;
 inline constexpr int DebugSetMute = 29;
 inline constexpr int Direct3DCreate9 = 31;
 inline constexpr int Direct3DCreate9Ex = 32;
-inline constexpr int Direct3DCreate8 = 39;
-inline constexpr int wglCreateContext = 388;
-inline constexpr int wglDeleteContext = 390;
-inline constexpr int wglGetProcAddress = 398;
-inline constexpr int wglSwapBuffers = 404;
-inline constexpr int wglSwapLayerBuffers = 405;
-inline constexpr int vkAcquireNextImage2KHR = 411;
-inline constexpr int vkAcquireNextImageKHR = 412;
-inline constexpr int vkCreateDevice = 520;
-inline constexpr int vkCreateInstance = 530;
-inline constexpr int vkCreateSharedSwapchainsKHR = 541;
-inline constexpr int vkCreateSwapchainKHR = 542;
-inline constexpr int vkCreateWin32SurfaceKHR = 543;
-inline constexpr int vkDestroyDevice = 550;
-inline constexpr int vkDestroyInstance = 556;
-inline constexpr int vkDestroySurfaceKHR = 567;
-inline constexpr int vkDestroySwapchainKHR = 568;
-inline constexpr int vkDeviceWaitIdle = 569;
-inline constexpr int vkEnumeratePhysicalDevices = 577;
-inline constexpr int vkGetDeviceProcAddr = 596;
-inline constexpr int vkGetDeviceQueue = 597;
-inline constexpr int vkGetDeviceQueue2 = 598;
-inline constexpr int vkGetInstanceProcAddr = 612;
-inline constexpr int vkGetSwapchainImagesKHR = 649;
-inline constexpr int vkQueueBindSparse = 654;
-inline constexpr int vkQueuePresentKHR = 655;
-inline constexpr int vkQueueSubmit = 656;
-inline constexpr int vkQueueSubmit2 = 657;
-inline constexpr int vkQueueWaitIdle = 658;
+inline constexpr int Direct3DCreate8 = 44;
+inline constexpr int wglCreateContext = 393;
+inline constexpr int wglDeleteContext = 395;
+inline constexpr int wglGetProcAddress = 403;
+inline constexpr int wglSwapBuffers = 409;
+inline constexpr int wglSwapLayerBuffers = 410;
+inline constexpr int vkAcquireNextImage2KHR = 416;
+inline constexpr int vkAcquireNextImageKHR = 417;
+inline constexpr int vkCreateDevice = 525;
+inline constexpr int vkCreateInstance = 535;
+inline constexpr int vkCreateSharedSwapchainsKHR = 546;
+inline constexpr int vkCreateSwapchainKHR = 547;
+inline constexpr int vkCreateWin32SurfaceKHR = 548;
+inline constexpr int vkDestroyDevice = 555;
+inline constexpr int vkDestroyInstance = 561;
+inline constexpr int vkDestroySurfaceKHR = 572;
+inline constexpr int vkDestroySwapchainKHR = 573;
+inline constexpr int vkDeviceWaitIdle = 574;
+inline constexpr int vkEnumeratePhysicalDevices = 582;
+inline constexpr int vkGetDeviceProcAddr = 601;
+inline constexpr int vkGetDeviceQueue = 602;
+inline constexpr int vkGetDeviceQueue2 = 603;
+inline constexpr int vkGetInstanceProcAddr = 617;
+inline constexpr int vkGetSwapchainImagesKHR = 654;
+inline constexpr int vkQueueBindSparse = 659;
+inline constexpr int vkQueuePresentKHR = 660;
+inline constexpr int vkQueueSubmit = 661;
+inline constexpr int vkQueueSubmit2 = 662;
+inline constexpr int vkQueueWaitIdle = 663;
 }  // namespace index
 
 }  // namespace pfn::proxy

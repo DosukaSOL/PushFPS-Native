@@ -141,2436 +141,2456 @@ _pfn_ord_d3d9_16 PROC
     jmp DWORD PTR [_g_pfnRealProcs + 152]
 _pfn_ord_d3d9_16 ENDP
 
-_pfn_Direct3D8EnableMaximizedWindowedModeShim PROC
+_pfn_ord_d3d9_17 PROC
+    jmp DWORD PTR [_g_pfnRealProcs + 156]
+_pfn_ord_d3d9_17 ENDP
+
+_pfn_ord_d3d9_18 PROC
     jmp DWORD PTR [_g_pfnRealProcs + 160]
+_pfn_ord_d3d9_18 ENDP
+
+_pfn_ord_d3d9_19 PROC
+    jmp DWORD PTR [_g_pfnRealProcs + 164]
+_pfn_ord_d3d9_19 ENDP
+
+_pfn_ord_d3d9_22 PROC
+    jmp DWORD PTR [_g_pfnRealProcs + 168]
+_pfn_ord_d3d9_22 ENDP
+
+_pfn_ord_d3d9_23 PROC
+    jmp DWORD PTR [_g_pfnRealProcs + 172]
+_pfn_ord_d3d9_23 ENDP
+
+_pfn_Direct3D8EnableMaximizedWindowedModeShim PROC
+    jmp DWORD PTR [_g_pfnRealProcs + 180]
 _pfn_Direct3D8EnableMaximizedWindowedModeShim ENDP
 
 _pfn_ValidatePixelShader PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 164]
+    jmp DWORD PTR [_g_pfnRealProcs + 184]
 _pfn_ValidatePixelShader ENDP
 
 _pfn_ValidateVertexShader PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 168]
+    jmp DWORD PTR [_g_pfnRealProcs + 188]
 _pfn_ValidateVertexShader ENDP
 
 _pfn_GlmfBeginGlsBlock PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 172]
+    jmp DWORD PTR [_g_pfnRealProcs + 192]
 _pfn_GlmfBeginGlsBlock ENDP
 
 _pfn_GlmfCloseMetaFile PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 176]
+    jmp DWORD PTR [_g_pfnRealProcs + 196]
 _pfn_GlmfCloseMetaFile ENDP
 
 _pfn_GlmfEndGlsBlock PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 180]
+    jmp DWORD PTR [_g_pfnRealProcs + 200]
 _pfn_GlmfEndGlsBlock ENDP
 
 _pfn_GlmfEndPlayback PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 184]
+    jmp DWORD PTR [_g_pfnRealProcs + 204]
 _pfn_GlmfEndPlayback ENDP
 
 _pfn_GlmfInitPlayback PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 188]
+    jmp DWORD PTR [_g_pfnRealProcs + 208]
 _pfn_GlmfInitPlayback ENDP
 
 _pfn_GlmfPlayGlsRecord PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 192]
+    jmp DWORD PTR [_g_pfnRealProcs + 212]
 _pfn_GlmfPlayGlsRecord ENDP
 
 _pfn_glAccum PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 196]
+    jmp DWORD PTR [_g_pfnRealProcs + 216]
 _pfn_glAccum ENDP
 
 _pfn_glAlphaFunc PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 200]
+    jmp DWORD PTR [_g_pfnRealProcs + 220]
 _pfn_glAlphaFunc ENDP
 
 _pfn_glAreTexturesResident PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 204]
+    jmp DWORD PTR [_g_pfnRealProcs + 224]
 _pfn_glAreTexturesResident ENDP
 
 _pfn_glArrayElement PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 208]
+    jmp DWORD PTR [_g_pfnRealProcs + 228]
 _pfn_glArrayElement ENDP
 
 _pfn_glBegin PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 212]
+    jmp DWORD PTR [_g_pfnRealProcs + 232]
 _pfn_glBegin ENDP
 
 _pfn_glBindTexture PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 216]
+    jmp DWORD PTR [_g_pfnRealProcs + 236]
 _pfn_glBindTexture ENDP
 
 _pfn_glBitmap PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 220]
+    jmp DWORD PTR [_g_pfnRealProcs + 240]
 _pfn_glBitmap ENDP
 
 _pfn_glBlendFunc PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 224]
+    jmp DWORD PTR [_g_pfnRealProcs + 244]
 _pfn_glBlendFunc ENDP
 
 _pfn_glCallList PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 228]
+    jmp DWORD PTR [_g_pfnRealProcs + 248]
 _pfn_glCallList ENDP
 
 _pfn_glCallLists PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 232]
+    jmp DWORD PTR [_g_pfnRealProcs + 252]
 _pfn_glCallLists ENDP
 
 _pfn_glClear PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 236]
+    jmp DWORD PTR [_g_pfnRealProcs + 256]
 _pfn_glClear ENDP
 
 _pfn_glClearAccum PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 240]
+    jmp DWORD PTR [_g_pfnRealProcs + 260]
 _pfn_glClearAccum ENDP
 
 _pfn_glClearColor PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 244]
+    jmp DWORD PTR [_g_pfnRealProcs + 264]
 _pfn_glClearColor ENDP
 
 _pfn_glClearDepth PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 248]
+    jmp DWORD PTR [_g_pfnRealProcs + 268]
 _pfn_glClearDepth ENDP
 
 _pfn_glClearIndex PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 252]
+    jmp DWORD PTR [_g_pfnRealProcs + 272]
 _pfn_glClearIndex ENDP
 
 _pfn_glClearStencil PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 256]
+    jmp DWORD PTR [_g_pfnRealProcs + 276]
 _pfn_glClearStencil ENDP
 
 _pfn_glClipPlane PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 260]
+    jmp DWORD PTR [_g_pfnRealProcs + 280]
 _pfn_glClipPlane ENDP
 
 _pfn_glColor3b PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 264]
+    jmp DWORD PTR [_g_pfnRealProcs + 284]
 _pfn_glColor3b ENDP
 
 _pfn_glColor3bv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 268]
+    jmp DWORD PTR [_g_pfnRealProcs + 288]
 _pfn_glColor3bv ENDP
 
 _pfn_glColor3d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 272]
+    jmp DWORD PTR [_g_pfnRealProcs + 292]
 _pfn_glColor3d ENDP
 
 _pfn_glColor3dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 276]
+    jmp DWORD PTR [_g_pfnRealProcs + 296]
 _pfn_glColor3dv ENDP
 
 _pfn_glColor3f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 280]
+    jmp DWORD PTR [_g_pfnRealProcs + 300]
 _pfn_glColor3f ENDP
 
 _pfn_glColor3fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 284]
+    jmp DWORD PTR [_g_pfnRealProcs + 304]
 _pfn_glColor3fv ENDP
 
 _pfn_glColor3i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 288]
+    jmp DWORD PTR [_g_pfnRealProcs + 308]
 _pfn_glColor3i ENDP
 
 _pfn_glColor3iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 292]
+    jmp DWORD PTR [_g_pfnRealProcs + 312]
 _pfn_glColor3iv ENDP
 
 _pfn_glColor3s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 296]
+    jmp DWORD PTR [_g_pfnRealProcs + 316]
 _pfn_glColor3s ENDP
 
 _pfn_glColor3sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 300]
+    jmp DWORD PTR [_g_pfnRealProcs + 320]
 _pfn_glColor3sv ENDP
 
 _pfn_glColor3ub PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 304]
+    jmp DWORD PTR [_g_pfnRealProcs + 324]
 _pfn_glColor3ub ENDP
 
 _pfn_glColor3ubv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 308]
+    jmp DWORD PTR [_g_pfnRealProcs + 328]
 _pfn_glColor3ubv ENDP
 
 _pfn_glColor3ui PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 312]
+    jmp DWORD PTR [_g_pfnRealProcs + 332]
 _pfn_glColor3ui ENDP
 
 _pfn_glColor3uiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 316]
+    jmp DWORD PTR [_g_pfnRealProcs + 336]
 _pfn_glColor3uiv ENDP
 
 _pfn_glColor3us PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 320]
+    jmp DWORD PTR [_g_pfnRealProcs + 340]
 _pfn_glColor3us ENDP
 
 _pfn_glColor3usv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 324]
+    jmp DWORD PTR [_g_pfnRealProcs + 344]
 _pfn_glColor3usv ENDP
 
 _pfn_glColor4b PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 328]
+    jmp DWORD PTR [_g_pfnRealProcs + 348]
 _pfn_glColor4b ENDP
 
 _pfn_glColor4bv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 332]
+    jmp DWORD PTR [_g_pfnRealProcs + 352]
 _pfn_glColor4bv ENDP
 
 _pfn_glColor4d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 336]
+    jmp DWORD PTR [_g_pfnRealProcs + 356]
 _pfn_glColor4d ENDP
 
 _pfn_glColor4dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 340]
+    jmp DWORD PTR [_g_pfnRealProcs + 360]
 _pfn_glColor4dv ENDP
 
 _pfn_glColor4f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 344]
+    jmp DWORD PTR [_g_pfnRealProcs + 364]
 _pfn_glColor4f ENDP
 
 _pfn_glColor4fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 348]
+    jmp DWORD PTR [_g_pfnRealProcs + 368]
 _pfn_glColor4fv ENDP
 
 _pfn_glColor4i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 352]
+    jmp DWORD PTR [_g_pfnRealProcs + 372]
 _pfn_glColor4i ENDP
 
 _pfn_glColor4iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 356]
+    jmp DWORD PTR [_g_pfnRealProcs + 376]
 _pfn_glColor4iv ENDP
 
 _pfn_glColor4s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 360]
+    jmp DWORD PTR [_g_pfnRealProcs + 380]
 _pfn_glColor4s ENDP
 
 _pfn_glColor4sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 364]
+    jmp DWORD PTR [_g_pfnRealProcs + 384]
 _pfn_glColor4sv ENDP
 
 _pfn_glColor4ub PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 368]
+    jmp DWORD PTR [_g_pfnRealProcs + 388]
 _pfn_glColor4ub ENDP
 
 _pfn_glColor4ubv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 372]
+    jmp DWORD PTR [_g_pfnRealProcs + 392]
 _pfn_glColor4ubv ENDP
 
 _pfn_glColor4ui PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 376]
+    jmp DWORD PTR [_g_pfnRealProcs + 396]
 _pfn_glColor4ui ENDP
 
 _pfn_glColor4uiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 380]
+    jmp DWORD PTR [_g_pfnRealProcs + 400]
 _pfn_glColor4uiv ENDP
 
 _pfn_glColor4us PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 384]
+    jmp DWORD PTR [_g_pfnRealProcs + 404]
 _pfn_glColor4us ENDP
 
 _pfn_glColor4usv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 388]
+    jmp DWORD PTR [_g_pfnRealProcs + 408]
 _pfn_glColor4usv ENDP
 
 _pfn_glColorMask PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 392]
+    jmp DWORD PTR [_g_pfnRealProcs + 412]
 _pfn_glColorMask ENDP
 
 _pfn_glColorMaterial PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 396]
+    jmp DWORD PTR [_g_pfnRealProcs + 416]
 _pfn_glColorMaterial ENDP
 
 _pfn_glColorPointer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 400]
+    jmp DWORD PTR [_g_pfnRealProcs + 420]
 _pfn_glColorPointer ENDP
 
 _pfn_glCopyPixels PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 404]
+    jmp DWORD PTR [_g_pfnRealProcs + 424]
 _pfn_glCopyPixels ENDP
 
 _pfn_glCopyTexImage1D PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 408]
+    jmp DWORD PTR [_g_pfnRealProcs + 428]
 _pfn_glCopyTexImage1D ENDP
 
 _pfn_glCopyTexImage2D PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 412]
+    jmp DWORD PTR [_g_pfnRealProcs + 432]
 _pfn_glCopyTexImage2D ENDP
 
 _pfn_glCopyTexSubImage1D PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 416]
+    jmp DWORD PTR [_g_pfnRealProcs + 436]
 _pfn_glCopyTexSubImage1D ENDP
 
 _pfn_glCopyTexSubImage2D PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 420]
+    jmp DWORD PTR [_g_pfnRealProcs + 440]
 _pfn_glCopyTexSubImage2D ENDP
 
 _pfn_glCullFace PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 424]
+    jmp DWORD PTR [_g_pfnRealProcs + 444]
 _pfn_glCullFace ENDP
 
 _pfn_glDebugEntry PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 428]
+    jmp DWORD PTR [_g_pfnRealProcs + 448]
 _pfn_glDebugEntry ENDP
 
 _pfn_glDeleteLists PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 432]
+    jmp DWORD PTR [_g_pfnRealProcs + 452]
 _pfn_glDeleteLists ENDP
 
 _pfn_glDeleteTextures PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 436]
+    jmp DWORD PTR [_g_pfnRealProcs + 456]
 _pfn_glDeleteTextures ENDP
 
 _pfn_glDepthFunc PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 440]
+    jmp DWORD PTR [_g_pfnRealProcs + 460]
 _pfn_glDepthFunc ENDP
 
 _pfn_glDepthMask PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 444]
+    jmp DWORD PTR [_g_pfnRealProcs + 464]
 _pfn_glDepthMask ENDP
 
 _pfn_glDepthRange PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 448]
+    jmp DWORD PTR [_g_pfnRealProcs + 468]
 _pfn_glDepthRange ENDP
 
 _pfn_glDisable PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 452]
+    jmp DWORD PTR [_g_pfnRealProcs + 472]
 _pfn_glDisable ENDP
 
 _pfn_glDisableClientState PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 456]
+    jmp DWORD PTR [_g_pfnRealProcs + 476]
 _pfn_glDisableClientState ENDP
 
 _pfn_glDrawArrays PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 460]
+    jmp DWORD PTR [_g_pfnRealProcs + 480]
 _pfn_glDrawArrays ENDP
 
 _pfn_glDrawBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 464]
+    jmp DWORD PTR [_g_pfnRealProcs + 484]
 _pfn_glDrawBuffer ENDP
 
 _pfn_glDrawElements PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 468]
+    jmp DWORD PTR [_g_pfnRealProcs + 488]
 _pfn_glDrawElements ENDP
 
 _pfn_glDrawPixels PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 472]
+    jmp DWORD PTR [_g_pfnRealProcs + 492]
 _pfn_glDrawPixels ENDP
 
 _pfn_glEdgeFlag PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 476]
+    jmp DWORD PTR [_g_pfnRealProcs + 496]
 _pfn_glEdgeFlag ENDP
 
 _pfn_glEdgeFlagPointer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 480]
+    jmp DWORD PTR [_g_pfnRealProcs + 500]
 _pfn_glEdgeFlagPointer ENDP
 
 _pfn_glEdgeFlagv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 484]
+    jmp DWORD PTR [_g_pfnRealProcs + 504]
 _pfn_glEdgeFlagv ENDP
 
 _pfn_glEnable PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 488]
+    jmp DWORD PTR [_g_pfnRealProcs + 508]
 _pfn_glEnable ENDP
 
 _pfn_glEnableClientState PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 492]
+    jmp DWORD PTR [_g_pfnRealProcs + 512]
 _pfn_glEnableClientState ENDP
 
 _pfn_glEnd PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 496]
+    jmp DWORD PTR [_g_pfnRealProcs + 516]
 _pfn_glEnd ENDP
 
 _pfn_glEndList PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 500]
+    jmp DWORD PTR [_g_pfnRealProcs + 520]
 _pfn_glEndList ENDP
 
 _pfn_glEvalCoord1d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 504]
+    jmp DWORD PTR [_g_pfnRealProcs + 524]
 _pfn_glEvalCoord1d ENDP
 
 _pfn_glEvalCoord1dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 508]
+    jmp DWORD PTR [_g_pfnRealProcs + 528]
 _pfn_glEvalCoord1dv ENDP
 
 _pfn_glEvalCoord1f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 512]
+    jmp DWORD PTR [_g_pfnRealProcs + 532]
 _pfn_glEvalCoord1f ENDP
 
 _pfn_glEvalCoord1fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 516]
+    jmp DWORD PTR [_g_pfnRealProcs + 536]
 _pfn_glEvalCoord1fv ENDP
 
 _pfn_glEvalCoord2d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 520]
+    jmp DWORD PTR [_g_pfnRealProcs + 540]
 _pfn_glEvalCoord2d ENDP
 
 _pfn_glEvalCoord2dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 524]
+    jmp DWORD PTR [_g_pfnRealProcs + 544]
 _pfn_glEvalCoord2dv ENDP
 
 _pfn_glEvalCoord2f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 528]
+    jmp DWORD PTR [_g_pfnRealProcs + 548]
 _pfn_glEvalCoord2f ENDP
 
 _pfn_glEvalCoord2fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 532]
+    jmp DWORD PTR [_g_pfnRealProcs + 552]
 _pfn_glEvalCoord2fv ENDP
 
 _pfn_glEvalMesh1 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 536]
+    jmp DWORD PTR [_g_pfnRealProcs + 556]
 _pfn_glEvalMesh1 ENDP
 
 _pfn_glEvalMesh2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 540]
+    jmp DWORD PTR [_g_pfnRealProcs + 560]
 _pfn_glEvalMesh2 ENDP
 
 _pfn_glEvalPoint1 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 544]
+    jmp DWORD PTR [_g_pfnRealProcs + 564]
 _pfn_glEvalPoint1 ENDP
 
 _pfn_glEvalPoint2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 548]
+    jmp DWORD PTR [_g_pfnRealProcs + 568]
 _pfn_glEvalPoint2 ENDP
 
 _pfn_glFeedbackBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 552]
+    jmp DWORD PTR [_g_pfnRealProcs + 572]
 _pfn_glFeedbackBuffer ENDP
 
 _pfn_glFinish PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 556]
+    jmp DWORD PTR [_g_pfnRealProcs + 576]
 _pfn_glFinish ENDP
 
 _pfn_glFlush PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 560]
+    jmp DWORD PTR [_g_pfnRealProcs + 580]
 _pfn_glFlush ENDP
 
 _pfn_glFogf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 564]
+    jmp DWORD PTR [_g_pfnRealProcs + 584]
 _pfn_glFogf ENDP
 
 _pfn_glFogfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 568]
+    jmp DWORD PTR [_g_pfnRealProcs + 588]
 _pfn_glFogfv ENDP
 
 _pfn_glFogi PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 572]
+    jmp DWORD PTR [_g_pfnRealProcs + 592]
 _pfn_glFogi ENDP
 
 _pfn_glFogiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 576]
+    jmp DWORD PTR [_g_pfnRealProcs + 596]
 _pfn_glFogiv ENDP
 
 _pfn_glFrontFace PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 580]
+    jmp DWORD PTR [_g_pfnRealProcs + 600]
 _pfn_glFrontFace ENDP
 
 _pfn_glFrustum PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 584]
+    jmp DWORD PTR [_g_pfnRealProcs + 604]
 _pfn_glFrustum ENDP
 
 _pfn_glGenLists PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 588]
+    jmp DWORD PTR [_g_pfnRealProcs + 608]
 _pfn_glGenLists ENDP
 
 _pfn_glGenTextures PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 592]
+    jmp DWORD PTR [_g_pfnRealProcs + 612]
 _pfn_glGenTextures ENDP
 
 _pfn_glGetBooleanv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 596]
+    jmp DWORD PTR [_g_pfnRealProcs + 616]
 _pfn_glGetBooleanv ENDP
 
 _pfn_glGetClipPlane PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 600]
+    jmp DWORD PTR [_g_pfnRealProcs + 620]
 _pfn_glGetClipPlane ENDP
 
 _pfn_glGetDoublev PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 604]
+    jmp DWORD PTR [_g_pfnRealProcs + 624]
 _pfn_glGetDoublev ENDP
 
 _pfn_glGetError PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 608]
+    jmp DWORD PTR [_g_pfnRealProcs + 628]
 _pfn_glGetError ENDP
 
 _pfn_glGetFloatv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 612]
+    jmp DWORD PTR [_g_pfnRealProcs + 632]
 _pfn_glGetFloatv ENDP
 
 _pfn_glGetIntegerv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 616]
+    jmp DWORD PTR [_g_pfnRealProcs + 636]
 _pfn_glGetIntegerv ENDP
 
 _pfn_glGetLightfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 620]
+    jmp DWORD PTR [_g_pfnRealProcs + 640]
 _pfn_glGetLightfv ENDP
 
 _pfn_glGetLightiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 624]
+    jmp DWORD PTR [_g_pfnRealProcs + 644]
 _pfn_glGetLightiv ENDP
 
 _pfn_glGetMapdv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 628]
+    jmp DWORD PTR [_g_pfnRealProcs + 648]
 _pfn_glGetMapdv ENDP
 
 _pfn_glGetMapfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 632]
+    jmp DWORD PTR [_g_pfnRealProcs + 652]
 _pfn_glGetMapfv ENDP
 
 _pfn_glGetMapiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 636]
+    jmp DWORD PTR [_g_pfnRealProcs + 656]
 _pfn_glGetMapiv ENDP
 
 _pfn_glGetMaterialfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 640]
+    jmp DWORD PTR [_g_pfnRealProcs + 660]
 _pfn_glGetMaterialfv ENDP
 
 _pfn_glGetMaterialiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 644]
+    jmp DWORD PTR [_g_pfnRealProcs + 664]
 _pfn_glGetMaterialiv ENDP
 
 _pfn_glGetPixelMapfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 648]
+    jmp DWORD PTR [_g_pfnRealProcs + 668]
 _pfn_glGetPixelMapfv ENDP
 
 _pfn_glGetPixelMapuiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 652]
+    jmp DWORD PTR [_g_pfnRealProcs + 672]
 _pfn_glGetPixelMapuiv ENDP
 
 _pfn_glGetPixelMapusv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 656]
+    jmp DWORD PTR [_g_pfnRealProcs + 676]
 _pfn_glGetPixelMapusv ENDP
 
 _pfn_glGetPointerv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 660]
+    jmp DWORD PTR [_g_pfnRealProcs + 680]
 _pfn_glGetPointerv ENDP
 
 _pfn_glGetPolygonStipple PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 664]
+    jmp DWORD PTR [_g_pfnRealProcs + 684]
 _pfn_glGetPolygonStipple ENDP
 
 _pfn_glGetString PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 668]
+    jmp DWORD PTR [_g_pfnRealProcs + 688]
 _pfn_glGetString ENDP
 
 _pfn_glGetTexEnvfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 672]
+    jmp DWORD PTR [_g_pfnRealProcs + 692]
 _pfn_glGetTexEnvfv ENDP
 
 _pfn_glGetTexEnviv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 676]
+    jmp DWORD PTR [_g_pfnRealProcs + 696]
 _pfn_glGetTexEnviv ENDP
 
 _pfn_glGetTexGendv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 680]
+    jmp DWORD PTR [_g_pfnRealProcs + 700]
 _pfn_glGetTexGendv ENDP
 
 _pfn_glGetTexGenfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 684]
+    jmp DWORD PTR [_g_pfnRealProcs + 704]
 _pfn_glGetTexGenfv ENDP
 
 _pfn_glGetTexGeniv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 688]
+    jmp DWORD PTR [_g_pfnRealProcs + 708]
 _pfn_glGetTexGeniv ENDP
 
 _pfn_glGetTexImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 692]
+    jmp DWORD PTR [_g_pfnRealProcs + 712]
 _pfn_glGetTexImage ENDP
 
 _pfn_glGetTexLevelParameterfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 696]
+    jmp DWORD PTR [_g_pfnRealProcs + 716]
 _pfn_glGetTexLevelParameterfv ENDP
 
 _pfn_glGetTexLevelParameteriv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 700]
+    jmp DWORD PTR [_g_pfnRealProcs + 720]
 _pfn_glGetTexLevelParameteriv ENDP
 
 _pfn_glGetTexParameterfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 704]
+    jmp DWORD PTR [_g_pfnRealProcs + 724]
 _pfn_glGetTexParameterfv ENDP
 
 _pfn_glGetTexParameteriv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 708]
+    jmp DWORD PTR [_g_pfnRealProcs + 728]
 _pfn_glGetTexParameteriv ENDP
 
 _pfn_glHint PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 712]
+    jmp DWORD PTR [_g_pfnRealProcs + 732]
 _pfn_glHint ENDP
 
 _pfn_glIndexMask PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 716]
+    jmp DWORD PTR [_g_pfnRealProcs + 736]
 _pfn_glIndexMask ENDP
 
 _pfn_glIndexPointer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 720]
+    jmp DWORD PTR [_g_pfnRealProcs + 740]
 _pfn_glIndexPointer ENDP
 
 _pfn_glIndexd PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 724]
+    jmp DWORD PTR [_g_pfnRealProcs + 744]
 _pfn_glIndexd ENDP
 
 _pfn_glIndexdv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 728]
+    jmp DWORD PTR [_g_pfnRealProcs + 748]
 _pfn_glIndexdv ENDP
 
 _pfn_glIndexf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 732]
+    jmp DWORD PTR [_g_pfnRealProcs + 752]
 _pfn_glIndexf ENDP
 
 _pfn_glIndexfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 736]
+    jmp DWORD PTR [_g_pfnRealProcs + 756]
 _pfn_glIndexfv ENDP
 
 _pfn_glIndexi PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 740]
+    jmp DWORD PTR [_g_pfnRealProcs + 760]
 _pfn_glIndexi ENDP
 
 _pfn_glIndexiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 744]
+    jmp DWORD PTR [_g_pfnRealProcs + 764]
 _pfn_glIndexiv ENDP
 
 _pfn_glIndexs PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 748]
+    jmp DWORD PTR [_g_pfnRealProcs + 768]
 _pfn_glIndexs ENDP
 
 _pfn_glIndexsv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 752]
+    jmp DWORD PTR [_g_pfnRealProcs + 772]
 _pfn_glIndexsv ENDP
 
 _pfn_glIndexub PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 756]
+    jmp DWORD PTR [_g_pfnRealProcs + 776]
 _pfn_glIndexub ENDP
 
 _pfn_glIndexubv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 760]
+    jmp DWORD PTR [_g_pfnRealProcs + 780]
 _pfn_glIndexubv ENDP
 
 _pfn_glInitNames PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 764]
+    jmp DWORD PTR [_g_pfnRealProcs + 784]
 _pfn_glInitNames ENDP
 
 _pfn_glInterleavedArrays PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 768]
+    jmp DWORD PTR [_g_pfnRealProcs + 788]
 _pfn_glInterleavedArrays ENDP
 
 _pfn_glIsEnabled PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 772]
+    jmp DWORD PTR [_g_pfnRealProcs + 792]
 _pfn_glIsEnabled ENDP
 
 _pfn_glIsList PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 776]
+    jmp DWORD PTR [_g_pfnRealProcs + 796]
 _pfn_glIsList ENDP
 
 _pfn_glIsTexture PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 780]
+    jmp DWORD PTR [_g_pfnRealProcs + 800]
 _pfn_glIsTexture ENDP
 
 _pfn_glLightModelf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 784]
+    jmp DWORD PTR [_g_pfnRealProcs + 804]
 _pfn_glLightModelf ENDP
 
 _pfn_glLightModelfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 788]
+    jmp DWORD PTR [_g_pfnRealProcs + 808]
 _pfn_glLightModelfv ENDP
 
 _pfn_glLightModeli PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 792]
+    jmp DWORD PTR [_g_pfnRealProcs + 812]
 _pfn_glLightModeli ENDP
 
 _pfn_glLightModeliv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 796]
+    jmp DWORD PTR [_g_pfnRealProcs + 816]
 _pfn_glLightModeliv ENDP
 
 _pfn_glLightf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 800]
+    jmp DWORD PTR [_g_pfnRealProcs + 820]
 _pfn_glLightf ENDP
 
 _pfn_glLightfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 804]
+    jmp DWORD PTR [_g_pfnRealProcs + 824]
 _pfn_glLightfv ENDP
 
 _pfn_glLighti PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 808]
+    jmp DWORD PTR [_g_pfnRealProcs + 828]
 _pfn_glLighti ENDP
 
 _pfn_glLightiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 812]
+    jmp DWORD PTR [_g_pfnRealProcs + 832]
 _pfn_glLightiv ENDP
 
 _pfn_glLineStipple PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 816]
+    jmp DWORD PTR [_g_pfnRealProcs + 836]
 _pfn_glLineStipple ENDP
 
 _pfn_glLineWidth PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 820]
+    jmp DWORD PTR [_g_pfnRealProcs + 840]
 _pfn_glLineWidth ENDP
 
 _pfn_glListBase PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 824]
+    jmp DWORD PTR [_g_pfnRealProcs + 844]
 _pfn_glListBase ENDP
 
 _pfn_glLoadIdentity PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 828]
+    jmp DWORD PTR [_g_pfnRealProcs + 848]
 _pfn_glLoadIdentity ENDP
 
 _pfn_glLoadMatrixd PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 832]
+    jmp DWORD PTR [_g_pfnRealProcs + 852]
 _pfn_glLoadMatrixd ENDP
 
 _pfn_glLoadMatrixf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 836]
+    jmp DWORD PTR [_g_pfnRealProcs + 856]
 _pfn_glLoadMatrixf ENDP
 
 _pfn_glLoadName PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 840]
+    jmp DWORD PTR [_g_pfnRealProcs + 860]
 _pfn_glLoadName ENDP
 
 _pfn_glLogicOp PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 844]
+    jmp DWORD PTR [_g_pfnRealProcs + 864]
 _pfn_glLogicOp ENDP
 
 _pfn_glMap1d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 848]
+    jmp DWORD PTR [_g_pfnRealProcs + 868]
 _pfn_glMap1d ENDP
 
 _pfn_glMap1f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 852]
+    jmp DWORD PTR [_g_pfnRealProcs + 872]
 _pfn_glMap1f ENDP
 
 _pfn_glMap2d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 856]
+    jmp DWORD PTR [_g_pfnRealProcs + 876]
 _pfn_glMap2d ENDP
 
 _pfn_glMap2f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 860]
+    jmp DWORD PTR [_g_pfnRealProcs + 880]
 _pfn_glMap2f ENDP
 
 _pfn_glMapGrid1d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 864]
+    jmp DWORD PTR [_g_pfnRealProcs + 884]
 _pfn_glMapGrid1d ENDP
 
 _pfn_glMapGrid1f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 868]
+    jmp DWORD PTR [_g_pfnRealProcs + 888]
 _pfn_glMapGrid1f ENDP
 
 _pfn_glMapGrid2d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 872]
+    jmp DWORD PTR [_g_pfnRealProcs + 892]
 _pfn_glMapGrid2d ENDP
 
 _pfn_glMapGrid2f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 876]
+    jmp DWORD PTR [_g_pfnRealProcs + 896]
 _pfn_glMapGrid2f ENDP
 
 _pfn_glMaterialf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 880]
+    jmp DWORD PTR [_g_pfnRealProcs + 900]
 _pfn_glMaterialf ENDP
 
 _pfn_glMaterialfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 884]
+    jmp DWORD PTR [_g_pfnRealProcs + 904]
 _pfn_glMaterialfv ENDP
 
 _pfn_glMateriali PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 888]
+    jmp DWORD PTR [_g_pfnRealProcs + 908]
 _pfn_glMateriali ENDP
 
 _pfn_glMaterialiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 892]
+    jmp DWORD PTR [_g_pfnRealProcs + 912]
 _pfn_glMaterialiv ENDP
 
 _pfn_glMatrixMode PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 896]
+    jmp DWORD PTR [_g_pfnRealProcs + 916]
 _pfn_glMatrixMode ENDP
 
 _pfn_glMultMatrixd PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 900]
+    jmp DWORD PTR [_g_pfnRealProcs + 920]
 _pfn_glMultMatrixd ENDP
 
 _pfn_glMultMatrixf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 904]
+    jmp DWORD PTR [_g_pfnRealProcs + 924]
 _pfn_glMultMatrixf ENDP
 
 _pfn_glNewList PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 908]
+    jmp DWORD PTR [_g_pfnRealProcs + 928]
 _pfn_glNewList ENDP
 
 _pfn_glNormal3b PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 912]
+    jmp DWORD PTR [_g_pfnRealProcs + 932]
 _pfn_glNormal3b ENDP
 
 _pfn_glNormal3bv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 916]
+    jmp DWORD PTR [_g_pfnRealProcs + 936]
 _pfn_glNormal3bv ENDP
 
 _pfn_glNormal3d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 920]
+    jmp DWORD PTR [_g_pfnRealProcs + 940]
 _pfn_glNormal3d ENDP
 
 _pfn_glNormal3dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 924]
+    jmp DWORD PTR [_g_pfnRealProcs + 944]
 _pfn_glNormal3dv ENDP
 
 _pfn_glNormal3f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 928]
+    jmp DWORD PTR [_g_pfnRealProcs + 948]
 _pfn_glNormal3f ENDP
 
 _pfn_glNormal3fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 932]
+    jmp DWORD PTR [_g_pfnRealProcs + 952]
 _pfn_glNormal3fv ENDP
 
 _pfn_glNormal3i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 936]
+    jmp DWORD PTR [_g_pfnRealProcs + 956]
 _pfn_glNormal3i ENDP
 
 _pfn_glNormal3iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 940]
+    jmp DWORD PTR [_g_pfnRealProcs + 960]
 _pfn_glNormal3iv ENDP
 
 _pfn_glNormal3s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 944]
+    jmp DWORD PTR [_g_pfnRealProcs + 964]
 _pfn_glNormal3s ENDP
 
 _pfn_glNormal3sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 948]
+    jmp DWORD PTR [_g_pfnRealProcs + 968]
 _pfn_glNormal3sv ENDP
 
 _pfn_glNormalPointer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 952]
+    jmp DWORD PTR [_g_pfnRealProcs + 972]
 _pfn_glNormalPointer ENDP
 
 _pfn_glOrtho PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 956]
+    jmp DWORD PTR [_g_pfnRealProcs + 976]
 _pfn_glOrtho ENDP
 
 _pfn_glPassThrough PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 960]
+    jmp DWORD PTR [_g_pfnRealProcs + 980]
 _pfn_glPassThrough ENDP
 
 _pfn_glPixelMapfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 964]
+    jmp DWORD PTR [_g_pfnRealProcs + 984]
 _pfn_glPixelMapfv ENDP
 
 _pfn_glPixelMapuiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 968]
+    jmp DWORD PTR [_g_pfnRealProcs + 988]
 _pfn_glPixelMapuiv ENDP
 
 _pfn_glPixelMapusv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 972]
+    jmp DWORD PTR [_g_pfnRealProcs + 992]
 _pfn_glPixelMapusv ENDP
 
 _pfn_glPixelStoref PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 976]
+    jmp DWORD PTR [_g_pfnRealProcs + 996]
 _pfn_glPixelStoref ENDP
 
 _pfn_glPixelStorei PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 980]
+    jmp DWORD PTR [_g_pfnRealProcs + 1000]
 _pfn_glPixelStorei ENDP
 
 _pfn_glPixelTransferf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 984]
+    jmp DWORD PTR [_g_pfnRealProcs + 1004]
 _pfn_glPixelTransferf ENDP
 
 _pfn_glPixelTransferi PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 988]
+    jmp DWORD PTR [_g_pfnRealProcs + 1008]
 _pfn_glPixelTransferi ENDP
 
 _pfn_glPixelZoom PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 992]
+    jmp DWORD PTR [_g_pfnRealProcs + 1012]
 _pfn_glPixelZoom ENDP
 
 _pfn_glPointSize PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 996]
+    jmp DWORD PTR [_g_pfnRealProcs + 1016]
 _pfn_glPointSize ENDP
 
 _pfn_glPolygonMode PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1000]
+    jmp DWORD PTR [_g_pfnRealProcs + 1020]
 _pfn_glPolygonMode ENDP
 
 _pfn_glPolygonOffset PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1004]
+    jmp DWORD PTR [_g_pfnRealProcs + 1024]
 _pfn_glPolygonOffset ENDP
 
 _pfn_glPolygonStipple PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1008]
+    jmp DWORD PTR [_g_pfnRealProcs + 1028]
 _pfn_glPolygonStipple ENDP
 
 _pfn_glPopAttrib PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1012]
+    jmp DWORD PTR [_g_pfnRealProcs + 1032]
 _pfn_glPopAttrib ENDP
 
 _pfn_glPopClientAttrib PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1016]
+    jmp DWORD PTR [_g_pfnRealProcs + 1036]
 _pfn_glPopClientAttrib ENDP
 
 _pfn_glPopMatrix PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1020]
+    jmp DWORD PTR [_g_pfnRealProcs + 1040]
 _pfn_glPopMatrix ENDP
 
 _pfn_glPopName PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1024]
+    jmp DWORD PTR [_g_pfnRealProcs + 1044]
 _pfn_glPopName ENDP
 
 _pfn_glPrioritizeTextures PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1028]
+    jmp DWORD PTR [_g_pfnRealProcs + 1048]
 _pfn_glPrioritizeTextures ENDP
 
 _pfn_glPushAttrib PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1032]
+    jmp DWORD PTR [_g_pfnRealProcs + 1052]
 _pfn_glPushAttrib ENDP
 
 _pfn_glPushClientAttrib PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1036]
+    jmp DWORD PTR [_g_pfnRealProcs + 1056]
 _pfn_glPushClientAttrib ENDP
 
 _pfn_glPushMatrix PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1040]
+    jmp DWORD PTR [_g_pfnRealProcs + 1060]
 _pfn_glPushMatrix ENDP
 
 _pfn_glPushName PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1044]
+    jmp DWORD PTR [_g_pfnRealProcs + 1064]
 _pfn_glPushName ENDP
 
 _pfn_glRasterPos2d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1048]
+    jmp DWORD PTR [_g_pfnRealProcs + 1068]
 _pfn_glRasterPos2d ENDP
 
 _pfn_glRasterPos2dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1052]
+    jmp DWORD PTR [_g_pfnRealProcs + 1072]
 _pfn_glRasterPos2dv ENDP
 
 _pfn_glRasterPos2f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1056]
+    jmp DWORD PTR [_g_pfnRealProcs + 1076]
 _pfn_glRasterPos2f ENDP
 
 _pfn_glRasterPos2fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1060]
+    jmp DWORD PTR [_g_pfnRealProcs + 1080]
 _pfn_glRasterPos2fv ENDP
 
 _pfn_glRasterPos2i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1064]
+    jmp DWORD PTR [_g_pfnRealProcs + 1084]
 _pfn_glRasterPos2i ENDP
 
 _pfn_glRasterPos2iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1068]
+    jmp DWORD PTR [_g_pfnRealProcs + 1088]
 _pfn_glRasterPos2iv ENDP
 
 _pfn_glRasterPos2s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1072]
+    jmp DWORD PTR [_g_pfnRealProcs + 1092]
 _pfn_glRasterPos2s ENDP
 
 _pfn_glRasterPos2sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1076]
+    jmp DWORD PTR [_g_pfnRealProcs + 1096]
 _pfn_glRasterPos2sv ENDP
 
 _pfn_glRasterPos3d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1080]
+    jmp DWORD PTR [_g_pfnRealProcs + 1100]
 _pfn_glRasterPos3d ENDP
 
 _pfn_glRasterPos3dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1084]
+    jmp DWORD PTR [_g_pfnRealProcs + 1104]
 _pfn_glRasterPos3dv ENDP
 
 _pfn_glRasterPos3f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1088]
+    jmp DWORD PTR [_g_pfnRealProcs + 1108]
 _pfn_glRasterPos3f ENDP
 
 _pfn_glRasterPos3fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1092]
+    jmp DWORD PTR [_g_pfnRealProcs + 1112]
 _pfn_glRasterPos3fv ENDP
 
 _pfn_glRasterPos3i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1096]
+    jmp DWORD PTR [_g_pfnRealProcs + 1116]
 _pfn_glRasterPos3i ENDP
 
 _pfn_glRasterPos3iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1100]
+    jmp DWORD PTR [_g_pfnRealProcs + 1120]
 _pfn_glRasterPos3iv ENDP
 
 _pfn_glRasterPos3s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1104]
+    jmp DWORD PTR [_g_pfnRealProcs + 1124]
 _pfn_glRasterPos3s ENDP
 
 _pfn_glRasterPos3sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1108]
+    jmp DWORD PTR [_g_pfnRealProcs + 1128]
 _pfn_glRasterPos3sv ENDP
 
 _pfn_glRasterPos4d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1112]
+    jmp DWORD PTR [_g_pfnRealProcs + 1132]
 _pfn_glRasterPos4d ENDP
 
 _pfn_glRasterPos4dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1116]
+    jmp DWORD PTR [_g_pfnRealProcs + 1136]
 _pfn_glRasterPos4dv ENDP
 
 _pfn_glRasterPos4f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1120]
+    jmp DWORD PTR [_g_pfnRealProcs + 1140]
 _pfn_glRasterPos4f ENDP
 
 _pfn_glRasterPos4fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1124]
+    jmp DWORD PTR [_g_pfnRealProcs + 1144]
 _pfn_glRasterPos4fv ENDP
 
 _pfn_glRasterPos4i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1128]
+    jmp DWORD PTR [_g_pfnRealProcs + 1148]
 _pfn_glRasterPos4i ENDP
 
 _pfn_glRasterPos4iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1132]
+    jmp DWORD PTR [_g_pfnRealProcs + 1152]
 _pfn_glRasterPos4iv ENDP
 
 _pfn_glRasterPos4s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1136]
+    jmp DWORD PTR [_g_pfnRealProcs + 1156]
 _pfn_glRasterPos4s ENDP
 
 _pfn_glRasterPos4sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1140]
+    jmp DWORD PTR [_g_pfnRealProcs + 1160]
 _pfn_glRasterPos4sv ENDP
 
 _pfn_glReadBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1144]
+    jmp DWORD PTR [_g_pfnRealProcs + 1164]
 _pfn_glReadBuffer ENDP
 
 _pfn_glReadPixels PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1148]
+    jmp DWORD PTR [_g_pfnRealProcs + 1168]
 _pfn_glReadPixels ENDP
 
 _pfn_glRectd PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1152]
+    jmp DWORD PTR [_g_pfnRealProcs + 1172]
 _pfn_glRectd ENDP
 
 _pfn_glRectdv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1156]
+    jmp DWORD PTR [_g_pfnRealProcs + 1176]
 _pfn_glRectdv ENDP
 
 _pfn_glRectf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1160]
+    jmp DWORD PTR [_g_pfnRealProcs + 1180]
 _pfn_glRectf ENDP
 
 _pfn_glRectfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1164]
+    jmp DWORD PTR [_g_pfnRealProcs + 1184]
 _pfn_glRectfv ENDP
 
 _pfn_glRecti PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1168]
+    jmp DWORD PTR [_g_pfnRealProcs + 1188]
 _pfn_glRecti ENDP
 
 _pfn_glRectiv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1172]
+    jmp DWORD PTR [_g_pfnRealProcs + 1192]
 _pfn_glRectiv ENDP
 
 _pfn_glRects PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1176]
+    jmp DWORD PTR [_g_pfnRealProcs + 1196]
 _pfn_glRects ENDP
 
 _pfn_glRectsv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1180]
+    jmp DWORD PTR [_g_pfnRealProcs + 1200]
 _pfn_glRectsv ENDP
 
 _pfn_glRenderMode PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1184]
+    jmp DWORD PTR [_g_pfnRealProcs + 1204]
 _pfn_glRenderMode ENDP
 
 _pfn_glRotated PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1188]
+    jmp DWORD PTR [_g_pfnRealProcs + 1208]
 _pfn_glRotated ENDP
 
 _pfn_glRotatef PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1192]
+    jmp DWORD PTR [_g_pfnRealProcs + 1212]
 _pfn_glRotatef ENDP
 
 _pfn_glScaled PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1196]
+    jmp DWORD PTR [_g_pfnRealProcs + 1216]
 _pfn_glScaled ENDP
 
 _pfn_glScalef PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1200]
+    jmp DWORD PTR [_g_pfnRealProcs + 1220]
 _pfn_glScalef ENDP
 
 _pfn_glScissor PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1204]
+    jmp DWORD PTR [_g_pfnRealProcs + 1224]
 _pfn_glScissor ENDP
 
 _pfn_glSelectBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1208]
+    jmp DWORD PTR [_g_pfnRealProcs + 1228]
 _pfn_glSelectBuffer ENDP
 
 _pfn_glShadeModel PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1212]
+    jmp DWORD PTR [_g_pfnRealProcs + 1232]
 _pfn_glShadeModel ENDP
 
 _pfn_glStencilFunc PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1216]
+    jmp DWORD PTR [_g_pfnRealProcs + 1236]
 _pfn_glStencilFunc ENDP
 
 _pfn_glStencilMask PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1220]
+    jmp DWORD PTR [_g_pfnRealProcs + 1240]
 _pfn_glStencilMask ENDP
 
 _pfn_glStencilOp PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1224]
+    jmp DWORD PTR [_g_pfnRealProcs + 1244]
 _pfn_glStencilOp ENDP
 
 _pfn_glTexCoord1d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1228]
+    jmp DWORD PTR [_g_pfnRealProcs + 1248]
 _pfn_glTexCoord1d ENDP
 
 _pfn_glTexCoord1dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1232]
+    jmp DWORD PTR [_g_pfnRealProcs + 1252]
 _pfn_glTexCoord1dv ENDP
 
 _pfn_glTexCoord1f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1236]
+    jmp DWORD PTR [_g_pfnRealProcs + 1256]
 _pfn_glTexCoord1f ENDP
 
 _pfn_glTexCoord1fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1240]
+    jmp DWORD PTR [_g_pfnRealProcs + 1260]
 _pfn_glTexCoord1fv ENDP
 
 _pfn_glTexCoord1i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1244]
+    jmp DWORD PTR [_g_pfnRealProcs + 1264]
 _pfn_glTexCoord1i ENDP
 
 _pfn_glTexCoord1iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1248]
+    jmp DWORD PTR [_g_pfnRealProcs + 1268]
 _pfn_glTexCoord1iv ENDP
 
 _pfn_glTexCoord1s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1252]
+    jmp DWORD PTR [_g_pfnRealProcs + 1272]
 _pfn_glTexCoord1s ENDP
 
 _pfn_glTexCoord1sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1256]
+    jmp DWORD PTR [_g_pfnRealProcs + 1276]
 _pfn_glTexCoord1sv ENDP
 
 _pfn_glTexCoord2d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1260]
+    jmp DWORD PTR [_g_pfnRealProcs + 1280]
 _pfn_glTexCoord2d ENDP
 
 _pfn_glTexCoord2dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1264]
+    jmp DWORD PTR [_g_pfnRealProcs + 1284]
 _pfn_glTexCoord2dv ENDP
 
 _pfn_glTexCoord2f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1268]
+    jmp DWORD PTR [_g_pfnRealProcs + 1288]
 _pfn_glTexCoord2f ENDP
 
 _pfn_glTexCoord2fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1272]
+    jmp DWORD PTR [_g_pfnRealProcs + 1292]
 _pfn_glTexCoord2fv ENDP
 
 _pfn_glTexCoord2i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1276]
+    jmp DWORD PTR [_g_pfnRealProcs + 1296]
 _pfn_glTexCoord2i ENDP
 
 _pfn_glTexCoord2iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1280]
+    jmp DWORD PTR [_g_pfnRealProcs + 1300]
 _pfn_glTexCoord2iv ENDP
 
 _pfn_glTexCoord2s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1284]
+    jmp DWORD PTR [_g_pfnRealProcs + 1304]
 _pfn_glTexCoord2s ENDP
 
 _pfn_glTexCoord2sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1288]
+    jmp DWORD PTR [_g_pfnRealProcs + 1308]
 _pfn_glTexCoord2sv ENDP
 
 _pfn_glTexCoord3d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1292]
+    jmp DWORD PTR [_g_pfnRealProcs + 1312]
 _pfn_glTexCoord3d ENDP
 
 _pfn_glTexCoord3dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1296]
+    jmp DWORD PTR [_g_pfnRealProcs + 1316]
 _pfn_glTexCoord3dv ENDP
 
 _pfn_glTexCoord3f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1300]
+    jmp DWORD PTR [_g_pfnRealProcs + 1320]
 _pfn_glTexCoord3f ENDP
 
 _pfn_glTexCoord3fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1304]
+    jmp DWORD PTR [_g_pfnRealProcs + 1324]
 _pfn_glTexCoord3fv ENDP
 
 _pfn_glTexCoord3i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1308]
+    jmp DWORD PTR [_g_pfnRealProcs + 1328]
 _pfn_glTexCoord3i ENDP
 
 _pfn_glTexCoord3iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1312]
+    jmp DWORD PTR [_g_pfnRealProcs + 1332]
 _pfn_glTexCoord3iv ENDP
 
 _pfn_glTexCoord3s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1316]
+    jmp DWORD PTR [_g_pfnRealProcs + 1336]
 _pfn_glTexCoord3s ENDP
 
 _pfn_glTexCoord3sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1320]
+    jmp DWORD PTR [_g_pfnRealProcs + 1340]
 _pfn_glTexCoord3sv ENDP
 
 _pfn_glTexCoord4d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1324]
+    jmp DWORD PTR [_g_pfnRealProcs + 1344]
 _pfn_glTexCoord4d ENDP
 
 _pfn_glTexCoord4dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1328]
+    jmp DWORD PTR [_g_pfnRealProcs + 1348]
 _pfn_glTexCoord4dv ENDP
 
 _pfn_glTexCoord4f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1332]
+    jmp DWORD PTR [_g_pfnRealProcs + 1352]
 _pfn_glTexCoord4f ENDP
 
 _pfn_glTexCoord4fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1336]
+    jmp DWORD PTR [_g_pfnRealProcs + 1356]
 _pfn_glTexCoord4fv ENDP
 
 _pfn_glTexCoord4i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1340]
+    jmp DWORD PTR [_g_pfnRealProcs + 1360]
 _pfn_glTexCoord4i ENDP
 
 _pfn_glTexCoord4iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1344]
+    jmp DWORD PTR [_g_pfnRealProcs + 1364]
 _pfn_glTexCoord4iv ENDP
 
 _pfn_glTexCoord4s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1348]
+    jmp DWORD PTR [_g_pfnRealProcs + 1368]
 _pfn_glTexCoord4s ENDP
 
 _pfn_glTexCoord4sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1352]
+    jmp DWORD PTR [_g_pfnRealProcs + 1372]
 _pfn_glTexCoord4sv ENDP
 
 _pfn_glTexCoordPointer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1356]
+    jmp DWORD PTR [_g_pfnRealProcs + 1376]
 _pfn_glTexCoordPointer ENDP
 
 _pfn_glTexEnvf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1360]
+    jmp DWORD PTR [_g_pfnRealProcs + 1380]
 _pfn_glTexEnvf ENDP
 
 _pfn_glTexEnvfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1364]
+    jmp DWORD PTR [_g_pfnRealProcs + 1384]
 _pfn_glTexEnvfv ENDP
 
 _pfn_glTexEnvi PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1368]
+    jmp DWORD PTR [_g_pfnRealProcs + 1388]
 _pfn_glTexEnvi ENDP
 
 _pfn_glTexEnviv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1372]
+    jmp DWORD PTR [_g_pfnRealProcs + 1392]
 _pfn_glTexEnviv ENDP
 
 _pfn_glTexGend PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1376]
+    jmp DWORD PTR [_g_pfnRealProcs + 1396]
 _pfn_glTexGend ENDP
 
 _pfn_glTexGendv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1380]
+    jmp DWORD PTR [_g_pfnRealProcs + 1400]
 _pfn_glTexGendv ENDP
 
 _pfn_glTexGenf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1384]
+    jmp DWORD PTR [_g_pfnRealProcs + 1404]
 _pfn_glTexGenf ENDP
 
 _pfn_glTexGenfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1388]
+    jmp DWORD PTR [_g_pfnRealProcs + 1408]
 _pfn_glTexGenfv ENDP
 
 _pfn_glTexGeni PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1392]
+    jmp DWORD PTR [_g_pfnRealProcs + 1412]
 _pfn_glTexGeni ENDP
 
 _pfn_glTexGeniv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1396]
+    jmp DWORD PTR [_g_pfnRealProcs + 1416]
 _pfn_glTexGeniv ENDP
 
 _pfn_glTexImage1D PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1400]
+    jmp DWORD PTR [_g_pfnRealProcs + 1420]
 _pfn_glTexImage1D ENDP
 
 _pfn_glTexImage2D PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1404]
+    jmp DWORD PTR [_g_pfnRealProcs + 1424]
 _pfn_glTexImage2D ENDP
 
 _pfn_glTexParameterf PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1408]
+    jmp DWORD PTR [_g_pfnRealProcs + 1428]
 _pfn_glTexParameterf ENDP
 
 _pfn_glTexParameterfv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1412]
+    jmp DWORD PTR [_g_pfnRealProcs + 1432]
 _pfn_glTexParameterfv ENDP
 
 _pfn_glTexParameteri PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1416]
+    jmp DWORD PTR [_g_pfnRealProcs + 1436]
 _pfn_glTexParameteri ENDP
 
 _pfn_glTexParameteriv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1420]
+    jmp DWORD PTR [_g_pfnRealProcs + 1440]
 _pfn_glTexParameteriv ENDP
 
 _pfn_glTexSubImage1D PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1424]
+    jmp DWORD PTR [_g_pfnRealProcs + 1444]
 _pfn_glTexSubImage1D ENDP
 
 _pfn_glTexSubImage2D PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1428]
+    jmp DWORD PTR [_g_pfnRealProcs + 1448]
 _pfn_glTexSubImage2D ENDP
 
 _pfn_glTranslated PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1432]
+    jmp DWORD PTR [_g_pfnRealProcs + 1452]
 _pfn_glTranslated ENDP
 
 _pfn_glTranslatef PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1436]
+    jmp DWORD PTR [_g_pfnRealProcs + 1456]
 _pfn_glTranslatef ENDP
 
 _pfn_glVertex2d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1440]
+    jmp DWORD PTR [_g_pfnRealProcs + 1460]
 _pfn_glVertex2d ENDP
 
 _pfn_glVertex2dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1444]
+    jmp DWORD PTR [_g_pfnRealProcs + 1464]
 _pfn_glVertex2dv ENDP
 
 _pfn_glVertex2f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1448]
+    jmp DWORD PTR [_g_pfnRealProcs + 1468]
 _pfn_glVertex2f ENDP
 
 _pfn_glVertex2fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1452]
+    jmp DWORD PTR [_g_pfnRealProcs + 1472]
 _pfn_glVertex2fv ENDP
 
 _pfn_glVertex2i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1456]
+    jmp DWORD PTR [_g_pfnRealProcs + 1476]
 _pfn_glVertex2i ENDP
 
 _pfn_glVertex2iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1460]
+    jmp DWORD PTR [_g_pfnRealProcs + 1480]
 _pfn_glVertex2iv ENDP
 
 _pfn_glVertex2s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1464]
+    jmp DWORD PTR [_g_pfnRealProcs + 1484]
 _pfn_glVertex2s ENDP
 
 _pfn_glVertex2sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1468]
+    jmp DWORD PTR [_g_pfnRealProcs + 1488]
 _pfn_glVertex2sv ENDP
 
 _pfn_glVertex3d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1472]
+    jmp DWORD PTR [_g_pfnRealProcs + 1492]
 _pfn_glVertex3d ENDP
 
 _pfn_glVertex3dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1476]
+    jmp DWORD PTR [_g_pfnRealProcs + 1496]
 _pfn_glVertex3dv ENDP
 
 _pfn_glVertex3f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1480]
+    jmp DWORD PTR [_g_pfnRealProcs + 1500]
 _pfn_glVertex3f ENDP
 
 _pfn_glVertex3fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1484]
+    jmp DWORD PTR [_g_pfnRealProcs + 1504]
 _pfn_glVertex3fv ENDP
 
 _pfn_glVertex3i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1488]
+    jmp DWORD PTR [_g_pfnRealProcs + 1508]
 _pfn_glVertex3i ENDP
 
 _pfn_glVertex3iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1492]
+    jmp DWORD PTR [_g_pfnRealProcs + 1512]
 _pfn_glVertex3iv ENDP
 
 _pfn_glVertex3s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1496]
+    jmp DWORD PTR [_g_pfnRealProcs + 1516]
 _pfn_glVertex3s ENDP
 
 _pfn_glVertex3sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1500]
+    jmp DWORD PTR [_g_pfnRealProcs + 1520]
 _pfn_glVertex3sv ENDP
 
 _pfn_glVertex4d PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1504]
+    jmp DWORD PTR [_g_pfnRealProcs + 1524]
 _pfn_glVertex4d ENDP
 
 _pfn_glVertex4dv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1508]
+    jmp DWORD PTR [_g_pfnRealProcs + 1528]
 _pfn_glVertex4dv ENDP
 
 _pfn_glVertex4f PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1512]
+    jmp DWORD PTR [_g_pfnRealProcs + 1532]
 _pfn_glVertex4f ENDP
 
 _pfn_glVertex4fv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1516]
+    jmp DWORD PTR [_g_pfnRealProcs + 1536]
 _pfn_glVertex4fv ENDP
 
 _pfn_glVertex4i PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1520]
+    jmp DWORD PTR [_g_pfnRealProcs + 1540]
 _pfn_glVertex4i ENDP
 
 _pfn_glVertex4iv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1524]
+    jmp DWORD PTR [_g_pfnRealProcs + 1544]
 _pfn_glVertex4iv ENDP
 
 _pfn_glVertex4s PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1528]
+    jmp DWORD PTR [_g_pfnRealProcs + 1548]
 _pfn_glVertex4s ENDP
 
 _pfn_glVertex4sv PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1532]
+    jmp DWORD PTR [_g_pfnRealProcs + 1552]
 _pfn_glVertex4sv ENDP
 
 _pfn_glVertexPointer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1536]
+    jmp DWORD PTR [_g_pfnRealProcs + 1556]
 _pfn_glVertexPointer ENDP
 
 _pfn_glViewport PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1540]
+    jmp DWORD PTR [_g_pfnRealProcs + 1560]
 _pfn_glViewport ENDP
 
 _pfn_wglChoosePixelFormat PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1544]
+    jmp DWORD PTR [_g_pfnRealProcs + 1564]
 _pfn_wglChoosePixelFormat ENDP
 
 _pfn_wglCopyContext PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1548]
+    jmp DWORD PTR [_g_pfnRealProcs + 1568]
 _pfn_wglCopyContext ENDP
 
 _pfn_wglCreateLayerContext PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1556]
+    jmp DWORD PTR [_g_pfnRealProcs + 1576]
 _pfn_wglCreateLayerContext ENDP
 
 _pfn_wglDescribeLayerPlane PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1564]
+    jmp DWORD PTR [_g_pfnRealProcs + 1584]
 _pfn_wglDescribeLayerPlane ENDP
 
 _pfn_wglDescribePixelFormat PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1568]
+    jmp DWORD PTR [_g_pfnRealProcs + 1588]
 _pfn_wglDescribePixelFormat ENDP
 
 _pfn_wglGetCurrentContext PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1572]
+    jmp DWORD PTR [_g_pfnRealProcs + 1592]
 _pfn_wglGetCurrentContext ENDP
 
 _pfn_wglGetCurrentDC PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1576]
+    jmp DWORD PTR [_g_pfnRealProcs + 1596]
 _pfn_wglGetCurrentDC ENDP
 
 _pfn_wglGetDefaultProcAddress PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1580]
+    jmp DWORD PTR [_g_pfnRealProcs + 1600]
 _pfn_wglGetDefaultProcAddress ENDP
 
 _pfn_wglGetLayerPaletteEntries PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1584]
+    jmp DWORD PTR [_g_pfnRealProcs + 1604]
 _pfn_wglGetLayerPaletteEntries ENDP
 
 _pfn_wglGetPixelFormat PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1588]
+    jmp DWORD PTR [_g_pfnRealProcs + 1608]
 _pfn_wglGetPixelFormat ENDP
 
 _pfn_wglMakeCurrent PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1596]
+    jmp DWORD PTR [_g_pfnRealProcs + 1616]
 _pfn_wglMakeCurrent ENDP
 
 _pfn_wglRealizeLayerPalette PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1600]
+    jmp DWORD PTR [_g_pfnRealProcs + 1620]
 _pfn_wglRealizeLayerPalette ENDP
 
 _pfn_wglSetLayerPaletteEntries PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1604]
+    jmp DWORD PTR [_g_pfnRealProcs + 1624]
 _pfn_wglSetLayerPaletteEntries ENDP
 
 _pfn_wglSetPixelFormat PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1608]
+    jmp DWORD PTR [_g_pfnRealProcs + 1628]
 _pfn_wglSetPixelFormat ENDP
 
 _pfn_wglShareLists PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1612]
+    jmp DWORD PTR [_g_pfnRealProcs + 1632]
 _pfn_wglShareLists ENDP
 
 _pfn_wglSwapMultipleBuffers PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1624]
+    jmp DWORD PTR [_g_pfnRealProcs + 1644]
 _pfn_wglSwapMultipleBuffers ENDP
 
 _pfn_wglUseFontBitmapsA PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1628]
+    jmp DWORD PTR [_g_pfnRealProcs + 1648]
 _pfn_wglUseFontBitmapsA ENDP
 
 _pfn_wglUseFontBitmapsW PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1632]
+    jmp DWORD PTR [_g_pfnRealProcs + 1652]
 _pfn_wglUseFontBitmapsW ENDP
 
 _pfn_wglUseFontOutlinesA PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1636]
+    jmp DWORD PTR [_g_pfnRealProcs + 1656]
 _pfn_wglUseFontOutlinesA ENDP
 
 _pfn_wglUseFontOutlinesW PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1640]
+    jmp DWORD PTR [_g_pfnRealProcs + 1660]
 _pfn_wglUseFontOutlinesW ENDP
 
 _pfn_vkAllocateCommandBuffers PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1652]
+    jmp DWORD PTR [_g_pfnRealProcs + 1672]
 _pfn_vkAllocateCommandBuffers ENDP
 
 _pfn_vkAllocateDescriptorSets PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1656]
+    jmp DWORD PTR [_g_pfnRealProcs + 1676]
 _pfn_vkAllocateDescriptorSets ENDP
 
 _pfn_vkAllocateMemory PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1660]
+    jmp DWORD PTR [_g_pfnRealProcs + 1680]
 _pfn_vkAllocateMemory ENDP
 
 _pfn_vkBeginCommandBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1664]
+    jmp DWORD PTR [_g_pfnRealProcs + 1684]
 _pfn_vkBeginCommandBuffer ENDP
 
 _pfn_vkBindBufferMemory PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1668]
+    jmp DWORD PTR [_g_pfnRealProcs + 1688]
 _pfn_vkBindBufferMemory ENDP
 
 _pfn_vkBindBufferMemory2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1672]
+    jmp DWORD PTR [_g_pfnRealProcs + 1692]
 _pfn_vkBindBufferMemory2 ENDP
 
 _pfn_vkBindImageMemory PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1676]
+    jmp DWORD PTR [_g_pfnRealProcs + 1696]
 _pfn_vkBindImageMemory ENDP
 
 _pfn_vkBindImageMemory2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1680]
+    jmp DWORD PTR [_g_pfnRealProcs + 1700]
 _pfn_vkBindImageMemory2 ENDP
 
 _pfn_vkCmdBeginQuery PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1684]
+    jmp DWORD PTR [_g_pfnRealProcs + 1704]
 _pfn_vkCmdBeginQuery ENDP
 
 _pfn_vkCmdBeginRenderPass PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1688]
+    jmp DWORD PTR [_g_pfnRealProcs + 1708]
 _pfn_vkCmdBeginRenderPass ENDP
 
 _pfn_vkCmdBeginRenderPass2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1692]
+    jmp DWORD PTR [_g_pfnRealProcs + 1712]
 _pfn_vkCmdBeginRenderPass2 ENDP
 
 _pfn_vkCmdBeginRendering PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1696]
+    jmp DWORD PTR [_g_pfnRealProcs + 1716]
 _pfn_vkCmdBeginRendering ENDP
 
 _pfn_vkCmdBindDescriptorSets PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1700]
+    jmp DWORD PTR [_g_pfnRealProcs + 1720]
 _pfn_vkCmdBindDescriptorSets ENDP
 
 _pfn_vkCmdBindDescriptorSets2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1704]
+    jmp DWORD PTR [_g_pfnRealProcs + 1724]
 _pfn_vkCmdBindDescriptorSets2 ENDP
 
 _pfn_vkCmdBindIndexBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1708]
+    jmp DWORD PTR [_g_pfnRealProcs + 1728]
 _pfn_vkCmdBindIndexBuffer ENDP
 
 _pfn_vkCmdBindIndexBuffer2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1712]
+    jmp DWORD PTR [_g_pfnRealProcs + 1732]
 _pfn_vkCmdBindIndexBuffer2 ENDP
 
 _pfn_vkCmdBindPipeline PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1716]
+    jmp DWORD PTR [_g_pfnRealProcs + 1736]
 _pfn_vkCmdBindPipeline ENDP
 
 _pfn_vkCmdBindVertexBuffers PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1720]
+    jmp DWORD PTR [_g_pfnRealProcs + 1740]
 _pfn_vkCmdBindVertexBuffers ENDP
 
 _pfn_vkCmdBindVertexBuffers2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1724]
+    jmp DWORD PTR [_g_pfnRealProcs + 1744]
 _pfn_vkCmdBindVertexBuffers2 ENDP
 
 _pfn_vkCmdBlitImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1728]
+    jmp DWORD PTR [_g_pfnRealProcs + 1748]
 _pfn_vkCmdBlitImage ENDP
 
 _pfn_vkCmdBlitImage2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1732]
+    jmp DWORD PTR [_g_pfnRealProcs + 1752]
 _pfn_vkCmdBlitImage2 ENDP
 
 _pfn_vkCmdClearAttachments PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1736]
+    jmp DWORD PTR [_g_pfnRealProcs + 1756]
 _pfn_vkCmdClearAttachments ENDP
 
 _pfn_vkCmdClearColorImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1740]
+    jmp DWORD PTR [_g_pfnRealProcs + 1760]
 _pfn_vkCmdClearColorImage ENDP
 
 _pfn_vkCmdClearDepthStencilImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1744]
+    jmp DWORD PTR [_g_pfnRealProcs + 1764]
 _pfn_vkCmdClearDepthStencilImage ENDP
 
 _pfn_vkCmdCopyBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1748]
+    jmp DWORD PTR [_g_pfnRealProcs + 1768]
 _pfn_vkCmdCopyBuffer ENDP
 
 _pfn_vkCmdCopyBuffer2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1752]
+    jmp DWORD PTR [_g_pfnRealProcs + 1772]
 _pfn_vkCmdCopyBuffer2 ENDP
 
 _pfn_vkCmdCopyBufferToImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1756]
+    jmp DWORD PTR [_g_pfnRealProcs + 1776]
 _pfn_vkCmdCopyBufferToImage ENDP
 
 _pfn_vkCmdCopyBufferToImage2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1760]
+    jmp DWORD PTR [_g_pfnRealProcs + 1780]
 _pfn_vkCmdCopyBufferToImage2 ENDP
 
 _pfn_vkCmdCopyImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1764]
+    jmp DWORD PTR [_g_pfnRealProcs + 1784]
 _pfn_vkCmdCopyImage ENDP
 
 _pfn_vkCmdCopyImage2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1768]
+    jmp DWORD PTR [_g_pfnRealProcs + 1788]
 _pfn_vkCmdCopyImage2 ENDP
 
 _pfn_vkCmdCopyImageToBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1772]
+    jmp DWORD PTR [_g_pfnRealProcs + 1792]
 _pfn_vkCmdCopyImageToBuffer ENDP
 
 _pfn_vkCmdCopyImageToBuffer2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1776]
+    jmp DWORD PTR [_g_pfnRealProcs + 1796]
 _pfn_vkCmdCopyImageToBuffer2 ENDP
 
 _pfn_vkCmdCopyQueryPoolResults PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1780]
+    jmp DWORD PTR [_g_pfnRealProcs + 1800]
 _pfn_vkCmdCopyQueryPoolResults ENDP
 
 _pfn_vkCmdDispatch PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1784]
+    jmp DWORD PTR [_g_pfnRealProcs + 1804]
 _pfn_vkCmdDispatch ENDP
 
 _pfn_vkCmdDispatchBase PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1788]
+    jmp DWORD PTR [_g_pfnRealProcs + 1808]
 _pfn_vkCmdDispatchBase ENDP
 
 _pfn_vkCmdDispatchIndirect PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1792]
+    jmp DWORD PTR [_g_pfnRealProcs + 1812]
 _pfn_vkCmdDispatchIndirect ENDP
 
 _pfn_vkCmdDraw PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1796]
+    jmp DWORD PTR [_g_pfnRealProcs + 1816]
 _pfn_vkCmdDraw ENDP
 
 _pfn_vkCmdDrawIndexed PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1800]
+    jmp DWORD PTR [_g_pfnRealProcs + 1820]
 _pfn_vkCmdDrawIndexed ENDP
 
 _pfn_vkCmdDrawIndexedIndirect PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1804]
+    jmp DWORD PTR [_g_pfnRealProcs + 1824]
 _pfn_vkCmdDrawIndexedIndirect ENDP
 
 _pfn_vkCmdDrawIndexedIndirectCount PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1808]
+    jmp DWORD PTR [_g_pfnRealProcs + 1828]
 _pfn_vkCmdDrawIndexedIndirectCount ENDP
 
 _pfn_vkCmdDrawIndirect PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1812]
+    jmp DWORD PTR [_g_pfnRealProcs + 1832]
 _pfn_vkCmdDrawIndirect ENDP
 
 _pfn_vkCmdDrawIndirectCount PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1816]
+    jmp DWORD PTR [_g_pfnRealProcs + 1836]
 _pfn_vkCmdDrawIndirectCount ENDP
 
 _pfn_vkCmdEndQuery PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1820]
+    jmp DWORD PTR [_g_pfnRealProcs + 1840]
 _pfn_vkCmdEndQuery ENDP
 
 _pfn_vkCmdEndRenderPass PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1824]
+    jmp DWORD PTR [_g_pfnRealProcs + 1844]
 _pfn_vkCmdEndRenderPass ENDP
 
 _pfn_vkCmdEndRenderPass2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1828]
+    jmp DWORD PTR [_g_pfnRealProcs + 1848]
 _pfn_vkCmdEndRenderPass2 ENDP
 
 _pfn_vkCmdEndRendering PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1832]
+    jmp DWORD PTR [_g_pfnRealProcs + 1852]
 _pfn_vkCmdEndRendering ENDP
 
 _pfn_vkCmdExecuteCommands PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1836]
+    jmp DWORD PTR [_g_pfnRealProcs + 1856]
 _pfn_vkCmdExecuteCommands ENDP
 
 _pfn_vkCmdFillBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1840]
+    jmp DWORD PTR [_g_pfnRealProcs + 1860]
 _pfn_vkCmdFillBuffer ENDP
 
 _pfn_vkCmdNextSubpass PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1844]
+    jmp DWORD PTR [_g_pfnRealProcs + 1864]
 _pfn_vkCmdNextSubpass ENDP
 
 _pfn_vkCmdNextSubpass2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1848]
+    jmp DWORD PTR [_g_pfnRealProcs + 1868]
 _pfn_vkCmdNextSubpass2 ENDP
 
 _pfn_vkCmdPipelineBarrier PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1852]
+    jmp DWORD PTR [_g_pfnRealProcs + 1872]
 _pfn_vkCmdPipelineBarrier ENDP
 
 _pfn_vkCmdPipelineBarrier2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1856]
+    jmp DWORD PTR [_g_pfnRealProcs + 1876]
 _pfn_vkCmdPipelineBarrier2 ENDP
 
 _pfn_vkCmdPushConstants PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1860]
+    jmp DWORD PTR [_g_pfnRealProcs + 1880]
 _pfn_vkCmdPushConstants ENDP
 
 _pfn_vkCmdPushConstants2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1864]
+    jmp DWORD PTR [_g_pfnRealProcs + 1884]
 _pfn_vkCmdPushConstants2 ENDP
 
 _pfn_vkCmdPushDescriptorSet PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1868]
+    jmp DWORD PTR [_g_pfnRealProcs + 1888]
 _pfn_vkCmdPushDescriptorSet ENDP
 
 _pfn_vkCmdPushDescriptorSet2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1872]
+    jmp DWORD PTR [_g_pfnRealProcs + 1892]
 _pfn_vkCmdPushDescriptorSet2 ENDP
 
 _pfn_vkCmdPushDescriptorSetWithTemplate PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1876]
+    jmp DWORD PTR [_g_pfnRealProcs + 1896]
 _pfn_vkCmdPushDescriptorSetWithTemplate ENDP
 
 _pfn_vkCmdPushDescriptorSetWithTemplate2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1880]
+    jmp DWORD PTR [_g_pfnRealProcs + 1900]
 _pfn_vkCmdPushDescriptorSetWithTemplate2 ENDP
 
 _pfn_vkCmdResetEvent PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1884]
+    jmp DWORD PTR [_g_pfnRealProcs + 1904]
 _pfn_vkCmdResetEvent ENDP
 
 _pfn_vkCmdResetEvent2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1888]
+    jmp DWORD PTR [_g_pfnRealProcs + 1908]
 _pfn_vkCmdResetEvent2 ENDP
 
 _pfn_vkCmdResetQueryPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1892]
+    jmp DWORD PTR [_g_pfnRealProcs + 1912]
 _pfn_vkCmdResetQueryPool ENDP
 
 _pfn_vkCmdResolveImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1896]
+    jmp DWORD PTR [_g_pfnRealProcs + 1916]
 _pfn_vkCmdResolveImage ENDP
 
 _pfn_vkCmdResolveImage2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1900]
+    jmp DWORD PTR [_g_pfnRealProcs + 1920]
 _pfn_vkCmdResolveImage2 ENDP
 
 _pfn_vkCmdSetBlendConstants PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1904]
+    jmp DWORD PTR [_g_pfnRealProcs + 1924]
 _pfn_vkCmdSetBlendConstants ENDP
 
 _pfn_vkCmdSetCullMode PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1908]
+    jmp DWORD PTR [_g_pfnRealProcs + 1928]
 _pfn_vkCmdSetCullMode ENDP
 
 _pfn_vkCmdSetDepthBias PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1912]
+    jmp DWORD PTR [_g_pfnRealProcs + 1932]
 _pfn_vkCmdSetDepthBias ENDP
 
 _pfn_vkCmdSetDepthBiasEnable PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1916]
+    jmp DWORD PTR [_g_pfnRealProcs + 1936]
 _pfn_vkCmdSetDepthBiasEnable ENDP
 
 _pfn_vkCmdSetDepthBounds PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1920]
+    jmp DWORD PTR [_g_pfnRealProcs + 1940]
 _pfn_vkCmdSetDepthBounds ENDP
 
 _pfn_vkCmdSetDepthBoundsTestEnable PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1924]
+    jmp DWORD PTR [_g_pfnRealProcs + 1944]
 _pfn_vkCmdSetDepthBoundsTestEnable ENDP
 
 _pfn_vkCmdSetDepthCompareOp PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1928]
+    jmp DWORD PTR [_g_pfnRealProcs + 1948]
 _pfn_vkCmdSetDepthCompareOp ENDP
 
 _pfn_vkCmdSetDepthTestEnable PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1932]
+    jmp DWORD PTR [_g_pfnRealProcs + 1952]
 _pfn_vkCmdSetDepthTestEnable ENDP
 
 _pfn_vkCmdSetDepthWriteEnable PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1936]
+    jmp DWORD PTR [_g_pfnRealProcs + 1956]
 _pfn_vkCmdSetDepthWriteEnable ENDP
 
 _pfn_vkCmdSetDeviceMask PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1940]
+    jmp DWORD PTR [_g_pfnRealProcs + 1960]
 _pfn_vkCmdSetDeviceMask ENDP
 
 _pfn_vkCmdSetEvent PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1944]
+    jmp DWORD PTR [_g_pfnRealProcs + 1964]
 _pfn_vkCmdSetEvent ENDP
 
 _pfn_vkCmdSetEvent2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1948]
+    jmp DWORD PTR [_g_pfnRealProcs + 1968]
 _pfn_vkCmdSetEvent2 ENDP
 
 _pfn_vkCmdSetFrontFace PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1952]
+    jmp DWORD PTR [_g_pfnRealProcs + 1972]
 _pfn_vkCmdSetFrontFace ENDP
 
 _pfn_vkCmdSetLineStipple PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1956]
+    jmp DWORD PTR [_g_pfnRealProcs + 1976]
 _pfn_vkCmdSetLineStipple ENDP
 
 _pfn_vkCmdSetLineWidth PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1960]
+    jmp DWORD PTR [_g_pfnRealProcs + 1980]
 _pfn_vkCmdSetLineWidth ENDP
 
 _pfn_vkCmdSetPrimitiveRestartEnable PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1964]
+    jmp DWORD PTR [_g_pfnRealProcs + 1984]
 _pfn_vkCmdSetPrimitiveRestartEnable ENDP
 
 _pfn_vkCmdSetPrimitiveTopology PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1968]
+    jmp DWORD PTR [_g_pfnRealProcs + 1988]
 _pfn_vkCmdSetPrimitiveTopology ENDP
 
 _pfn_vkCmdSetRasterizerDiscardEnable PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1972]
+    jmp DWORD PTR [_g_pfnRealProcs + 1992]
 _pfn_vkCmdSetRasterizerDiscardEnable ENDP
 
 _pfn_vkCmdSetRenderingAttachmentLocations PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1976]
+    jmp DWORD PTR [_g_pfnRealProcs + 1996]
 _pfn_vkCmdSetRenderingAttachmentLocations ENDP
 
 _pfn_vkCmdSetRenderingInputAttachmentIndices PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1980]
+    jmp DWORD PTR [_g_pfnRealProcs + 2000]
 _pfn_vkCmdSetRenderingInputAttachmentIndices ENDP
 
 _pfn_vkCmdSetScissor PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1984]
+    jmp DWORD PTR [_g_pfnRealProcs + 2004]
 _pfn_vkCmdSetScissor ENDP
 
 _pfn_vkCmdSetScissorWithCount PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1988]
+    jmp DWORD PTR [_g_pfnRealProcs + 2008]
 _pfn_vkCmdSetScissorWithCount ENDP
 
 _pfn_vkCmdSetStencilCompareMask PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1992]
+    jmp DWORD PTR [_g_pfnRealProcs + 2012]
 _pfn_vkCmdSetStencilCompareMask ENDP
 
 _pfn_vkCmdSetStencilOp PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 1996]
+    jmp DWORD PTR [_g_pfnRealProcs + 2016]
 _pfn_vkCmdSetStencilOp ENDP
 
 _pfn_vkCmdSetStencilReference PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2000]
+    jmp DWORD PTR [_g_pfnRealProcs + 2020]
 _pfn_vkCmdSetStencilReference ENDP
 
 _pfn_vkCmdSetStencilTestEnable PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2004]
+    jmp DWORD PTR [_g_pfnRealProcs + 2024]
 _pfn_vkCmdSetStencilTestEnable ENDP
 
 _pfn_vkCmdSetStencilWriteMask PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2008]
+    jmp DWORD PTR [_g_pfnRealProcs + 2028]
 _pfn_vkCmdSetStencilWriteMask ENDP
 
 _pfn_vkCmdSetViewport PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2012]
+    jmp DWORD PTR [_g_pfnRealProcs + 2032]
 _pfn_vkCmdSetViewport ENDP
 
 _pfn_vkCmdSetViewportWithCount PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2016]
+    jmp DWORD PTR [_g_pfnRealProcs + 2036]
 _pfn_vkCmdSetViewportWithCount ENDP
 
 _pfn_vkCmdUpdateBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2020]
+    jmp DWORD PTR [_g_pfnRealProcs + 2040]
 _pfn_vkCmdUpdateBuffer ENDP
 
 _pfn_vkCmdWaitEvents PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2024]
+    jmp DWORD PTR [_g_pfnRealProcs + 2044]
 _pfn_vkCmdWaitEvents ENDP
 
 _pfn_vkCmdWaitEvents2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2028]
+    jmp DWORD PTR [_g_pfnRealProcs + 2048]
 _pfn_vkCmdWaitEvents2 ENDP
 
 _pfn_vkCmdWriteTimestamp PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2032]
+    jmp DWORD PTR [_g_pfnRealProcs + 2052]
 _pfn_vkCmdWriteTimestamp ENDP
 
 _pfn_vkCmdWriteTimestamp2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2036]
+    jmp DWORD PTR [_g_pfnRealProcs + 2056]
 _pfn_vkCmdWriteTimestamp2 ENDP
 
 _pfn_vkCopyImageToImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2040]
+    jmp DWORD PTR [_g_pfnRealProcs + 2060]
 _pfn_vkCopyImageToImage ENDP
 
 _pfn_vkCopyImageToMemory PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2044]
+    jmp DWORD PTR [_g_pfnRealProcs + 2064]
 _pfn_vkCopyImageToMemory ENDP
 
 _pfn_vkCopyMemoryToImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2048]
+    jmp DWORD PTR [_g_pfnRealProcs + 2068]
 _pfn_vkCopyMemoryToImage ENDP
 
 _pfn_vkCreateBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2052]
+    jmp DWORD PTR [_g_pfnRealProcs + 2072]
 _pfn_vkCreateBuffer ENDP
 
 _pfn_vkCreateBufferView PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2056]
+    jmp DWORD PTR [_g_pfnRealProcs + 2076]
 _pfn_vkCreateBufferView ENDP
 
 _pfn_vkCreateCommandPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2060]
+    jmp DWORD PTR [_g_pfnRealProcs + 2080]
 _pfn_vkCreateCommandPool ENDP
 
 _pfn_vkCreateComputePipelines PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2064]
+    jmp DWORD PTR [_g_pfnRealProcs + 2084]
 _pfn_vkCreateComputePipelines ENDP
 
 _pfn_vkCreateDescriptorPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2068]
+    jmp DWORD PTR [_g_pfnRealProcs + 2088]
 _pfn_vkCreateDescriptorPool ENDP
 
 _pfn_vkCreateDescriptorSetLayout PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2072]
+    jmp DWORD PTR [_g_pfnRealProcs + 2092]
 _pfn_vkCreateDescriptorSetLayout ENDP
 
 _pfn_vkCreateDescriptorUpdateTemplate PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2076]
+    jmp DWORD PTR [_g_pfnRealProcs + 2096]
 _pfn_vkCreateDescriptorUpdateTemplate ENDP
 
 _pfn_vkCreateDisplayModeKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2084]
+    jmp DWORD PTR [_g_pfnRealProcs + 2104]
 _pfn_vkCreateDisplayModeKHR ENDP
 
 _pfn_vkCreateDisplayPlaneSurfaceKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2088]
+    jmp DWORD PTR [_g_pfnRealProcs + 2108]
 _pfn_vkCreateDisplayPlaneSurfaceKHR ENDP
 
 _pfn_vkCreateEvent PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2092]
+    jmp DWORD PTR [_g_pfnRealProcs + 2112]
 _pfn_vkCreateEvent ENDP
 
 _pfn_vkCreateFence PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2096]
+    jmp DWORD PTR [_g_pfnRealProcs + 2116]
 _pfn_vkCreateFence ENDP
 
 _pfn_vkCreateFramebuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2100]
+    jmp DWORD PTR [_g_pfnRealProcs + 2120]
 _pfn_vkCreateFramebuffer ENDP
 
 _pfn_vkCreateGraphicsPipelines PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2104]
+    jmp DWORD PTR [_g_pfnRealProcs + 2124]
 _pfn_vkCreateGraphicsPipelines ENDP
 
 _pfn_vkCreateHeadlessSurfaceEXT PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2108]
+    jmp DWORD PTR [_g_pfnRealProcs + 2128]
 _pfn_vkCreateHeadlessSurfaceEXT ENDP
 
 _pfn_vkCreateImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2112]
+    jmp DWORD PTR [_g_pfnRealProcs + 2132]
 _pfn_vkCreateImage ENDP
 
 _pfn_vkCreateImageView PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2116]
+    jmp DWORD PTR [_g_pfnRealProcs + 2136]
 _pfn_vkCreateImageView ENDP
 
 _pfn_vkCreatePipelineCache PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2124]
+    jmp DWORD PTR [_g_pfnRealProcs + 2144]
 _pfn_vkCreatePipelineCache ENDP
 
 _pfn_vkCreatePipelineLayout PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2128]
+    jmp DWORD PTR [_g_pfnRealProcs + 2148]
 _pfn_vkCreatePipelineLayout ENDP
 
 _pfn_vkCreatePrivateDataSlot PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2132]
+    jmp DWORD PTR [_g_pfnRealProcs + 2152]
 _pfn_vkCreatePrivateDataSlot ENDP
 
 _pfn_vkCreateQueryPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2136]
+    jmp DWORD PTR [_g_pfnRealProcs + 2156]
 _pfn_vkCreateQueryPool ENDP
 
 _pfn_vkCreateRenderPass PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2140]
+    jmp DWORD PTR [_g_pfnRealProcs + 2160]
 _pfn_vkCreateRenderPass ENDP
 
 _pfn_vkCreateRenderPass2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2144]
+    jmp DWORD PTR [_g_pfnRealProcs + 2164]
 _pfn_vkCreateRenderPass2 ENDP
 
 _pfn_vkCreateSampler PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2148]
+    jmp DWORD PTR [_g_pfnRealProcs + 2168]
 _pfn_vkCreateSampler ENDP
 
 _pfn_vkCreateSamplerYcbcrConversion PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2152]
+    jmp DWORD PTR [_g_pfnRealProcs + 2172]
 _pfn_vkCreateSamplerYcbcrConversion ENDP
 
 _pfn_vkCreateSemaphore PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2156]
+    jmp DWORD PTR [_g_pfnRealProcs + 2176]
 _pfn_vkCreateSemaphore ENDP
 
 _pfn_vkCreateShaderModule PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2160]
+    jmp DWORD PTR [_g_pfnRealProcs + 2180]
 _pfn_vkCreateShaderModule ENDP
 
 _pfn_vkDestroyBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2176]
+    jmp DWORD PTR [_g_pfnRealProcs + 2196]
 _pfn_vkDestroyBuffer ENDP
 
 _pfn_vkDestroyBufferView PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2180]
+    jmp DWORD PTR [_g_pfnRealProcs + 2200]
 _pfn_vkDestroyBufferView ENDP
 
 _pfn_vkDestroyCommandPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2184]
+    jmp DWORD PTR [_g_pfnRealProcs + 2204]
 _pfn_vkDestroyCommandPool ENDP
 
 _pfn_vkDestroyDescriptorPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2188]
+    jmp DWORD PTR [_g_pfnRealProcs + 2208]
 _pfn_vkDestroyDescriptorPool ENDP
 
 _pfn_vkDestroyDescriptorSetLayout PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2192]
+    jmp DWORD PTR [_g_pfnRealProcs + 2212]
 _pfn_vkDestroyDescriptorSetLayout ENDP
 
 _pfn_vkDestroyDescriptorUpdateTemplate PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2196]
+    jmp DWORD PTR [_g_pfnRealProcs + 2216]
 _pfn_vkDestroyDescriptorUpdateTemplate ENDP
 
 _pfn_vkDestroyEvent PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2204]
+    jmp DWORD PTR [_g_pfnRealProcs + 2224]
 _pfn_vkDestroyEvent ENDP
 
 _pfn_vkDestroyFence PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2208]
+    jmp DWORD PTR [_g_pfnRealProcs + 2228]
 _pfn_vkDestroyFence ENDP
 
 _pfn_vkDestroyFramebuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2212]
+    jmp DWORD PTR [_g_pfnRealProcs + 2232]
 _pfn_vkDestroyFramebuffer ENDP
 
 _pfn_vkDestroyImage PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2216]
+    jmp DWORD PTR [_g_pfnRealProcs + 2236]
 _pfn_vkDestroyImage ENDP
 
 _pfn_vkDestroyImageView PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2220]
+    jmp DWORD PTR [_g_pfnRealProcs + 2240]
 _pfn_vkDestroyImageView ENDP
 
 _pfn_vkDestroyPipeline PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2228]
+    jmp DWORD PTR [_g_pfnRealProcs + 2248]
 _pfn_vkDestroyPipeline ENDP
 
 _pfn_vkDestroyPipelineCache PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2232]
+    jmp DWORD PTR [_g_pfnRealProcs + 2252]
 _pfn_vkDestroyPipelineCache ENDP
 
 _pfn_vkDestroyPipelineLayout PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2236]
+    jmp DWORD PTR [_g_pfnRealProcs + 2256]
 _pfn_vkDestroyPipelineLayout ENDP
 
 _pfn_vkDestroyPrivateDataSlot PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2240]
+    jmp DWORD PTR [_g_pfnRealProcs + 2260]
 _pfn_vkDestroyPrivateDataSlot ENDP
 
 _pfn_vkDestroyQueryPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2244]
+    jmp DWORD PTR [_g_pfnRealProcs + 2264]
 _pfn_vkDestroyQueryPool ENDP
 
 _pfn_vkDestroyRenderPass PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2248]
+    jmp DWORD PTR [_g_pfnRealProcs + 2268]
 _pfn_vkDestroyRenderPass ENDP
 
 _pfn_vkDestroySampler PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2252]
+    jmp DWORD PTR [_g_pfnRealProcs + 2272]
 _pfn_vkDestroySampler ENDP
 
 _pfn_vkDestroySamplerYcbcrConversion PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2256]
+    jmp DWORD PTR [_g_pfnRealProcs + 2276]
 _pfn_vkDestroySamplerYcbcrConversion ENDP
 
 _pfn_vkDestroySemaphore PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2260]
+    jmp DWORD PTR [_g_pfnRealProcs + 2280]
 _pfn_vkDestroySemaphore ENDP
 
 _pfn_vkDestroyShaderModule PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2264]
+    jmp DWORD PTR [_g_pfnRealProcs + 2284]
 _pfn_vkDestroyShaderModule ENDP
 
 _pfn_vkEndCommandBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2280]
+    jmp DWORD PTR [_g_pfnRealProcs + 2300]
 _pfn_vkEndCommandBuffer ENDP
 
 _pfn_vkEnumerateDeviceExtensionProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2284]
+    jmp DWORD PTR [_g_pfnRealProcs + 2304]
 _pfn_vkEnumerateDeviceExtensionProperties ENDP
 
 _pfn_vkEnumerateDeviceLayerProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2288]
+    jmp DWORD PTR [_g_pfnRealProcs + 2308]
 _pfn_vkEnumerateDeviceLayerProperties ENDP
 
 _pfn_vkEnumerateInstanceExtensionProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2292]
+    jmp DWORD PTR [_g_pfnRealProcs + 2312]
 _pfn_vkEnumerateInstanceExtensionProperties ENDP
 
 _pfn_vkEnumerateInstanceLayerProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2296]
+    jmp DWORD PTR [_g_pfnRealProcs + 2316]
 _pfn_vkEnumerateInstanceLayerProperties ENDP
 
 _pfn_vkEnumerateInstanceVersion PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2300]
+    jmp DWORD PTR [_g_pfnRealProcs + 2320]
 _pfn_vkEnumerateInstanceVersion ENDP
 
 _pfn_vkEnumeratePhysicalDeviceGroups PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2304]
+    jmp DWORD PTR [_g_pfnRealProcs + 2324]
 _pfn_vkEnumeratePhysicalDeviceGroups ENDP
 
 _pfn_vkFlushMappedMemoryRanges PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2312]
+    jmp DWORD PTR [_g_pfnRealProcs + 2332]
 _pfn_vkFlushMappedMemoryRanges ENDP
 
 _pfn_vkFreeCommandBuffers PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2316]
+    jmp DWORD PTR [_g_pfnRealProcs + 2336]
 _pfn_vkFreeCommandBuffers ENDP
 
 _pfn_vkFreeDescriptorSets PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2320]
+    jmp DWORD PTR [_g_pfnRealProcs + 2340]
 _pfn_vkFreeDescriptorSets ENDP
 
 _pfn_vkFreeMemory PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2324]
+    jmp DWORD PTR [_g_pfnRealProcs + 2344]
 _pfn_vkFreeMemory ENDP
 
 _pfn_vkGetBufferDeviceAddress PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2328]
+    jmp DWORD PTR [_g_pfnRealProcs + 2348]
 _pfn_vkGetBufferDeviceAddress ENDP
 
 _pfn_vkGetBufferMemoryRequirements PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2332]
+    jmp DWORD PTR [_g_pfnRealProcs + 2352]
 _pfn_vkGetBufferMemoryRequirements ENDP
 
 _pfn_vkGetBufferMemoryRequirements2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2336]
+    jmp DWORD PTR [_g_pfnRealProcs + 2356]
 _pfn_vkGetBufferMemoryRequirements2 ENDP
 
 _pfn_vkGetBufferOpaqueCaptureAddress PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2340]
+    jmp DWORD PTR [_g_pfnRealProcs + 2360]
 _pfn_vkGetBufferOpaqueCaptureAddress ENDP
 
 _pfn_vkGetDescriptorSetLayoutSupport PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2344]
+    jmp DWORD PTR [_g_pfnRealProcs + 2364]
 _pfn_vkGetDescriptorSetLayoutSupport ENDP
 
 _pfn_vkGetDeviceBufferMemoryRequirements PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2348]
+    jmp DWORD PTR [_g_pfnRealProcs + 2368]
 _pfn_vkGetDeviceBufferMemoryRequirements ENDP
 
 _pfn_vkGetDeviceGroupPeerMemoryFeatures PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2352]
+    jmp DWORD PTR [_g_pfnRealProcs + 2372]
 _pfn_vkGetDeviceGroupPeerMemoryFeatures ENDP
 
 _pfn_vkGetDeviceGroupPresentCapabilitiesKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2356]
+    jmp DWORD PTR [_g_pfnRealProcs + 2376]
 _pfn_vkGetDeviceGroupPresentCapabilitiesKHR ENDP
 
 _pfn_vkGetDeviceGroupSurfacePresentModesKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2360]
+    jmp DWORD PTR [_g_pfnRealProcs + 2380]
 _pfn_vkGetDeviceGroupSurfacePresentModesKHR ENDP
 
 _pfn_vkGetDeviceImageMemoryRequirements PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2364]
+    jmp DWORD PTR [_g_pfnRealProcs + 2384]
 _pfn_vkGetDeviceImageMemoryRequirements ENDP
 
 _pfn_vkGetDeviceImageSparseMemoryRequirements PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2368]
+    jmp DWORD PTR [_g_pfnRealProcs + 2388]
 _pfn_vkGetDeviceImageSparseMemoryRequirements ENDP
 
 _pfn_vkGetDeviceImageSubresourceLayout PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2372]
+    jmp DWORD PTR [_g_pfnRealProcs + 2392]
 _pfn_vkGetDeviceImageSubresourceLayout ENDP
 
 _pfn_vkGetDeviceMemoryCommitment PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2376]
+    jmp DWORD PTR [_g_pfnRealProcs + 2396]
 _pfn_vkGetDeviceMemoryCommitment ENDP
 
 _pfn_vkGetDeviceMemoryOpaqueCaptureAddress PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2380]
+    jmp DWORD PTR [_g_pfnRealProcs + 2400]
 _pfn_vkGetDeviceMemoryOpaqueCaptureAddress ENDP
 
 _pfn_vkGetDisplayModeProperties2KHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2396]
+    jmp DWORD PTR [_g_pfnRealProcs + 2416]
 _pfn_vkGetDisplayModeProperties2KHR ENDP
 
 _pfn_vkGetDisplayModePropertiesKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2400]
+    jmp DWORD PTR [_g_pfnRealProcs + 2420]
 _pfn_vkGetDisplayModePropertiesKHR ENDP
 
 _pfn_vkGetDisplayPlaneCapabilities2KHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2404]
+    jmp DWORD PTR [_g_pfnRealProcs + 2424]
 _pfn_vkGetDisplayPlaneCapabilities2KHR ENDP
 
 _pfn_vkGetDisplayPlaneCapabilitiesKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2408]
+    jmp DWORD PTR [_g_pfnRealProcs + 2428]
 _pfn_vkGetDisplayPlaneCapabilitiesKHR ENDP
 
 _pfn_vkGetDisplayPlaneSupportedDisplaysKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2412]
+    jmp DWORD PTR [_g_pfnRealProcs + 2432]
 _pfn_vkGetDisplayPlaneSupportedDisplaysKHR ENDP
 
 _pfn_vkGetEventStatus PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2416]
+    jmp DWORD PTR [_g_pfnRealProcs + 2436]
 _pfn_vkGetEventStatus ENDP
 
 _pfn_vkGetFenceStatus PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2420]
+    jmp DWORD PTR [_g_pfnRealProcs + 2440]
 _pfn_vkGetFenceStatus ENDP
 
 _pfn_vkGetImageMemoryRequirements PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2424]
+    jmp DWORD PTR [_g_pfnRealProcs + 2444]
 _pfn_vkGetImageMemoryRequirements ENDP
 
 _pfn_vkGetImageMemoryRequirements2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2428]
+    jmp DWORD PTR [_g_pfnRealProcs + 2448]
 _pfn_vkGetImageMemoryRequirements2 ENDP
 
 _pfn_vkGetImageSparseMemoryRequirements PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2432]
+    jmp DWORD PTR [_g_pfnRealProcs + 2452]
 _pfn_vkGetImageSparseMemoryRequirements ENDP
 
 _pfn_vkGetImageSparseMemoryRequirements2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2436]
+    jmp DWORD PTR [_g_pfnRealProcs + 2456]
 _pfn_vkGetImageSparseMemoryRequirements2 ENDP
 
 _pfn_vkGetImageSubresourceLayout PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2440]
+    jmp DWORD PTR [_g_pfnRealProcs + 2460]
 _pfn_vkGetImageSubresourceLayout ENDP
 
 _pfn_vkGetImageSubresourceLayout2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2444]
+    jmp DWORD PTR [_g_pfnRealProcs + 2464]
 _pfn_vkGetImageSubresourceLayout2 ENDP
 
 _pfn_vkGetPhysicalDeviceDisplayPlaneProperties2KHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2452]
+    jmp DWORD PTR [_g_pfnRealProcs + 2472]
 _pfn_vkGetPhysicalDeviceDisplayPlaneProperties2KHR ENDP
 
 _pfn_vkGetPhysicalDeviceDisplayPlanePropertiesKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2456]
+    jmp DWORD PTR [_g_pfnRealProcs + 2476]
 _pfn_vkGetPhysicalDeviceDisplayPlanePropertiesKHR ENDP
 
 _pfn_vkGetPhysicalDeviceDisplayProperties2KHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2460]
+    jmp DWORD PTR [_g_pfnRealProcs + 2480]
 _pfn_vkGetPhysicalDeviceDisplayProperties2KHR ENDP
 
 _pfn_vkGetPhysicalDeviceDisplayPropertiesKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2464]
+    jmp DWORD PTR [_g_pfnRealProcs + 2484]
 _pfn_vkGetPhysicalDeviceDisplayPropertiesKHR ENDP
 
 _pfn_vkGetPhysicalDeviceExternalBufferProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2468]
+    jmp DWORD PTR [_g_pfnRealProcs + 2488]
 _pfn_vkGetPhysicalDeviceExternalBufferProperties ENDP
 
 _pfn_vkGetPhysicalDeviceExternalFenceProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2472]
+    jmp DWORD PTR [_g_pfnRealProcs + 2492]
 _pfn_vkGetPhysicalDeviceExternalFenceProperties ENDP
 
 _pfn_vkGetPhysicalDeviceExternalSemaphoreProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2476]
+    jmp DWORD PTR [_g_pfnRealProcs + 2496]
 _pfn_vkGetPhysicalDeviceExternalSemaphoreProperties ENDP
 
 _pfn_vkGetPhysicalDeviceFeatures PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2480]
+    jmp DWORD PTR [_g_pfnRealProcs + 2500]
 _pfn_vkGetPhysicalDeviceFeatures ENDP
 
 _pfn_vkGetPhysicalDeviceFeatures2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2484]
+    jmp DWORD PTR [_g_pfnRealProcs + 2504]
 _pfn_vkGetPhysicalDeviceFeatures2 ENDP
 
 _pfn_vkGetPhysicalDeviceFormatProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2488]
+    jmp DWORD PTR [_g_pfnRealProcs + 2508]
 _pfn_vkGetPhysicalDeviceFormatProperties ENDP
 
 _pfn_vkGetPhysicalDeviceFormatProperties2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2492]
+    jmp DWORD PTR [_g_pfnRealProcs + 2512]
 _pfn_vkGetPhysicalDeviceFormatProperties2 ENDP
 
 _pfn_vkGetPhysicalDeviceImageFormatProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2496]
+    jmp DWORD PTR [_g_pfnRealProcs + 2516]
 _pfn_vkGetPhysicalDeviceImageFormatProperties ENDP
 
 _pfn_vkGetPhysicalDeviceImageFormatProperties2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2500]
+    jmp DWORD PTR [_g_pfnRealProcs + 2520]
 _pfn_vkGetPhysicalDeviceImageFormatProperties2 ENDP
 
 _pfn_vkGetPhysicalDeviceMemoryProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2504]
+    jmp DWORD PTR [_g_pfnRealProcs + 2524]
 _pfn_vkGetPhysicalDeviceMemoryProperties ENDP
 
 _pfn_vkGetPhysicalDeviceMemoryProperties2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2508]
+    jmp DWORD PTR [_g_pfnRealProcs + 2528]
 _pfn_vkGetPhysicalDeviceMemoryProperties2 ENDP
 
 _pfn_vkGetPhysicalDevicePresentRectanglesKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2512]
+    jmp DWORD PTR [_g_pfnRealProcs + 2532]
 _pfn_vkGetPhysicalDevicePresentRectanglesKHR ENDP
 
 _pfn_vkGetPhysicalDeviceProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2516]
+    jmp DWORD PTR [_g_pfnRealProcs + 2536]
 _pfn_vkGetPhysicalDeviceProperties ENDP
 
 _pfn_vkGetPhysicalDeviceProperties2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2520]
+    jmp DWORD PTR [_g_pfnRealProcs + 2540]
 _pfn_vkGetPhysicalDeviceProperties2 ENDP
 
 _pfn_vkGetPhysicalDeviceQueueFamilyProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2524]
+    jmp DWORD PTR [_g_pfnRealProcs + 2544]
 _pfn_vkGetPhysicalDeviceQueueFamilyProperties ENDP
 
 _pfn_vkGetPhysicalDeviceQueueFamilyProperties2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2528]
+    jmp DWORD PTR [_g_pfnRealProcs + 2548]
 _pfn_vkGetPhysicalDeviceQueueFamilyProperties2 ENDP
 
 _pfn_vkGetPhysicalDeviceSparseImageFormatProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2532]
+    jmp DWORD PTR [_g_pfnRealProcs + 2552]
 _pfn_vkGetPhysicalDeviceSparseImageFormatProperties ENDP
 
 _pfn_vkGetPhysicalDeviceSparseImageFormatProperties2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2536]
+    jmp DWORD PTR [_g_pfnRealProcs + 2556]
 _pfn_vkGetPhysicalDeviceSparseImageFormatProperties2 ENDP
 
 _pfn_vkGetPhysicalDeviceSurfaceCapabilities2KHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2540]
+    jmp DWORD PTR [_g_pfnRealProcs + 2560]
 _pfn_vkGetPhysicalDeviceSurfaceCapabilities2KHR ENDP
 
 _pfn_vkGetPhysicalDeviceSurfaceCapabilitiesKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2544]
+    jmp DWORD PTR [_g_pfnRealProcs + 2564]
 _pfn_vkGetPhysicalDeviceSurfaceCapabilitiesKHR ENDP
 
 _pfn_vkGetPhysicalDeviceSurfaceFormats2KHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2548]
+    jmp DWORD PTR [_g_pfnRealProcs + 2568]
 _pfn_vkGetPhysicalDeviceSurfaceFormats2KHR ENDP
 
 _pfn_vkGetPhysicalDeviceSurfaceFormatsKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2552]
+    jmp DWORD PTR [_g_pfnRealProcs + 2572]
 _pfn_vkGetPhysicalDeviceSurfaceFormatsKHR ENDP
 
 _pfn_vkGetPhysicalDeviceSurfacePresentModesKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2556]
+    jmp DWORD PTR [_g_pfnRealProcs + 2576]
 _pfn_vkGetPhysicalDeviceSurfacePresentModesKHR ENDP
 
 _pfn_vkGetPhysicalDeviceSurfaceSupportKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2560]
+    jmp DWORD PTR [_g_pfnRealProcs + 2580]
 _pfn_vkGetPhysicalDeviceSurfaceSupportKHR ENDP
 
 _pfn_vkGetPhysicalDeviceToolProperties PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2564]
+    jmp DWORD PTR [_g_pfnRealProcs + 2584]
 _pfn_vkGetPhysicalDeviceToolProperties ENDP
 
 _pfn_vkGetPhysicalDeviceWin32PresentationSupportKHR PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2568]
+    jmp DWORD PTR [_g_pfnRealProcs + 2588]
 _pfn_vkGetPhysicalDeviceWin32PresentationSupportKHR ENDP
 
 _pfn_vkGetPipelineCacheData PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2572]
+    jmp DWORD PTR [_g_pfnRealProcs + 2592]
 _pfn_vkGetPipelineCacheData ENDP
 
 _pfn_vkGetPrivateData PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2576]
+    jmp DWORD PTR [_g_pfnRealProcs + 2596]
 _pfn_vkGetPrivateData ENDP
 
 _pfn_vkGetQueryPoolResults PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2580]
+    jmp DWORD PTR [_g_pfnRealProcs + 2600]
 _pfn_vkGetQueryPoolResults ENDP
 
 _pfn_vkGetRenderAreaGranularity PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2584]
+    jmp DWORD PTR [_g_pfnRealProcs + 2604]
 _pfn_vkGetRenderAreaGranularity ENDP
 
 _pfn_vkGetRenderingAreaGranularity PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2588]
+    jmp DWORD PTR [_g_pfnRealProcs + 2608]
 _pfn_vkGetRenderingAreaGranularity ENDP
 
 _pfn_vkGetSemaphoreCounterValue PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2592]
+    jmp DWORD PTR [_g_pfnRealProcs + 2612]
 _pfn_vkGetSemaphoreCounterValue ENDP
 
 _pfn_vkInvalidateMappedMemoryRanges PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2600]
+    jmp DWORD PTR [_g_pfnRealProcs + 2620]
 _pfn_vkInvalidateMappedMemoryRanges ENDP
 
 _pfn_vkMapMemory PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2604]
+    jmp DWORD PTR [_g_pfnRealProcs + 2624]
 _pfn_vkMapMemory ENDP
 
 _pfn_vkMapMemory2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2608]
+    jmp DWORD PTR [_g_pfnRealProcs + 2628]
 _pfn_vkMapMemory2 ENDP
 
 _pfn_vkMergePipelineCaches PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2612]
+    jmp DWORD PTR [_g_pfnRealProcs + 2632]
 _pfn_vkMergePipelineCaches ENDP
 
 _pfn_vkResetCommandBuffer PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2636]
+    jmp DWORD PTR [_g_pfnRealProcs + 2656]
 _pfn_vkResetCommandBuffer ENDP
 
 _pfn_vkResetCommandPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2640]
+    jmp DWORD PTR [_g_pfnRealProcs + 2660]
 _pfn_vkResetCommandPool ENDP
 
 _pfn_vkResetDescriptorPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2644]
+    jmp DWORD PTR [_g_pfnRealProcs + 2664]
 _pfn_vkResetDescriptorPool ENDP
 
 _pfn_vkResetEvent PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2648]
+    jmp DWORD PTR [_g_pfnRealProcs + 2668]
 _pfn_vkResetEvent ENDP
 
 _pfn_vkResetFences PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2652]
+    jmp DWORD PTR [_g_pfnRealProcs + 2672]
 _pfn_vkResetFences ENDP
 
 _pfn_vkResetQueryPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2656]
+    jmp DWORD PTR [_g_pfnRealProcs + 2676]
 _pfn_vkResetQueryPool ENDP
 
 _pfn_vkSetEvent PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2660]
+    jmp DWORD PTR [_g_pfnRealProcs + 2680]
 _pfn_vkSetEvent ENDP
 
 _pfn_vkSetPrivateData PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2664]
+    jmp DWORD PTR [_g_pfnRealProcs + 2684]
 _pfn_vkSetPrivateData ENDP
 
 _pfn_vkSignalSemaphore PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2668]
+    jmp DWORD PTR [_g_pfnRealProcs + 2688]
 _pfn_vkSignalSemaphore ENDP
 
 _pfn_vkTransitionImageLayout PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2672]
+    jmp DWORD PTR [_g_pfnRealProcs + 2692]
 _pfn_vkTransitionImageLayout ENDP
 
 _pfn_vkTrimCommandPool PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2676]
+    jmp DWORD PTR [_g_pfnRealProcs + 2696]
 _pfn_vkTrimCommandPool ENDP
 
 _pfn_vkUnmapMemory PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2680]
+    jmp DWORD PTR [_g_pfnRealProcs + 2700]
 _pfn_vkUnmapMemory ENDP
 
 _pfn_vkUnmapMemory2 PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2684]
+    jmp DWORD PTR [_g_pfnRealProcs + 2704]
 _pfn_vkUnmapMemory2 ENDP
 
 _pfn_vkUpdateDescriptorSetWithTemplate PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2688]
+    jmp DWORD PTR [_g_pfnRealProcs + 2708]
 _pfn_vkUpdateDescriptorSetWithTemplate ENDP
 
 _pfn_vkUpdateDescriptorSets PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2692]
+    jmp DWORD PTR [_g_pfnRealProcs + 2712]
 _pfn_vkUpdateDescriptorSets ENDP
 
 _pfn_vkWaitForFences PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2696]
+    jmp DWORD PTR [_g_pfnRealProcs + 2716]
 _pfn_vkWaitForFences ENDP
 
 _pfn_vkWaitSemaphores PROC
-    jmp DWORD PTR [_g_pfnRealProcs + 2700]
+    jmp DWORD PTR [_g_pfnRealProcs + 2720]
 _pfn_vkWaitSemaphores ENDP
 
 END

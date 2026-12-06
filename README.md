@@ -10,6 +10,8 @@
 
 PushFPS Native sits between a game and Windows and works on every frame the game shows: it makes the
 frames in between, turns an SDR picture into HDR, sharpens it, and lets you tune all of it while you play.
+It works with games on Direct3D 8, 9, 10, 11 and 12, OpenGL and Vulkan, 32-bit and 64-bit, from the
+early 2000s to today.
 
 [![Download for Windows](https://img.shields.io/badge/Download-Windows%2010%20%26%2011-89F52A?style=for-the-badge&logo=windows&logoColor=0D1A04&labelColor=89F52A)](https://github.com/DosukaSOL/PushFPS-Native/releases/latest)
 &nbsp;
@@ -50,8 +52,9 @@ frames in between, turns an SDR picture into HDR, sharpens it, and lets you tune
 <td width="33%" valign="top">
 
 **Frame generation**<br>
-2X, 3X or 4X: PushFPS Native works out how everything on screen moves between two of the game's frames
-and draws the frames in between on your graphics card. A 60 FPS game fills a 120 or 240 Hz screen.
+2X, 3X, 4X or adaptive: PushFPS Native works out how everything on screen moves between two of the
+game's frames and draws the frames in between on your graphics card. A 60 FPS game fills a 120 or 240 Hz
+screen, and adaptive mode turns an uneven 45 FPS into an even 120.
 
 </td>
 <td width="33%" valign="top">
@@ -72,9 +75,9 @@ menu is laid over the finished picture, so it never smears.
 <tr>
 <td valign="top">
 
-**HUDs stay sharp**<br>
-A HUD, crosshair or map that stands still is shown exactly as the game drew it in the made frames,
-instead of being dragged along with the world behind it.
+**Sharper made frames**<br>
+A HUD that stands still is kept exactly as the game drew it. In Direct3D 11 games the game's own depth
+buffer tells what is in front, so edges stay where they belong.
 
 </td>
 <td valign="top">
@@ -85,9 +88,9 @@ Contrast-adaptive sharpening that adds no halos, plus brightness, contrast and s
 </td>
 <td valign="top">
 
-**Steady frame rates**<br>
+**Steady and responsive**<br>
 A frame rate limit for the game, two pacing modes (V-Sync without tearing, or VRR for G-SYNC and
-FreeSync screens) and an on-screen frame rate readout.
+FreeSync screens), Lower delay, and an on-screen frame rate readout.
 
 </td>
 </tr>
@@ -98,10 +101,12 @@ maker is needed or included; the frame generation and the HDR conversion are Pus
 
 ## What you need
 
-- Windows 10 (version 1809 or newer) or Windows 11, 64-bit.
+- Windows 10 (version 1809 or newer) or Windows 11, 64-bit. Direct3D 8 and 9 games need Windows 10
+  version 2004 or newer (they are shown through Windows' own Direct3D 9 on 12); on an older Windows they
+  run untouched.
 - A graphics card that runs Direct3D 11.
-- A 64-bit game that uses **Direct3D 11 or Direct3D 12**. Games on Vulkan, OpenGL or Direct3D 9 are not
-  supported (PushFPS Native simply does nothing in them).
+- A game that uses **Direct3D 8, 9, 10, 11 or 12, OpenGL or Vulkan**, 32-bit or 64-bit. The app reads
+  which one from the game's program.
 - For Native HDR: an HDR screen with **Use HDR** switched on in Windows' display settings.
 
 ## Install
@@ -110,8 +115,10 @@ maker is needed or included; the frame generation and the HDR conversion are Pus
    it anywhere.
 2. Start **PushFPS Native.exe** and read the notice.
 3. **Add a game** and choose the program that starts it (its `.exe`), then **Install**. The app puts one
-   file, `dxgi.dll`, beside the game's program. If the game's folder needs administrator rights, the app
-   asks.
+   file beside the game's program, named after the graphics library the game uses: `dxgi.dll`,
+   `d3d9.dll`, `d3d8.dll`, `opengl32.dll` or `vulkan-1.dll`. For a game that loads its library itself
+   the app guesses; **Installed as** lets you choose. If the game's folder needs administrator rights,
+   the app asks.
 4. Start the game. A short notice says PushFPS Native is on; **Ctrl+Shift+N** opens its menu.
 
 The app looks at a game before it installs anything: if it finds an anti-cheat (Easy Anti-Cheat,
@@ -131,16 +138,15 @@ PC (the store categories Steam keeps in `appcache`; nothing is downloaded or sen
 - **Single-player only**: installed as usual.
 
 The DLL checks the same record again each time the game starts, so a game that gains VAC in an update,
-or a `dxgi.dll` copied by hand, is caught too. Steam itself does not ban for single-player mods: VAC
-acts only on VAC-secured servers. If another mod's
-`dxgi.dll` is already there (ReShade, for example), you can keep it: PushFPS Native then loads it after
-itself.
+or a copy of the DLL put there by hand, is caught too. Steam itself does not ban for single-player mods: VAC
+acts only on VAC-secured servers. If another mod's file of the same name is already there (ReShade, for
+example), you can keep it: PushFPS Native then loads it after itself.
 
 ## In the game
 
 | Tab | What you can change |
 |---|---|
-| Frame generation | Off, 2X, 3X or 4X; pacing (V-Sync or VRR); keeping still pixels real; the game's frame rate limit |
+| Frame generation | Off, 2X, 3X, 4X or adaptive (and its target); the game's depth; motion too fast to follow; Lower delay; pacing (V-Sync or VRR); keeping still pixels real; the game's frame rate limit |
 | HDR | Native HDR on or off; peak brightness; paper white; highlights; colour; the game's gamma |
 | Picture | Sharpening; brightness; contrast; saturation |
 | Overlay | The frame rate readout and its corner; the menu's key and size; the start-up notice |
@@ -158,10 +164,24 @@ frames along it. Where something appears that one frame cannot see, the other is
 stood still for several frames (a HUD), it is kept as it is. A cut to a new scene is not bridged: the new
 frame is shown.
 
+- **Adaptive mode** shows frames at a steady rate (your screen's refresh, or a target you set) and makes
+  each one for the moment it is shown: a game at 45 FPS on a 120 Hz screen gets 2.7 frames per frame,
+  every one on a refresh, where a fixed 2X or 3X would give 90 or an uneven 135.
+- **The game's depth** (Direct3D 11): PushFPS Native finds the depth buffer the game draws its scene with
+  and copies it beside each frame. Where two motions explain a place equally well, the one that stays on
+  one surface wins and the nearer thing stays in front; where something was covered in one frame, the
+  frame that saw it counts for more. It needs a depth buffer of the screen's size, so a game that renders
+  at a lower resolution, or only through command lists, gets frames made without it.
+- **Motion too fast to follow** (a fast turn or a cut, where nothing matches between two frames) shows the
+  newer frame, the nearest real frame or a blend of the two: your choice.
+- **Lower delay** lets the game start its next frame only once your graphics card has finished the one
+  before, so its frames never queue up.
+
 What that means while you play:
 
 - **It adds a little delay**: a made frame can only be shown once the game's next frame exists, so the
-  game feels about one of its own frames later. It suits games that already run at 40 FPS or more.
+  game feels about one of its own frames later. It suits games that already run at 40 FPS or more, and
+  Lower delay takes back part of it.
 - **With V-Sync pacing** every frame waits for the screen's refresh: with 2X on a 120 Hz screen the game
   runs at up to 60 FPS and 120 frames a second are shown. A frame rate limit at the refresh rate divided
   by the multiplier gives the steadiest picture; the menu has a button for it.
@@ -190,7 +210,7 @@ feature in purpose, and it works on every graphics card.
   Windows feature) is left to Windows untouched, so the game still runs.
 - Turn it off for a game in its menu or in the app, put an empty file called `pushfps-native.off` beside
   the game, or set the environment variable `PUSHFPS_NATIVE_DISABLE=1`.
-- **Remove** in the app (or deleting the `dxgi.dll` it put there) leaves the game exactly as it was.
+- **Remove** in the app (or deleting the one file it put there) leaves the game exactly as it was.
 
 More in [SECURITY.md](SECURITY.md).
 
@@ -202,6 +222,11 @@ More in [SECURITY.md](SECURITY.md).
 - **Games with their own frame generation**: use one or the other, not both.
 - **Exclusive full screen** works, but borderless or windowed full screen is what PushFPS Native is made for,
   and VRR pacing needs it.
+- **Older libraries.** Direct3D 8 games run through [d3d8to9](https://github.com/crosire/d3d8to9) and
+  Direct3D 9 games through Windows' Direct3D 9 on 12, both inside the game, so a very old game's own
+  quirks with them can show. OpenGL and Vulkan games share their frames with PushFPS Native on the
+  graphics card when the driver allows it, and otherwise through the processor, which costs more at high
+  resolutions.
 - If a game does not start, or looks wrong, remove PushFPS Native from it and tell us which game it was.
   The log for that game is in `%LOCALAPPDATA%\PushFPS Native\logs\`.
 
@@ -212,17 +237,22 @@ Visual Studio 2022 with the C++ workload and the Windows SDK, and CMake 3.24 or 
 ```
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
+cmake -S . -B build32 -G "Visual Studio 17 2022" -A Win32
+cmake --build build32 --config Release
 ```
 
-`build\Release\dxgi.dll` is PushFPS Native; `build\launcher\Release\PushFPS Native.exe` is the app, which
-expects the DLL beside it as `pushfps-native-dxgi.dll`. The tests are in `tests/`: the frame generation's
-plain C++ reference against true in-between frames of drawn scenes, and two small Direct3D 11 and 12 games
-that run through PushFPS Native on Windows' software renderer, where the graphics card's frames are
-compared with the reference. [The CI workflow](.github/workflows/build.yml) runs all of it.
+`build\Release\pushfps-native.dll` (64-bit) and `build32\Release\pushfps-native.dll` (32-bit) are PushFPS
+Native, one DLL for every library; `build\launcher\Release\PushFPS Native.exe` is the app, which expects
+them beside it as `pushfps-native-dxgi.dll` and `pushfps-native-x86.dll`. The tests are in `tests/`: the
+frame generation's plain C++ reference against true in-between frames of drawn scenes, and small test
+games for every library that run through PushFPS Native on Windows' software renderer (WARP) and Mesa's
+software Vulkan, where the graphics card's frames are compared with the reference.
+[The CI workflow](.github/workflows/build.yml) runs all of it.
 
 ## Credits and licence
 
 PushFPS Native is made by [DosukaSOL](https://x.com/DosukaSOL) and is free software under the
-[GNU General Public License 3.0](LICENSE). It uses [Dear ImGui](https://github.com/ocornut/imgui) (MIT) and
-[MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-clause); see
+[GNU General Public License 3.0](LICENSE). It uses [Dear ImGui](https://github.com/ocornut/imgui) (MIT),
+[MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-clause), [d3d8to9](https://github.com/crosire/d3d8to9)
+(BSD 2-clause) and the [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers) (Apache 2.0); see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
