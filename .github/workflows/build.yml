@@ -73,7 +73,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "UpdateTxTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests", "SessionTests", "OptimizerTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "UpdateTxTests", "FamilyTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests", "SessionTests", "OptimizerTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -2121,6 +2121,74 @@ jobs:
           }
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           if ($failed) { throw "$failed runs failed" }
+
+      - name: What PushFPS's Native mode relies on
+        shell: pwsh
+        run: |
+          # The command line as PushFPS 4.7.1 uses it (docs/FAMILY_CONTRACT.md): the fields it reads from the
+          # check, the exit codes it has words for, and the new one it meets when it moves to this version.
+          . .\tests\ci\Native.ps1
+          $v = "${{ steps.version.outputs.version }}"
+          $dir = "$env:RUNNER_TEMP\family"
+          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $exe = "$dir\TestGame11.exe"
+          Copy-Item "$env:TESTS\TestGame11.exe" $exe
+          # The last output line that begins with { is the answer, and its schema is 1.
+          function Check { $out = @(& $script:NativeApp --check $exe --json); $code = $LASTEXITCODE; $global:LASTEXITCODE = 0
+            $line = @($out | Where-Object { "$_".Trim().StartsWith("{") }) | Select-Object -Last 1
+            if (-not $line) { throw "the check printed no JSON line" }
+            $j = $line | ConvertFrom-Json
+            if ($j.schema -ne 1) { throw "the check's schema is $($j.schema), and PushFPS reads only schema 1" }
+            if ($j.code -ne $code) { throw "the check's code ($($j.code)) is not its exit code ($code)" }
+            $j }
+        
+          $j = Check
+          foreach ($f in "code", "dxgi", "version", "graphics", "likelySupported", "antiCheat", "bySteam", "steamGame", "steamInfoRead", "steamName", "onlineToo", "onlineReason", "blocker32") {
+            if ($null -eq $j.PSObject.Properties[$f]) { throw "the check no longer has the field '$f', which PushFPS reads" }
+          }
+          if ($j.dxgi -ne "none" -or $j.likelySupported -isnot [bool] -or $j.onlineToo -isnot [bool] -or $j.steamGame -isnot [bool] -or $j.bySteam -isnot [bool] -or $j.graphics -isnot [string]) { throw "a field PushFPS reads has changed its kind: $($j | ConvertTo-Json -Compress)" }
+          # Installing as PushFPS 4.7.1 does, with no word given: a game nobody could check answers 13, which
+          # PushFPS has to learn when it moves to this version; the check says what is needed.
+          $code = Invoke-NativeApp @("--install", "`"$exe`"")
+          if ($code -ne 13 -or $j.class -ne "unknown" -or -not $j.needs) { throw "a game nobody could check: code $code, class $($j.class), needs '$($j.needs)' (13, unknown and a word were expected)" }
+          if ((Check).dxgi -ne "none") { throw "refused, and something was installed" }
+          $code = Invoke-NativeApp @("--install", "`"$exe`"", "--confirm-single-player")
+          if ($code -ne 0) { throw "with the player's word: code $code" }
+          $j = Check
+          if ($j.dxgi -ne "ours" -or $j.version -ne $v) { throw "installed, and the check says dxgi '$($j.dxgi)', version '$($j.version)'" }
+          # The settings file the check names is the one the game reads: a line changed the way PushFPS
+          # changes one (that line replaced, the rest kept) is what the game then runs with.
+          $ini = "$env:LOCALAPPDATA\PushFPS Native\games\$($j.settingsFile)"
+          if (-not (Test-Path $ini)) { throw "the check names a settings file that is not there: $($j.settingsFile)" }
+          $before = @(Get-Content $ini)
+          ($before -replace '^FPSLimit=.*$', 'FPSLimit=45') | Set-Content $ini
+          $log = "$env:LOCALAPPDATA\PushFPS Native\logs\$($j.logFile)"
+          Remove-Item $log -ErrorAction SilentlyContinue
+          & $exe --frames 20 --no-resize | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "the game did not run" }
+          $after = @(Get-Content $ini)
+          if (-not ($after -contains "FPSLimit=45")) { throw "the line PushFPS-style changed is gone from the settings file" }
+          if ($after.Count -lt $before.Count) { throw "the settings file lost lines" }
+          # Another mod's file: 6, and --keep-other keeps it.
+          $null = Invoke-NativeApp @("--remove", "`"$exe`"")
+          Copy-Item "$env:TESTS\OtherMod.dll" "$dir\dxgi.dll"
+          $j = Check
+          $code = Invoke-NativeApp @("--install", "`"$exe`"", "--confirm-single-player")
+          if ($j.dxgi -ne "other" -or $code -ne 6) { throw "another mod's dxgi.dll: the check says '$($j.dxgi)', installing answers $code (other and 6 were expected)" }
+          $code = Invoke-NativeApp @("--install", "`"$exe`"", "--confirm-single-player", "--keep-other")
+          if ($code -ne 0 -or -not (Test-Path "$dir\dxgi.chain.dll")) { throw "--keep-other: code $code" }
+          $code = Invoke-NativeApp @("--remove", "`"$exe`"")
+          if ($code -ne 0 -or (Check).dxgi -ne "other") { throw "after removing, the other mod's file is not back as it was" }
+          # The shared list as PushFPS writes it is what the app reads: a game listed there is in --check's
+          # world without the app's window ever having seen it (the file is not rewritten by a check).
+          $list = "$env:LOCALAPPDATA\PushFPS Native\app.ini"
+          $had = if (Test-Path $list) { Get-Content $list -Raw } else { $null }
+          [IO.File]::WriteAllText($list, "; PushFPS Native app: the games you added.`nAcceptedSafetyNotice=1`nGame=$exe`n")
+          $null = Check
+          if ((Get-Content $list -Raw) -ne "; PushFPS Native app: the games you added.`nAcceptedSafetyNotice=1`nGame=$exe`n") { throw "a check rewrote the shared list" }
+          if ($null -ne $had) { [IO.File]::WriteAllText($list, $had) } else { Remove-Item $list -Force }
+          exit 0
 
       - name: The swapchain's answers, held against Windows' own
         shell: pwsh

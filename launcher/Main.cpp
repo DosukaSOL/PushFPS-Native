@@ -44,6 +44,7 @@
 #include "../src/ui/Kit.h"
 #include "../src/ui/Rows.h"
 #include "../src/core/GameSources.h"
+#include "../src/core/AppList.h"
 #include "../src/core/Optimizer.h"
 #include "../src/core/Paths.h"
 #include "../src/core/SessionReport.h"
@@ -530,38 +531,42 @@ struct AppData {
 
 std::wstring dataFile() { return paths::dataFolder() + L"\\app.ini"; }
 
+// The list of games and the safety notice are in app.ini, which PushFPS's Native mode reads and writes too
+// and keeps only those two things of; everything that is this app's alone is in app-view.ini
+// (src/core/AppList.h).
+std::wstring viewFile() { return paths::dataFolder() + L"\\app-view.ini"; }
+
 AppData loadData() {
     AppData d;
-    std::string text;
-    if (!paths::readFile(dataFile(), text, 1024 * 1024)) return d;
-    size_t pos = 0;
-    while (pos < text.size()) {
-        size_t end = text.find('\n', pos);
-        if (end == std::string::npos) end = text.size();
-        std::string line = text.substr(pos, end - pos);
-        pos = end + 1;
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-        if (line == "AcceptedSafetyNotice=1") d.accepted = true;
-        else if (line.rfind("Folded=", 0) == 0) d.folded = std::atoi(line.c_str() + 7) & 0x3FF;
-        else if (line == "FindGames=0") d.findGames = false;
-        else if (line.rfind("Goal=", 0) == 0) d.goal = std::clamp(std::atoi(line.c_str() + 5), 0, 2);
-        else if (line.rfind("Game=", 0) == 0 && line.size() > 5 && d.games.size() < 500) d.games.push_back(paths::widen(line.substr(5)));
-        else if (line.rfind("Hidden=", 0) == 0 && line.size() > 7 && d.hidden.size() < 2000) d.hidden.push_back(paths::widen(line.substr(7)));
-    }
+    std::string text, view;
+    paths::readFile(dataFile(), text, 1024 * 1024);
+    const applist::Shared shared = applist::parseShared(text);
+    applist::View v;
+    v.folded = d.folded;
+    applist::readView(text, v);          // builds before app-view.ini kept these lines in app.ini
+    if (paths::readFile(viewFile(), view, 1024 * 1024)) applist::readView(view, v);
+    d.accepted = shared.accepted;
+    for (const std::string& g : shared.games) d.games.push_back(paths::widen(g));
+    d.folded = v.folded;
+    d.findGames = v.findGames;
+    d.goal = v.goal;
+    for (const std::string& g : v.hidden) d.hidden.push_back(paths::widen(g));
     return d;
 }
 
 std::vector<std::wstring> loadGames() { return loadData().games; }
 
 void saveData(const AppData& d) {
-    std::string text = "; PushFPS Native app: the games you added, and the found ones you hid.\n";
-    if (d.accepted) text += "AcceptedSafetyNotice=1\n";
-    text += "Folded=" + std::to_string(d.folded) + "\n";
-    if (!d.findGames) text += "FindGames=0\n";
-    text += "Goal=" + std::to_string(d.goal) + "\n";
-    for (const auto& g : d.games) text += "Game=" + paths::narrow(g) + "\n";
-    for (const auto& g : d.hidden) text += "Hidden=" + paths::narrow(g) + "\n";
-    paths::writeFileAtomically(dataFile(), text);
+    applist::Shared shared;
+    shared.accepted = d.accepted;
+    for (const auto& g : d.games) shared.games.push_back(paths::narrow(g));
+    applist::View v;
+    v.folded = d.folded;
+    v.findGames = d.findGames;
+    v.goal = d.goal;
+    for (const auto& g : d.hidden) v.hidden.push_back(paths::narrow(g));
+    paths::writeFileAtomically(dataFile(), applist::writeShared(shared));
+    paths::writeFileAtomically(viewFile(), applist::writeView(v));
 }
 
 // A game's settings: its own file (two games whose programs have the same file name do not share one; the
