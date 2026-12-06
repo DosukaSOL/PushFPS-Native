@@ -39,11 +39,6 @@ public:
             slotsGeneration_ = ~0u;
             if (!open(engine, why)) return false;
         }
-        if (engine.processorSync()) {
-            hooks::Internal guard;
-            D3D10_QUERY_DESC qd{D3D10_QUERY_EVENT, 0};
-            if (FAILED(device_->CreateQuery(&qd, &done_))) { why = "a Direct3D 10 event query"; return false; }
-        }
         return true;
     }
 
@@ -110,6 +105,12 @@ public:
                 return false;
             }
         }
+        // Handed over on the processor (from the start, or since the keyed mutexes failed): the end of each
+        // copy is waited for with an event query.
+        if (!engine.keyedMutex() && !done_) {
+            D3D10_QUERY_DESC qd{D3D10_QUERY_EVENT, 0};
+            if (FAILED(device_->CreateQuery(&qd, &done_))) { why = "a Direct3D 10 event query"; return false; }
+        }
         slotsGeneration_ = engine.generation();
         return true;
     }
@@ -122,6 +123,8 @@ public:
                 return false;
             }
         }
+        // The key (0: the game may write) is the game's only when AcquireSync says S_OK: a timeout and an
+        // abandoned mutex are not failures as an HRESULT, and neither gives the right to write or to release.
         IDXGIKeyedMutex* km = mutexes_[slot].Get();
         if (km && km->AcquireSync(0, 1000) != S_OK) {
             PFN_LOG("game side: a shared texture was not handed back in 1 s");
@@ -138,14 +141,17 @@ public:
         if (!done_) return false;
         done_->End();
         device_->Flush();
+        // A copy of one frame takes a fraction of a millisecond: asked a few times at once, then with the
+        // thread asleep in between, for at most a second.
         const DWORD start = GetTickCount();
         BOOL finished = FALSE;
-        while (done_->GetData(&finished, sizeof finished, 0) != S_OK || !finished) {
+        for (int asked = 0; done_->GetData(&finished, sizeof finished, 0) != S_OK || !finished; ++asked) {
             if (GetTickCount() - start > 1000) {
                 PFN_LOG("game side: a copy did not finish in 1 s");
                 return false;
             }
-            SwitchToThread();
+            if (asked < 64) SwitchToThread();
+            else Sleep(1);
         }
         return true;
     }

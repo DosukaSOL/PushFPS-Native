@@ -82,8 +82,10 @@ int main(int argc, char** argv) {
         if (FAILED(hr = device->UpdateSurface(staging.Get(), nullptr, bb.Get(), nullptr))) return testgame::fail("UpdateSurface", hr);
         bb.Reset();
         hr = ex ? deviceEx->PresentEx(nullptr, nullptr, nullptr, nullptr, 0) : device->Present(nullptr, nullptr, nullptr, nullptr);
+        if (a.expectLost && hr == D3DERR_DEVICELOST) return testgame::toldLost(k, hr);
         if (FAILED(hr)) return testgame::fail("Present", hr);
     }
+    if (a.expectLost) return testgame::neverTold();
     std::printf("OK %d frames shown\n", a.frames);
     return 0;
 }

@@ -29,6 +29,8 @@ struct Args {
     int depth = 0;               // Direct3D 11: also a depth buffer with the scene's depth, 1 standard (near 0), 2 reversed (near 1)
     std::string lateModule;      // Direct3D 11: a DLL loaded at the tenth frame, as some anti-cheats are loaded long after the start
     double seconds = 0;          // Direct3D 11: frames are shown for at least this long (after the --frames it asks for)
+    bool expectLost = false;     // the test has PushFPS Native act out a lost graphics device: the game must be told (and then ends well)
+    bool stress = false;         // Direct3D 11: a resize to another size every third frame, the window minimised and restored in between
 };
 
 inline Args parse(int argc, char** argv) {
@@ -47,6 +49,8 @@ inline Args parse(int argc, char** argv) {
         else if (s == "--depth-reversed") a.depth = 2;
         else if (s == "--late-module" && i + 1 < argc) a.lateModule = argv[++i];
         else if (s == "--seconds" && i + 1 < argc) a.seconds = std::atof(argv[++i]);
+        else if (s == "--expect-lost") a.expectLost = true;
+        else if (s == "--stress") a.stress = true;
     }
     return a;
 }
@@ -155,6 +159,18 @@ inline void pump() {
 
 inline int fail(const char* what, long hr) {
     std::printf("FAIL %s (0x%08lx)\n", what, (unsigned long)hr);
+    return 1;
+}
+
+// --expect-lost: the game was told by its own present call that its device is gone, which is what the
+// test asked for. Showing every frame without ever being told is the failure.
+inline int toldLost(int frame, long code) {
+    std::printf("OK the game was told that its device is gone, at frame %d (0x%08lx)\n", frame, (unsigned long)code);
+    return 0;
+}
+
+inline int neverTold() {
+    std::printf("FAIL the game was never told that its device is gone\n");
     return 1;
 }
 

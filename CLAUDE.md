@@ -53,6 +53,7 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
 | The game's depth (Direct3D 11 only) | choice `src/core/DepthChooser.h` (pure, tested in `CoreTests`), hooks `src/swapchain/DepthCapture.h` (vtable indices checked by `src/hooks/VtableCheck.c` at build time), copy into the engine's depth twins in `GameSide11.cpp`, `Engine::enableDepth` |
 | The swapchain the game gets (IDXGISwapChain4) | `src/swapchain/SwapChainProxy.cpp`; the game's side (its back buffers and the copy into the shared texture) in `GameSide11.cpp` / `GameSide12.cpp` |
 | The engine: own D3D11 device, own swapchain, three shared textures (with depth twins, keyed mutexes for D3D10, CPU uploads for GL/Vulkan), two shared fences, presenter thread; adaptive output clock `OutputClock` in `src/core/Pacing.h` | `src/engine/Engine.cpp` |
+| Who owns a shared texture, and every wait's end | the steps `src/core/SlotOwnership.h` (pure: Free, Writing, Queued, Reading, Held, Stuck; `tests/unit/OwnershipTests.cpp`), used by `Engine::acquire` / `submit` / `takeFrame` / `releaseSlot` / `reclaimStuck` / `dropQueued`; the game side's deadline before its copy in `src/front/Deliver.h` (`waitFree`, `busy`, `notHanded`); what happens on a failure, the deadlines and the lock rule: `docs/ENGINE_DESIGN.md`; failures acted out in test mode by `PUSHFPS_NATIVE_TEST_FAULT` (`Engine::testFault`), the build's step "Faults in the hand-over of frames" |
 | Frame generation | reference `src/fg/FgReference.h` (plain C++) and `src/shaders/fg_*.hlsl` (mirror it statement for statement), run by `src/engine/FgPipeline.cpp`; shared constants checked by `scripts/check_shader_constants.py` |
 | Native HDR, sharpening, colour, the menu's composite | reference `src/hdr/HdrReference.h`, shader `src/shaders/present.hlsl`, `src/engine/PresentPass.cpp` |
 | Recording, instant replay, comparison clips (the owner's request: PushFPS's options) | plan `src/record/RecordPlan.h` and sound timeline `AudioTimeline.h` (pure, tested in `CoreTests`), `Encoder.cpp` (Media Foundation looked up at run time, never linked: an "N" Windows still starts games; H.264/HEVC + AAC, fragmented MP4 made standard at the end, no B-frames so pieces join), `SoundCapture.cpp` (process loopback = the game's own sound only; microphone), `Labels.cpp` (GDI badges), `Recorder.cpp` (presenter side: targets and the `rec_compose.hlsl` NV12 pass; writer thread: encoding, sound, replay pieces; file thread: closing, joining); the engine draws each shown frame into it in `Engine::show`; menu tab and keys (menu modifiers + R/S/C/M) in `Ui.cpp`/`Overlay.cpp`; CI records through the D3D11 test game on WARP and checks each file with `tests/integration/CheckRecording.cpp` |
@@ -93,6 +94,18 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
   deleted only where its hash says it is that file; a file that cannot be read stops a recovery (the
   journal stays), it is never taken for "not ours".
 - Every `--check --json` field keeps its name and meaning; new ones are added (`revision` counts up).
+- The presenter reads a shared texture only while it owns it (`own::mayRead`), and with a keyed mutex only
+  after `AcquireSync` returned `S_OK` (a timeout and an abandoned mutex are success codes, and are not
+  ownership). `ReleaseSync` only for a key that was given, once (`own::keyGoesBack`). A hand-over that
+  fails makes the texture Stuck, never free on a guess. A refused step is logged as `ownership:` and
+  fails the build.
+- No wait without an end on a thread the game needs: every wait in `docs/ENGINE_DESIGN.md`'s table has a
+  deadline, and a value is waited for on the processor with a deadline before a wait for it is queued on
+  a graphics queue. `Engine::pause()` can fail: its caller then changes nothing and calls `resume()`.
+- A present that hands no frame over calls `Engine::notHanded()`: a game that waits for its latency
+  object before every frame must never wait for a frame that will not come.
+- A lost device and a second exception in the presenter are told to the game (`Engine::lost()`,
+  `status()`), never shown as a working picture.
 
 ## Lessons (do not relearn)
 

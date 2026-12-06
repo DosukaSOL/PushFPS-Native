@@ -204,6 +204,9 @@ HRESULT present(Front& f, IDirect3DDevice9* device, DWORD flags) {
         return done ? Deliverer::Copied::Gpu : Deliverer::Copied::Failed;
     });
     if (!handed && doNotWait) return D3DERR_WASSTILLDRAWING;
+    // PushFPS Native's own graphics device is gone: nothing is shown any more, and the game is not told
+    // that all is well. (The picture comes back when the game makes its device again.)
+    if (f.engine->lost()) return D3DERR_DEVICELOST;
     return f.engine->status() == DXGI_STATUS_OCCLUDED ? kPresentOccluded : D3D_OK;
 }
 

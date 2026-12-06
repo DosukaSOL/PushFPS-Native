@@ -25,6 +25,7 @@
 
 #include "../core/Pacing.h"
 #include "../core/Settings.h"
+#include "../core/SlotOwnership.h"
 #include "../record/Recorder.h"
 #include "FgPipeline.h"
 #include "Overlay.h"
@@ -71,8 +72,21 @@ public:
 
     // The game's thread. acquire() gives a texture no longer in use (and the `free` value its copy must
     // wait for), or -1 after `timeoutMs`; submit() hands it over with the `ready` value signalled after the copy.
+    // Every hand-over goes through src/core/SlotOwnership.h: a step that is not allowed is refused and counted.
     int acquire(DWORD timeoutMs, UINT64& freeValue);
     void giveBack(int slot);
+    // Waits (at most `timeoutMs`) until the free fence has reached `value`: the presenter's last reading of
+    // that texture is finished. The game side asks this before it queues its own wait on its graphics
+    // queue, so a presenter that never finishes can never hold the game's queue up.
+    bool waitFree(UINT64 value, DWORD timeoutMs);
+    // The texture the game took is still being read and the deadline passed: it is set aside (the presenter
+    // gives it back once its reading is done) and this frame is not handed over.
+    void busy(int slot, UINT64 freeValue);
+    // PushFPS Native's own graphics device is gone (removed or reset): nothing more is read or shown, and
+    // the game's Present answers with status().
+    bool lost() const { return lost_.load(); }
+    // What went wrong in this session, counted (the log has the same at the end).
+    own::Counters faults();
     UINT64 nextReadyValue() { return ++readyCounter_; }
     // `depth`: the depth twin holds this frame's depth: 1 standard (near 0, far 1), 2 reversed (near 1); 0 none.
     void submit(int slot, UINT64 readyValue, UINT syncInterval, UINT flags, int depth = 0);
@@ -106,6 +120,12 @@ public:
     void maintain();
     IDXGISwapChain4* realSwapChain() const { return swap_.Get(); }
     void setLatencySemaphore(HANDLE s) { latencySemaphore_ = s; }
+    // One of the game's presents handed no frame over (nothing was free, its copy failed, a texture was
+    // still being read, the device is gone). A game that waits for its latency object before every frame
+    // is let through as if the frame had been shown: it must never wait for a frame that will not come.
+    void notHanded() {
+        if (latencySemaphore_) ReleaseSemaphore(latencySemaphore_, 1, nullptr);
+    }
     UINT width() const { return width_; }
     UINT height() const { return height_; }
 
@@ -119,8 +139,7 @@ private:
         Com<ID3D11Texture2D> depth;        // the depth twin (enableDepth)
         Com<ID3D11ShaderResourceView> depthSrv;
         HANDLE depthShared = nullptr;
-        UINT64 freeValue = 0;
-        enum State { Free, Writing, Queued, Held } state = Free;
+        own::Slot own;                     // who may touch it, and who holds its keyed mutex
     };
     struct Frame {
         int slot = -1;
@@ -130,6 +149,7 @@ private:
         std::shared_ptr<std::vector<unsigned char>> pixels;   // a frame copied through the processor
         UINT pitch = 0;
         int depth = 0;                     // as submit()
+        unsigned epoch = 0;                // of the textures it was copied into: a frame from before they were made anew is not read
     };
     Engine() = default;
     bool start(const Init& init, std::string& why);
@@ -141,16 +161,26 @@ private:
     bool makeGenerated(int count, std::string& why);
     DXGI_FORMAT outputFormat(bool hdr) const;
     void applyOutputFormat();
-    void pause();
+    // Stops the presenter between two frames and empties the queue. False when it did not stop in time
+    // (five seconds): the caller then changes nothing and calls resume().
+    bool pause();
     void resume();
+    void reclaimStuck();           // the presenter: textures a failed hand-over set aside, tried again
+    bool takeFrame(const Frame& f);    // the presenter: true when it owns the frame's texture and may read it
+    own::Key takeKey(Slot& s, DWORD timeoutMs);      // AcquireSync(1), told apart
+    void noteFault(const char* what);                // a line in the log, a few times and then every so often
+    bool testFault(const char* kind, int count);     // test mode: a failure asked for at this count
     void presenterMain();
-    bool guardedLoop(unsigned long& code);
+    bool guarded(void (Engine::*loop)(), unsigned long& code);
     void presenterLoop();
+    void plainLoop();              // after an exception: every frame shown untouched
+    void stopExtras();             // the menu gives the game its input back; a recording in progress is finished
+    void deviceGone(HRESULT hr);   // the presenter: the graphics device was removed or reset
     void process(const Frame& f, const Settings& s);
     // `real`: one of the game's frames (a comparison clip takes those as its original side).
     void show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags, bool real);
     void releaseSlot(int slot);
-    void waitFreeDone();           // processor sync: the engine's reading of a texture has finished
+    bool waitFreeDone();           // processor sync: the engine's reading of a texture has finished (false: not within 2 s)
     void dropQueued(const Frame& f);
     void updateDisplay();
     double now() const;
@@ -198,6 +228,7 @@ private:
     bool hdrActive_ = false;
     const char* api_ = "";
     unsigned generation_ = 0;
+    unsigned epoch_ = 0;                 // counts every making of the frame textures (makeSlots)
     std::atomic<UINT64> readyCounter_{0};
     UINT64 freeCounter_ = 0;
     std::atomic<HRESULT> status_{S_OK};
@@ -209,6 +240,7 @@ private:
     bool quit_ = false;
     bool pauseWanted_ = false;
     bool paused_ = false;
+    bool ended_ = false;                 // the presenter thread has ended (nobody else uses ctx_ then)
     std::thread thread_;
     int held_ = -1;                      // the last real frame, kept as A for the next pair
     double heldTime_ = 0;
@@ -235,6 +267,15 @@ private:
     int frameTimeNext_ = 0, frameTimeCount_ = 0;
     double lastShown_ = 0;
     std::atomic<bool> failed_{false};
+    std::atomic<bool> lost_{false};
+    own::Counters counters_;             // under mutex_
+    std::atomic<unsigned> faultLines_{0};
+    int keyFailuresInARow_ = 0;
+    std::atomic<bool> wantProcessorSync_{false};   // the keyed mutex keeps failing: hand frames over on the processor (maintain())
+    std::string testFaults_;             // test mode: PUSHFPS_NATIVE_TEST_FAULT, as "ready@12,lost@30"
+    int processed_ = 0;                  // real frames the presenter has taken from the queue
+    int freeAsked_ = 0;                  // the game's thread: its questions about the free fence (test faults)
+    int pauses_ = 0;                     // the game's thread: pauses asked for (test faults)
 };
 
 }  // namespace pfn

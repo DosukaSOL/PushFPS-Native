@@ -68,7 +68,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -216,6 +216,7 @@ jobs:
             $code = $LASTEXITCODE
             Get-Content "$logs\$($r.game).exe.log" -ErrorAction SilentlyContinue
             if ($code -ne 0) { Write-Host "::error::$($r.game) failed through PushFPS Native"; $failed++; continue }
+            if (Select-String -Path "$logs\$($r.game).exe.log" -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$($r.game) $($r.args): a hand-over step was refused"; $failed++ }
             if ($r.log -and -not (Select-String -Path "$logs\$($r.game).exe.log" -Pattern $r.log -SimpleMatch -Quiet)) {
               Write-Host "::error::$($r.game) $($r.args): the log does not say '$($r.log)'"; $failed++
             }
@@ -309,6 +310,7 @@ jobs:
             $code = $LASTEXITCODE
             Get-Content "$logs\$($r.game).exe.log" -ErrorAction SilentlyContinue
             if ($code -ne 0) { Write-Host "::error::$name failed through PushFPS Native"; $failed++; continue }
+            if (Select-String -Path "$logs\$($r.game).exe.log" -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$name`: a hand-over step was refused"; $failed++ }
             if (-not (Select-String -Path "$logs\$($r.game).exe.log" -Pattern $r.log -SimpleMatch -Quiet)) { Write-Host "::error::$name did not go through PushFPS Native"; $failed++; continue }
             & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
             if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $name"; $failed++ }
@@ -340,6 +342,90 @@ jobs:
           elseif (-not (Select-String -Path "$logs\TestGame10.exe.log" -Pattern "swapchain: Direct3D 10", "The game gets its own swapchain" -SimpleMatch -Quiet)) { Write-Host "::error::no log of the Direct3D 10 game on WARP"; $failed++ }
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           if ($failed) { throw "$failed runs failed" }
+
+      - name: Faults in the hand-over of frames (nothing waits for ever, nothing is read that is not owned)
+        shell: pwsh
+        run: |
+          . .\tests\ci\Native.ps1
+          $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          # Each run: a game in a folder of its own and a failure that PushFPS Native acts out in test mode
+          # (PUSHFPS_NATIVE_TEST_FAULT, src/engine/Engine.cpp). The game has 90 seconds: a wait without an end
+          # is the failure this step exists for. Its log must hold the lines named, and never a refused
+          # hand-over step ("ownership:"). told: the game must hear from its own present call that its device
+          # is gone, and end well.
+          $ready = @("the game's copy of a frame did not finish", "1 copy not finished")
+          $free = @("the last reading of a frame texture was not finished in time", "a frame texture that had been set aside is in use again", "1 textures taken back into use")
+          $lost = @("the graphics device is gone", "device gone")
+          $throw = @("presenter stopped by exception 0xe0504e01")
+          $twice = @("presenter stopped by exception 0xe0504e01", "stopped by exception 0xe0504e02 as well")
+          $runs = @(
+            @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @(); fault = "ready@7"; log = $ready },
+            @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @(); fault = "free@5"; log = $free },
+            @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @("--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
+            @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @(); fault = "throw@9"; log = $throw },
+            @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @("--expect-lost"); fault = "throw@9,throw2@14"; log = $twice; told = $true },
+            @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @("--waitable"); fault = "ready@7,free@5,ready@12,throw@20"; log = $ready[0], $free[0], $throw[0] },
+            @{ arch = "x86"; game = "TestGame11"; as = "dxgi"; args = @(); fault = "ready@7,free@5"; log = $ready[0], $free[0] },
+            @{ arch = "x86"; game = "TestGame11"; as = "dxgi"; args = @("--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
+            @{ arch = "x86"; game = "TestGame11"; as = "dxgi"; args = @(); fault = "throw@9"; log = $throw },
+            @{ arch = "x64"; game = "TestGame12"; as = "dxgi"; args = @(); fault = "ready@7,free@5"; log = $ready[0], $free[0] },
+            @{ arch = "x64"; game = "TestGame12"; as = "dxgi"; args = @("--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
+            @{ arch = "x64"; game = "TestGame12"; as = "dxgi"; args = @(); fault = "throw@9"; log = $throw },
+            @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @(); fault = "ready@7,free@5"; log = $ready[0], $free[0] },
+            @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @("--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
+            @{ arch = "x86"; game = "TestGame9"; as = "d3d9"; args = @("--ex", "--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
+            @{ arch = "x86"; game = "TestGame9"; as = "d3d9"; args = @(); fault = "throw@9"; log = $throw },
+            @{ arch = "x64"; game = "TestGameGL"; as = "opengl32"; args = @(); fault = "lost@8"; log = $lost },
+            @{ arch = "x64"; game = "TestGameGL"; as = "opengl32"; args = @(); fault = "throw@9"; log = $throw },
+            @{ arch = "x64"; game = "TestGameVk"; as = "vulkan-1"; args = @("--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
+            @{ arch = "x64"; game = "TestGameVk"; as = "vulkan-1"; args = @(); fault = "throw@9"; log = $throw },
+            @{ arch = "x64"; game = "TestGame10"; as = "dxgi"; args = @("--hardware", "--expect-lost"); fault = "lost@8"; log = $lost; told = $true },
+            @{ arch = "x64"; game = "TestGame10"; as = "dxgi"; args = @("--hardware"); fault = "throw@9"; log = $throw },
+            # Sizes changing every third frame and the window minimised and restored in between, alone and
+            # with failures on top.
+            @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @("--stress", "--frames", "90"); fault = ""; log = @() },
+            @{ arch = "x86"; game = "TestGame11"; as = "dxgi"; args = @("--stress", "--frames", "90", "--waitable"); fault = ""; log = @() },
+            @{ arch = "x64"; game = "TestGame11"; as = "dxgi"; args = @("--stress", "--frames", "90"); fault = "ready@10,free@6,ready@31,free@40,throw@70"; log = $ready[0], $free[0], $throw[0] }
+          )
+          $failed = 0
+          $n = 0
+          foreach ($r in $runs) {
+            $n++
+            $bin = if ($r.arch -eq "x64") { "build" } else { "build32" }
+            $name = "$($r.game) ($($r.arch)) $($r.args) with '$($r.fault)'"
+            $folder = "$env:RUNNER_TEMP\fault-$n"
+            $out = "$env:RUNNER_TEMP\fault-$n.txt"
+            Remove-Item $folder, "$env:RUNNER_TEMP\fault-frames-$n" -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $folder | Out-Null
+            Copy-Item "$bin\tests\Release\$($r.game).exe" $folder
+            Install-Native "$folder\$($r.game).exe" "$($r.as).dll"
+            $env:PUSHFPS_NATIVE_TEST_DIR = "$env:RUNNER_TEMP\fault-frames-$n"
+            $env:PUSHFPS_NATIVE_TEST_FG = "2"
+            $env:PUSHFPS_NATIVE_TEST_FAULT = $r.fault
+            $log = "$logs\$($r.game).exe.log"
+            Remove-Item $log -ErrorAction SilentlyContinue
+            Write-Host "=== $n. $name"
+            $a = @("--frames", "40") + $r.args
+            $p = Start-Process -FilePath "$folder\$($r.game).exe" -ArgumentList $a -PassThru -NoNewWindow -RedirectStandardOutput $out
+            $null = $p.Handle
+            $ended = $p.WaitForExit(90000)
+            if (-not $ended) { $p.Kill(); $p.WaitForExit(5000) | Out-Null }
+            $code = if ($ended) { $p.ExitCode } else { -999 }
+            Get-Content $out -ErrorAction SilentlyContinue
+            Get-Content $log -ErrorAction SilentlyContinue
+            if (-not $ended) { Write-Host "::error::$name`: the game did not end within 90 seconds"; $failed++; continue }
+            if ($code -ne 0) { Write-Host "::error::$name`: the game ended with $code"; $failed++; continue }
+            if (-not (Select-String -Path $log -Pattern "swapchain:", "Direct3D 9 device:", "OpenGL window:", "Vulkan swapchain:" -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the game did not go through PushFPS Native"; $failed++; continue }
+            foreach ($line in $r.log) {
+              if (-not (Select-String -Path $log -Pattern $line -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the log does not say '$line'"; $failed++ }
+            }
+            if (Select-String -Path $log -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$name`: a hand-over step was refused"; $failed++ }
+            if ($r.told -and -not (Select-String -Path $out -Pattern "the game was told that its device is gone" -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the game was not told that its device is gone"; $failed++ }
+            if (-not $r.told -and -not (Select-String -Path $out -Pattern "frames shown" -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the game did not show its frames to the end"; $failed++ }
+          }
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR, Env:PUSHFPS_NATIVE_TEST_FAULT
+          if ($failed) { throw "$failed runs failed" }
+          exit 0
 
       - name: PushFPS Native does nothing where it should not (fail closed)
         shell: pwsh
@@ -948,6 +1034,7 @@ jobs:
             $code = $LASTEXITCODE
             Get-Content "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
             if ($code -ne 0) { Write-Host "::error::$name failed through PushFPS Native"; $failed++; continue }
+            if (Select-String -Path "$logs\TestGame10.exe.log" -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$name`: a hand-over step was refused"; $failed++ }
             if (-not (Select-String -Path "$logs\TestGame10.exe.log" -Pattern "swapchain: Direct3D 10" -SimpleMatch -Quiet)) { Write-Host "::error::$name did not go through PushFPS Native"; $failed++; continue }
             & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
             if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $name"; $failed++ }

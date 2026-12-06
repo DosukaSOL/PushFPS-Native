@@ -205,7 +205,10 @@ private:
     IDXGISwapChain4* real() const { return engine_->realSwapChain(); }
 
     HRESULT present(UINT sync, UINT flags) {
-        if (flags & DXGI_PRESENT_TEST) return engine_->status() == DXGI_STATUS_OCCLUDED ? DXGI_STATUS_OCCLUDED : S_OK;
+        if (flags & DXGI_PRESENT_TEST) {
+            const HRESULT now = engine_->status();
+            return now == DXGI_STATUS_OCCLUDED || now == DXGI_ERROR_DEVICE_REMOVED || now == DXGI_ERROR_DEVICE_RESET ? now : S_OK;
+        }
         const bool doNotWait = (flags & DXGI_PRESENT_DO_NOT_WAIT) != 0;
         const bool handed = deliverer_.deliver(*engine_, sync, flags, doNotWait, [&](int slot, UINT64 waitFree, UINT64 signalReady) {
             if (!side_->copy(*engine_, index_, slot, waitFree, signalReady)) return Deliverer::Copied::Failed;

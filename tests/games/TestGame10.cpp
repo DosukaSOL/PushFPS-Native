@@ -44,8 +44,11 @@ int main(int argc, char** argv) {
         device->UpdateSubresource(back.Get(), 0, nullptr, px.data(), UINT(a.width) * 4, 0);
         rtv.Reset();
         back.Reset();
-        if (FAILED(hr = swap->Present(UINT(a.sync), 0))) return testgame::fail("Present", hr);
+        hr = swap->Present(UINT(a.sync), 0);
+        if (a.expectLost && (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)) return testgame::toldLost(k, hr);
+        if (FAILED(hr)) return testgame::fail("Present", hr);
     }
+    if (a.expectLost) return testgame::neverTold();
     std::printf("OK %d frames shown\n", a.frames);
     return 0;
 }

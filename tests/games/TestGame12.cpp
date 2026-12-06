@@ -124,12 +124,14 @@ int main(int argc, char** argv) {
         ID3D12CommandList* lists[] = {list.Get()};
         queue->ExecuteCommandLists(1, lists);
         hr = swap->Present(UINT(a.sync), 0);
+        if (a.expectLost && (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)) return testgame::toldLost(k, hr);
         if (FAILED(hr)) return testgame::fail("Present", hr);
         queue->Signal(fence.Get(), ++value);
         fence->SetEventOnCompletion(value, ev);
         WaitForSingleObject(ev, 5000);
     }
     if (waitable) CloseHandle(waitable);
+    if (a.expectLost) return testgame::neverTold();
     std::printf("OK %d frames shown\n", a.frames);
     return 0;
 }

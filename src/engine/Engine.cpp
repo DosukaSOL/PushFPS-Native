@@ -112,6 +112,11 @@ bool Engine::start(const Init& init, std::string& why) {
     if (!makeSwapChain(init, why)) return false;
     if (!makeSlots(why) || !makeGenerated(1, why) || !fg_.resize(width_, height_, why)) return false;
     test_ = TestDump::fromEnvironment(device_.Get());
+    if (test_) {
+        char faults[256] = {};
+        const DWORD n = GetEnvironmentVariableA("PUSHFPS_NATIVE_TEST_FAULT", faults, sizeof faults);
+        if (n > 0 && n < sizeof faults) testFaults_ = "," + std::string(faults) + ",";
+    }
     recorder_ = rec::Recorder::create(device_.Get(), ctx_.Get());
     if (!recorder_) PFN_LOG("recording unavailable: its shader could not be made");
     else if (test_) recorder_->setTest(test_->folder(), test_->pieceSeconds());
@@ -143,6 +148,17 @@ Engine::~Engine() {
     }
     cv_.notify_all();
     if (thread_.joinable()) thread_.join();
+    {
+        // What went wrong in this session, if anything did. A refused step is a fault of PushFPS Native's own
+        // (the build fails on that line in a test game's log).
+        const own::Counters c = counters_;
+        if (c.violations) PFN_LOG("ownership: %u steps were refused in this session", c.violations);
+        if (c.unavailable() + c.freeTimeouts + c.pauseTimeouts + c.reclaimed)
+            PFN_LOG("this session: %d frames taken, %u not shown (%u key not handed over, %u key abandoned, %u copy not finished, %u device gone, %u stale); "
+                    "%u readings not finished in time, %u textures taken back into use, %u times the presenter did not stop in time",
+                    processed_, c.unavailable(), c.keyTimeouts, c.keyAbandoned, c.readyTimeouts, c.lostFrames, c.staleFrames, c.freeTimeouts, c.reclaimed,
+                    c.pauseTimeouts);
+    }
     recorder_.reset();           // finishes every file being written
     overlay_.reset();
     if (ctx_) { ctx_->ClearState(); ctx_->Flush(); }
@@ -269,9 +285,10 @@ bool Engine::makeSlots(std::string& why) {
             why = "shared frame textures";
             return false;
         }
-        s.state = Slot::Free;
-        s.freeValue = freeCounter_;
+        own::madeAnew(s.own);
+        s.own.freeValue = freeCounter_;
     }
+    ++epoch_;
     if (depthOn_) {
         std::string depthWhy;
         if (!makeDepth(depthWhy)) {          // frames go on without depth
@@ -379,29 +396,70 @@ int Engine::acquire(DWORD timeoutMs, UINT64& freeValue) {
     std::unique_lock<std::mutex> lock(mutex_);
     auto freeSlot = [this] {
         for (int i = 0; i < kSlots; ++i)
-            if (slots_[i].state == Slot::Free) return i;
+            if (slots_[i].own.state == own::State::Free) return i;
         return -1;
     };
     // One frame waits at most: the game never runs further ahead of what is shown than that.
-    const bool ok = cv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return quit_ || (queue_.empty() && freeSlot() >= 0); });
-    if (!ok || quit_) return -1;
+    const bool ok = cv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return quit_ || lost_.load() || (queue_.empty() && freeSlot() >= 0); });
+    if (!ok || quit_ || lost_.load()) return -1;
     const int i = freeSlot();
-    slots_[i].state = Slot::Writing;
-    freeValue = slots_[i].freeValue;
+    if (i < 0 || !own::gameTakes(slots_[i].own, counters_)) return -1;
+    freeValue = slots_[i].own.freeValue;
     return i;
 }
 
 void Engine::giveBack(int slot) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (slot >= 0 && slot < kSlots && slots_[slot].state == Slot::Writing) slots_[slot].state = Slot::Free;
+    if (slot >= 0 && slot < kSlots) own::gameGivesBack(slots_[slot].own, counters_);
     cv_.notify_all();
+}
+
+bool Engine::waitFree(UINT64 value, DWORD timeoutMs) {
+    if (testFault("free", ++freeAsked_)) return false;
+    if (!freeFence_ || freeFence_->GetCompletedValue() >= value) return true;
+    HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!e) return false;
+    const bool done = SUCCEEDED(freeFence_->SetEventOnCompletion(value, e)) && WaitForSingleObject(e, timeoutMs) == WAIT_OBJECT_0;
+    CloseHandle(e);
+    return done;
+}
+
+void Engine::busy(int slot, UINT64 freeValue) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (slot >= 0 && slot < kSlots) own::gameFindsItBusy(slots_[slot].own, freeValue, counters_);
+    }
+    noteFault("the last reading of a frame texture was not finished in time: the game's frame was not copied into it");
+    cv_.notify_all();
+}
+
+own::Counters Engine::faults() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return counters_;
+}
+
+void Engine::noteFault(const char* what) {
+    const unsigned n = faultLines_.fetch_add(1);
+    if (n < 12 || n % 600 == 0) PFN_LOG("%s (%u so far in this session)", what, n + 1);
+}
+
+// Test mode only: PUSHFPS_NATIVE_TEST_FAULT names failures to act out, as "ready@12,free@5,lost@40": the
+// kind, and the count (from 1) at which it happens. For most kinds that is the number of the real frame the
+// presenter takes from the queue (ready: the game's copy never finishes; key: the keyed mutex is not handed
+// over; lost: the graphics device is gone; throw: an exception in the presenter; throw2: one more, while
+// frames are shown untouched). For free it is the game side's question about the free fence, for pause the
+// pause asked for. The build uses it to walk the paths a healthy machine never takes.
+bool Engine::testFault(const char* kind, int count) {
+    if (testFaults_.empty()) return false;
+    return testFaults_.find("," + std::string(kind) + "@" + std::to_string(count) + ",") != std::string::npos;
 }
 
 void Engine::submit(int slot, UINT64 readyValue, UINT syncInterval, UINT flags, int depth) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        slots_[slot].state = Slot::Queued;
+        if (slot < 0 || slot >= kSlots || !own::gameSubmits(slots_[slot].own, counters_)) return;
         Frame f;
+        f.epoch = epoch_;
         f.slot = slot;
         f.ready = readyValue;
         f.depth = slots_[slot].depth ? depth : 0;
@@ -416,8 +474,9 @@ void Engine::submit(int slot, UINT64 readyValue, UINT syncInterval, UINT flags, 
 void Engine::submitPixels(int slot, std::shared_ptr<std::vector<unsigned char>> pixels, UINT pitch, UINT syncInterval, UINT flags) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        slots_[slot].state = Slot::Queued;
+        if (slot < 0 || slot >= kSlots || !own::gameSubmits(slots_[slot].own, counters_)) return;
         Frame f;
+        f.epoch = epoch_;
         f.slot = slot;
         f.sync = syncInterval;
         f.flags = flags;
@@ -438,25 +497,47 @@ bool Engine::waitReady(UINT64 value, DWORD timeoutMs) {
     return done;
 }
 
-// A frame taken out of the queue unshown (a pause): a texture behind a keyed mutex is handed back
-// to the game with key 0, as the presenter would have.
-void Engine::dropQueued(const Frame& f) {
-    Slot& s = slots_[f.slot];
-    if (s.mutex && SUCCEEDED(s.mutex->AcquireSync(1, 500))) s.mutex->ReleaseSync(0);
-    s.state = Slot::Free;
+own::Key Engine::takeKey(Slot& s, DWORD timeoutMs) {
+    if (!s.mutex) return own::Key::NotKeyed;
+    const HRESULT hr = s.mutex->AcquireSync(1, timeoutMs);
+    if (hr == S_OK) return own::Key::Owned;                        // (the two below are not failures as an HRESULT)
+    if (hr == HRESULT(WAIT_TIMEOUT)) return own::Key::TimedOut;
+    if (hr == HRESULT(WAIT_ABANDONED)) return own::Key::Abandoned;
+    return own::Key::Failed;
 }
 
-void Engine::pause() {
+// A frame taken out of the queue unshown (a pause; mutex_ held, the presenter stopped): a texture behind a
+// keyed mutex is handed back to the game with key 0, as the presenter would have. When the key cannot be
+// taken the texture is set aside, not called free.
+void Engine::dropQueued(const Frame& f) {
+    if (f.epoch != epoch_) return;                  // its textures are gone: the slot's state is the new texture's
+    Slot& s = slots_[f.slot];
+    if (!s.mutex) {
+        own::frameDropped(s.own, lost_.load() ? own::Dropped::DeviceLost : own::Dropped::AtPause, counters_);
+        return;
+    }
+    if (own::engineTakes(s.own, takeKey(s, 500), counters_)) {
+        const own::Released r = own::engineReleases(s.own, s.own.freeValue, true, counters_);
+        if (r.releaseKey) s.mutex->ReleaseSync(0);
+    }
+}
+
+bool Engine::pause() {
     std::unique_lock<std::mutex> lock(mutex_);
     pauseWanted_ = true;
     cv_.notify_all();
-    if (!cv_.wait_for(lock, std::chrono::seconds(3), [&] { return paused_ || quit_ || failed_; }))
-        PFN_LOG("pause: the presenter did not stop within 3 s");
+    // The presenter stops between two frames. Nothing is changed under a presenter that has not stopped.
+    if (testFault("pause", ++pauses_) || !cv_.wait_for(lock, std::chrono::seconds(5), [&] { return paused_ || quit_ || ended_; })) {
+        ++counters_.pauseTimeouts;
+        PFN_LOG("the presenter did not stop within 5 s: what needed it stopped is not done");
+        return false;
+    }
     while (!queue_.empty()) {
         dropQueued(queue_.front());
         queue_.pop_front();
         if (latencySemaphore_) ReleaseSemaphore(latencySemaphore_, 1, nullptr);
     }
+    return true;
 }
 
 void Engine::resume() {
@@ -470,8 +551,16 @@ void Engine::resume() {
 bool Engine::fallBackToProcessorSync(std::string& why) {
     if (cpuSync_) return true;
     if (!keyed_) { why = "not for this library"; return false; }
-    pause();
-    held_ = -1;
+    if (!pause()) {
+        resume();
+        why = "the presenter did not stop";
+        return false;
+    }
+    if (held_ >= 0) {               // the frame kept for the next pair: its key goes back before its texture goes
+        const int was = held_;
+        held_ = -1;
+        releaseSlot(was);
+    }
     ctx_->ClearState();
     ctx_->Flush();
     dropSlots();
@@ -479,13 +568,20 @@ bool Engine::fallBackToProcessorSync(std::string& why) {
     cpuSync_ = true;
     const bool ok = makeSlots(why);
     resume();
-    PFN_LOG("Direct3D 10: the game cannot open keyed-mutex textures here: frames are handed over on the processor%s", ok ? "" : " (could not be made)");
+    PFN_LOG("Direct3D 10: keyed-mutex textures are not used here: frames are handed over on the processor%s", ok ? "" : " (could not be made)");
     return ok;
 }
 
 HRESULT Engine::resize(UINT width, UINT height, DXGI_FORMAT storage) {
-    pause();
-    held_ = -1;
+    if (!pause()) {
+        resume();
+        return DXGI_ERROR_WAS_STILL_DRAWING;
+    }
+    if (held_ >= 0) {               // the frame kept for the next pair goes back first
+        const int was = held_;
+        held_ = -1;
+        releaseSlot(was);
+    }
     heldDepth_ = 0;
     fg_.forget();
     pacer_.reset();
@@ -518,7 +614,10 @@ HRESULT Engine::resize(UINT width, UINT height, DXGI_FORMAT storage) {
 
 HRESULT Engine::setFullscreenState(BOOL fullscreen, IDXGIOutput* target) {
     wantFullscreen_ = fullscreen != FALSE;
-    pause();
+    if (!pause()) {
+        resume();
+        return DXGI_ERROR_WAS_STILL_DRAWING;
+    }
     const HRESULT hr = swap_->SetFullscreenState(fullscreen, target);
     BOOL now = FALSE;
     swap_->GetFullscreenState(&now, nullptr);
@@ -560,9 +659,18 @@ void Engine::maintain() {
             PFN_LOG("fullscreen entered again: 0x%08lx", static_cast<unsigned long>(hr));
         }
     }
+    // The keyed mutex failed several frames in a row: frames are handed over on the processor from here on
+    // (the way that runs wherever keyed mutexes cannot be opened at all).
+    if (wantProcessorSync_.exchange(false) && keyed_) {
+        std::string why;
+        if (!fallBackToProcessorSync(why)) PFN_LOG("Direct3D 10: the other way of handing frames over could not be set up (%s)", why.c_str());
+    }
     const bool want = hdrWanted_.load() && encoding_ == 0 && !fullscreen_.load();
-    if (want == hdrActive_ || failed_) return;
-    pause();
+    if (want == hdrActive_ || failed_ || lost_.load()) return;
+    if (!pause()) {             // tried again at the next frame
+        resume();
+        return;
+    }
     backRtv_.Reset();
     ctx_->ClearState();
     ctx_->Flush();
@@ -581,55 +689,114 @@ void Engine::maintain() {
 // ---------------------------------------------------------------------------------------------
 // The presenter thread
 
-// Runs the presenter loop, and returns false with the code when it ends by an exception. Kept apart:
-// a function with __try may hold no object that needs destroying.
-bool Engine::guardedLoop(unsigned long& code) {
+// Runs one of the presenter's loops, and returns false with the code when it ends by an exception. Kept
+// apart: a function with __try may hold no object that needs destroying.
+bool Engine::guarded(void (Engine::*loop)(), unsigned long& code) {
 #if defined(_MSC_VER)
     __try {
-        presenterLoop();
+        (this->*loop)();
         return true;
     } __except (code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 #else
     (void)code;
-    presenterLoop();
+    (this->*loop)();
     return true;
 #endif
 }
 
 void Engine::presenterMain() {
     unsigned long code = 0;
-    if (!guardedLoop(code)) {
+    if (!guarded(&Engine::presenterLoop, code)) {
         PFN_LOG("presenter stopped by exception 0x%08lx; the game is shown without effects from now on", code);
+        log::flush();
         failed_ = true;
-    }
-    if (failed_) {
         // Keep showing the game: from here on every frame is shown untouched, still on this thread.
-        std::unique_lock<std::mutex> lock(mutex_);
-        while (!quit_) {
-            if (pauseWanted_) { paused_ = true; cv_.notify_all(); cv_.wait(lock, [&] { return quit_ || !pauseWanted_; }); paused_ = false; continue; }
-            if (queue_.empty()) { cv_.wait(lock); continue; }
-            const Frame f = queue_.front();
-            queue_.pop_front();
-            lock.unlock();
-            if (f.ready) ctx_->Wait(readyFence_.Get(), f.ready);
-            IDXGIKeyedMutex* km = slots_[f.slot].mutex.Get();
-            const bool taken = !km || km->AcquireSync(1, 2000) == S_OK;
-            Com<ID3D11Texture2D> back;
-            if (taken && SUCCEEDED(swap_->GetBuffer(0, IID_PPV_ARGS(&back))) && output_ == storage_) ctx_->CopyResource(back.Get(), slots_[f.slot].tex.Get());
-            status_ = swap_->Present(1, 0);
-            ctx_->Signal(freeFence_.Get(), ++freeCounter_);
-            if (km && taken) km->ReleaseSync(0);
-            ctx_->Flush();
-            waitFreeDone();
-            lock.lock();
-            slots_[f.slot].freeValue = freeCounter_;
-            slots_[f.slot].state = Slot::Free;
-            if (held_ >= 0) { slots_[held_].state = Slot::Free; held_ = -1; }
-            if (latencySemaphore_) ReleaseSemaphore(latencySemaphore_, 1, nullptr);
-            cv_.notify_all();
+        if (!guarded(&Engine::plainLoop, code)) {
+            // A second time. Nothing more is shown, and that is not passed off as a working picture: the
+            // game's Present answers "device removed" from here on (its own way of starting over is the way
+            // back), and nothing is copied or waited for any more.
+            PFN_LOG("showing the game untouched stopped by exception 0x%08lx as well: nothing more is shown; the game is told its device is gone", code);
+            log::flush();
+            hooks::g_menuOpen.store(false);
+            status_ = DXGI_ERROR_DEVICE_REMOVED;
+            lost_ = true;
         }
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ended_ = true;
+    }
+    cv_.notify_all();
+}
+
+// The menu gives the game its keys and mouse back, and a recording in progress is finished and closed.
+void Engine::stopExtras() {
+    hooks::g_menuOpen.store(false);
+    if (!recorder_) return;
+    const rec::Status st = recorder_->status();
+    if (st.recording) recorder_->act(rec::Recorder::Action::ToggleRecording);
+    if (st.comparing) recorder_->act(rec::Recorder::Action::ToggleCompare);
+}
+
+// The graphics device was removed or reset (the presenter). From here on nothing is read or shown, the
+// game side copies nothing more, and the game's own Present answers with this result: its way of making
+// a new device (and with it a new swapchain) is the way back.
+void Engine::deviceGone(HRESULT hr) {
+    if (lost_.exchange(true)) return;
+    const HRESULT reason = device_ ? device_->GetDeviceRemovedReason() : hr;
+    PFN_LOG("the graphics device is gone (0x%08lx, reason 0x%08lx): nothing more is shown; the game is told so", static_cast<unsigned long>(hr),
+            static_cast<unsigned long>(reason));
+    log::flush();
+    stopExtras();
+    cv_.notify_all();
+}
+
+// After an exception in the presenter's loop: no frames made, no HDR, no menu, no recording. Each of the
+// game's frames is copied to the screen as it is.
+void Engine::plainLoop() {
+    stopExtras();
+    // The frame that was being worked on when the exception came: its texture goes back to the game.
+    for (int i = 0; i < kSlots; ++i) {
+        bool reading = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            reading = slots_[i].own.state == own::State::Reading;
+        }
+        if (reading) releaseSlot(i);
+    }
+    std::unique_lock<std::mutex> lock(mutex_);
+    while (!quit_) {
+        if (pauseWanted_) { paused_ = true; cv_.notify_all(); cv_.wait(lock, [&] { return quit_ || !pauseWanted_; }); paused_ = false; continue; }
+        if (queue_.empty()) { cv_.wait(lock); continue; }
+        const Frame f = queue_.front();
+        queue_.pop_front();
+        lock.unlock();
+        ++processed_;
+        reclaimStuck();
+        // The frame kept for the pair that will never be made goes back first.
+        if (held_ >= 0) {
+            const int was = held_;
+            held_ = -1;
+            releaseSlot(was);
+        }
+        if (takeFrame(f)) {
+#if defined(_MSC_VER)
+            if (testFault("throw2", processed_)) RaiseException(0xE0504E02, 0, 0, nullptr);
+#endif
+            if (f.pixels) ctx_->UpdateSubresource(slots_[f.slot].tex.Get(), 0, nullptr, f.pixels->data(), f.pitch, 0);
+            Com<ID3D11Texture2D> back;
+            if (SUCCEEDED(swap_->GetBuffer(0, IID_PPV_ARGS(&back))) && output_ == storage_) ctx_->CopyResource(back.Get(), slots_[f.slot].tex.Get());
+            back.Reset();
+            const HRESULT hr = swap_->Present(1, 0);
+            status_ = hr;
+            if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) deviceGone(hr);
+            releaseSlot(f.slot);
+        }
+        lock.lock();
+        if (latencySemaphore_) ReleaseSemaphore(latencySemaphore_, 1, nullptr);
+        cv_.notify_all();
     }
 }
 
@@ -663,24 +830,123 @@ void Engine::presenterLoop() {
     }
 }
 
-void Engine::waitFreeDone() {
-    if (!cpuSync_ || freeFence_->GetCompletedValue() >= freeCounter_) return;
+// Where the game does not wait for the free fence on its graphics queue (frames handed over on the
+// processor), the presenter waits here until its own reading has really finished.
+bool Engine::waitFreeDone() {
+    if (!cpuSync_ || freeFence_->GetCompletedValue() >= freeCounter_) return true;
     HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (e && SUCCEEDED(freeFence_->SetEventOnCompletion(freeCounter_, e))) WaitForSingleObject(e, 2000);
+    const bool done = e && SUCCEEDED(freeFence_->SetEventOnCompletion(freeCounter_, e)) && WaitForSingleObject(e, 2000) == WAIT_OBJECT_0;
     if (e) CloseHandle(e);
+    return done;
 }
 
+// The presenter is done with a texture it owns: the free fence is signalled, the keyed mutex goes back to
+// the game with key 0 if (and only if) the presenter holds it, and the texture is free again. A reading
+// that has not finished in time leaves it set aside instead, until it has.
 void Engine::releaseSlot(int slot) {
-    ctx_->Signal(freeFence_.Get(), ++freeCounter_);
-    if (slots_[slot].mutex) slots_[slot].mutex->ReleaseSync(0);
-    ctx_->Flush();
-    waitFreeDone();
+    Slot& s = slots_[slot];
+    bool holdsKey = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        slots_[slot].freeValue = freeCounter_;
-        slots_[slot].state = Slot::Free;
+        if (!own::mayRead(s.own)) {
+            own::engineReleases(s.own, freeCounter_, true, counters_);      // refused, and counted
+            return;
+        }
+        holdsKey = own::keyGoesBack(s.own, counters_);      // the one release this key gets, whatever follows
     }
+    ctx_->Signal(freeFence_.Get(), ++freeCounter_);
+    if (holdsKey && s.mutex) s.mutex->ReleaseSync(0);
+    ctx_->Flush();
+    const bool done = waitFreeDone();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        own::engineReleases(s.own, freeCounter_, done, counters_);
+    }
+    if (!done) noteFault("the reading of a frame texture did not finish within 2 s: it is set aside until it has");
     cv_.notify_all();
+}
+
+// Textures a failed hand-over set aside are looked at again before every frame: a key that was not handed
+// over is asked for once more, without waiting, and given straight back to the game; a reading that had
+// not finished is checked against the free fence. Until then nobody reads or writes them.
+void Engine::reclaimStuck() {
+    for (int i = 0; i < kSlots; ++i) {
+        Slot& s = slots_[i];
+        own::Stuck why;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (s.own.state != own::State::Stuck) continue;
+            why = s.own.stuck;
+        }
+        if (lost_.load()) continue;
+        const own::Key key = why == own::Stuck::KeyNotHandedOver ? takeKey(s, 0) : own::Key::NotKeyed;
+        const UINT64 completed = freeFence_->GetCompletedValue();
+        own::Released r;
+        bool freed = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            r = own::reclaim(s.own, key, completed, counters_);
+            freed = s.own.state == own::State::Free;
+        }
+        if (r.releaseKey && s.mutex) s.mutex->ReleaseSync(0);
+        if (freed) {
+            PFN_LOG("a frame texture that had been set aside is in use again");
+            cv_.notify_all();
+        }
+    }
+}
+
+// The presenter is about to use a frame from the queue. True: it owns the frame's texture and may read
+// it. False: the frame is not shown and nothing of it is read; why is counted and logged.
+bool Engine::takeFrame(const Frame& f) {
+    if (f.epoch != epoch_) {            // copied into textures that were made anew since (never expected: a pause empties the queue)
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++counters_.staleFrames;
+        return false;
+    }
+    Slot& s = slots_[f.slot];
+    if (testFault("lost", processed_) && !lost_.load()) {
+        PFN_LOG("test: the graphics device is taken for gone from frame %d on", processed_);
+        status_ = DXGI_ERROR_DEVICE_REMOVED;
+        deviceGone(DXGI_ERROR_DEVICE_REMOVED);
+    }
+    if (lost_.load()) {
+        // Not read, and with a keyed mutex the key is not asked for: with the device gone nothing would come
+        // of it, and no texture is handed out again (acquire() gives none from here on).
+        std::lock_guard<std::mutex> lock(mutex_);
+        own::frameDropped(s.own, own::Dropped::DeviceLost, counters_);
+        cv_.notify_all();
+        return false;
+    }
+    // The game's copy of this frame has to be finished. That is waited for here, with a deadline, before
+    // anything is queued on PushFPS Native's own graphics queue: a copy that never finishes (the game's
+    // device hung or gone) costs one frame, not the presenter.
+    if (f.ready && (testFault("ready", processed_) || !waitReady(f.ready, 3000))) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            own::frameNotReady(s.own, counters_);
+        }
+        noteFault("the game's copy of a frame did not finish within 3 s: the frame is not shown");
+        cv_.notify_all();
+        return false;
+    }
+    if (f.ready) ctx_->Wait(readyFence_.Get(), f.ready);
+    const own::Key key = s.mutex && testFault("key", processed_) ? own::Key::TimedOut : takeKey(s, 2000);
+    bool owned = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        owned = own::engineTakes(s.own, key, counters_);
+    }
+    if (!owned) {
+        noteFault(key == own::Key::Abandoned ? "a frame's keyed mutex was abandoned: its texture is not used again"
+                                             : "a frame's keyed mutex was not handed over within 2 s: the frame is not shown, its texture is set aside");
+        // Three in a row: this card's keyed mutexes are not to be relied on. The game's thread switches to
+        // handing frames over on the processor (maintain()).
+        if (++keyFailuresInARow_ >= 3 && keyed_) wantProcessorSync_.store(true);
+        return false;
+    }
+    keyFailuresInARow_ = 0;
+    return true;
 }
 
 void Engine::updateDisplay() {
@@ -723,9 +989,17 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         }
     }
     hdrWanted_ = s.enabled && s.hdr && displayHdr_ && encoding_ == 0;
+    ++processed_;
+    reclaimStuck();
+    if (!takeFrame(f)) {
+        // Not shown. The game's waiting for its latency object must not hang on a frame that never came.
+        if (latencySemaphore_) ReleaseSemaphore(latencySemaphore_, 1, nullptr);
+        return;
+    }
+#if defined(_MSC_VER)
+    if (testFault("throw", processed_)) RaiseException(0xE0504E01, 0, 0, nullptr);      // test mode: as a fault inside a graphics driver would
+#endif
     if (f.pixels) ctx_->UpdateSubresource(slots_[f.slot].tex.Get(), 0, nullptr, f.pixels->data(), f.pitch, 0);
-    if (f.ready) ctx_->Wait(readyFence_.Get(), f.ready);
-    if (slots_[f.slot].mutex && slots_[f.slot].mutex->AcquireSync(1, 2000) != S_OK) PFN_LOG("a frame's keyed mutex was not handed over in 2 s");
 
     const int wanted = s.enabled ? s.fgMultiplier : 1;
     if (wanted > 1) pacer_.realFrame(f.time);
@@ -897,7 +1171,7 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         heldTime_ = f.time;
         heldDepth_ = f.depth;
         std::lock_guard<std::mutex> lock(mutex_);
-        slots_[f.slot].state = Slot::Held;
+        own::engineHolds(slots_[f.slot].own, counters_);
     } else {
         held_ = -1;
         heldDepth_ = 0;
@@ -962,7 +1236,7 @@ void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay
         }
         recorder_->frameShown(rec::now100ns(), real);
     }
-    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) PFN_LOG("present: device removed (0x%08lx, reason 0x%08lx)", static_cast<unsigned long>(hr), static_cast<unsigned long>(device_->GetDeviceRemovedReason()));
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) deviceGone(hr);
     status_ = hr;
     ++presents_;
     ++fpsShown_;

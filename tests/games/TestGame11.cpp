@@ -109,6 +109,7 @@ int main(int argc, char** argv) {
 
     const ULONGLONG started = GetTickCount64();
     int shown = 0;
+    testgame::Args now = a;         // --stress: the size the buffers have at the moment
     for (int k = 0; k < a.frames || double(GetTickCount64() - started) < a.seconds * 1000.0; ++k, ++shown) {
         testgame::pump();
         if (waitable) WaitForSingleObjectEx(waitable, 1000, TRUE);
@@ -118,7 +119,19 @@ int main(int argc, char** argv) {
             if (!late) return 1;
         }
         // Half way: a resize to the same size, as a game does after alt-tab, with its buffers released.
-        if (a.resize && k == a.frames / 2 && k < a.frames) {
+        // --stress: the buffers change size every third frame, and the window is minimised and restored in
+        // between, as a player dragging a window's edge and switching away and back would have it.
+        if (a.stress && k > 0 && k % 3 == 0) {
+            static const int sizes[4][2] = {{400, 240}, {256, 144}, {640, 360}, {320, 184}};
+            const int* size = sizes[(k / 3) % 4];
+            hr = swap->ResizeBuffers(0, UINT(size[0]), UINT(size[1]), DXGI_FORMAT_UNKNOWN, d.Flags);
+            if (FAILED(hr)) return testgame::fail("ResizeBuffers (stress)", hr);
+            now.width = size[0];
+            now.height = size[1];
+        }
+        if (a.stress && k % 7 == 5) ShowWindow(hwnd, SW_MINIMIZE);
+        if (a.stress && k % 7 == 6) ShowWindow(hwnd, SW_RESTORE);
+        if (a.resize && !a.stress && k == a.frames / 2 && k < a.frames) {
             hr = swap->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, d.Flags);
             if (FAILED(hr)) return testgame::fail("ResizeBuffers", hr);
             // Zero sizes mean the window's client area, as with Windows' own swapchain.
@@ -137,8 +150,8 @@ int main(int argc, char** argv) {
         ComPtr<ID3D11Texture2D> back;
         hr = swap->GetBuffer(0, IID_PPV_ARGS(&back));
         if (FAILED(hr)) return testgame::fail("GetBuffer", hr);
-        const std::vector<unsigned char> px = testgame::frame(a, k);
-        ctx->UpdateSubresource(back.Get(), 0, nullptr, px.data(), UINT(a.width) * 4, 0);
+        const std::vector<unsigned char> px = testgame::frame(now, k);
+        ctx->UpdateSubresource(back.Get(), 0, nullptr, px.data(), UINT(now.width) * 4, 0);
         back.Reset();
         if (a.depth) {
             const std::vector<float> dv = testgame::depthValues(a, k);
@@ -157,8 +170,10 @@ int main(int argc, char** argv) {
             ctx->OMSetRenderTargets(0, nullptr, nullptr);
         }
         hr = swap->Present(UINT(a.sync), 0);
+        if (a.expectLost && (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)) return testgame::toldLost(k, hr);
         if (FAILED(hr)) return testgame::fail("Present", hr);
     }
+    if (a.expectLost) return testgame::neverTold();
     if (waitable) CloseHandle(waitable);
     std::printf("OK %d frames shown\n", shown);
     return 0;

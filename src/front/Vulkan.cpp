@@ -694,9 +694,10 @@ VkResult present(Queue& q, const VkPresentInfoKHR& info) {
         });
         if (submitted) waited = true;
         s->images[index].acquired = false;
-        const VkResult r = windowMatches(*s) ? VK_SUCCESS : VK_SUBOPTIMAL_KHR;
+        // PushFPS Native's own graphics device is gone: nothing is shown any more, and the game is told so.
+        const VkResult r = s->engine->lost() ? VK_ERROR_DEVICE_LOST : windowMatches(*s) ? VK_SUCCESS : VK_SUBOPTIMAL_KHR;
         if (info.pResults) info.pResults[i] = r;
-        if (r != VK_SUCCESS) overall = r;
+        if (r != VK_SUCCESS && overall != VK_ERROR_DEVICE_LOST) overall = r;
     }
     if (others.empty()) return overall;
     // The other swapchains (not PushFPS Native's) are presented by the driver.

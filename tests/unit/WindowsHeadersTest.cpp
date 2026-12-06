@@ -12,6 +12,7 @@
 #include "../../src/core/InstallIdentity.h"
 #include "../../src/core/InstallTransaction.h"
 #include "../../src/core/Sha256.h"
+#include "../../src/core/SlotOwnership.h"
 #include "../../src/core/TrustedGames.h"
 #include "../../src/core/UpdateRules.h"
 #include "../../src/record/AudioTimeline.h"

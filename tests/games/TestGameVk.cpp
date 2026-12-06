@@ -192,6 +192,7 @@ int main(int argc, char** argv) {
         pi.pSwapchains = &swap;
         pi.pImageIndices = &index;
         r = v.QueuePresentKHR(queue, &pi);
+        if (a.expectLost && r == VK_ERROR_DEVICE_LOST) return testgame::toldLost(k, long(r));
         if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return vkFail("vkQueuePresentKHR", r);
         v.QueueWaitIdle(queue);          // the staging buffer is written again next frame
     }
@@ -200,6 +201,7 @@ int main(int argc, char** argv) {
     v.DestroyDevice(dev, nullptr);
     v.DestroySurfaceKHR(inst, surface, nullptr);
     v.DestroyInstance(inst, nullptr);
+    if (a.expectLost) return testgame::neverTold();
     std::printf("OK %d frames shown\n", a.frames);
     return 0;
 }

@@ -36,6 +36,12 @@ public:
     int depth = 0;
     template <class CopyFn>
     bool deliver(Engine& engine, UINT sync, UINT flags, bool doNotWait, CopyFn&& copy) {
+        // PushFPS Native's own graphics device is gone: nothing is copied or waited for any more. The game
+        // gets the device's state from its own Present (the caller returns engine.status()).
+        if (engine.lost()) {
+            engine.notHanded();
+            return true;
+        }
         engine.maintain();
         const Settings s = Store::get().settings();
         if (s.enabled && s.fpsLimit > 0) {
@@ -49,10 +55,23 @@ public:
         UINT64 freeValue = 0;
         const int slot = engine.acquire(doNotWait ? 0 : 1000, freeValue);
         if (slot < 0) {
+            if (engine.lost()) {            // gone while this present waited
+                engine.notHanded();
+                return true;
+            }
             if (doNotWait) return false;
             ++dropped_;
             if (dropped_ < 10 || (dropped_ % 600) == 0) PFN_LOG("a frame was dropped: nothing was free for 1 s (%u so far)", dropped_);
+            engine.notHanded();
             return false;
+        }
+        // The texture's last reader has to be done with it before the game writes into it. The copy waits for
+        // that on the game's graphics queue; it is asked here first, with a deadline, so that a reader that
+        // never finishes cannot hold that queue up. (Nearly always done long before: one read of a counter.)
+        if (freeValue && !engine.keyedMutex() && !engine.processorSync() && !engine.waitFree(freeValue, 1000)) {
+            engine.busy(slot, freeValue);
+            engine.notHanded();
+            return true;
         }
         const UINT64 ready = engine.nextReadyValue();
         switch (copy(slot, freeValue, ready)) {
@@ -70,6 +89,7 @@ public:
             break;           // submitted by the copy itself, already finished
         case Copied::Failed:
             engine.giveBack(slot);
+            engine.notHanded();
             break;
         }
         depth = 0;
