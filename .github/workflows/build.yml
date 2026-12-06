@@ -120,6 +120,57 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "exports (32-bit)" }
           dumpbin /dependents build\Release\pushfps-native.dll
 
+      - name: The proxy itself (first calls from many threads at once, missing functions, both architectures)
+        shell: pwsh
+        run: |
+          $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          $failed = 0
+          foreach ($a in @(@{ arch = "x64"; bin = "build" }, @{ arch = "x86"; bin = "build32" })) {
+            $dir = "$env:RUNNER_TEMP\proxy-$($a.arch)"
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Copy-Item "$($a.bin)\tests\Release\ProxyProbe.exe" $dir
+            foreach ($n in @("dxgi", "d3d9", "d3d8", "opengl32", "vulkan-1")) { Copy-Item "$($a.bin)\Release\pushfps-native.dll" "$dir\$n.dll" }
+            Write-Host "=== $($a.arch): every library in one program, the first calls from 16 threads at once"
+            & "$dir\ProxyProbe.exe" dxgi d3d9 d3d8 opengl32 vulkan-1 --threads 16
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::the proxy's answers ($($a.arch)), exit code $LASTEXITCODE"; $failed++ }
+            Write-Host "=== $($a.arch): 100 starts, the first calls from 8 threads each time"
+            $bad = 0
+            foreach ($k in 1..100) {
+              & "$dir\ProxyProbe.exe" dxgi d3d9 opengl32 --threads 8 --quiet
+              if ($LASTEXITCODE -ne 0) { $bad++ }
+            }
+            Write-Host "$bad of 100 starts failed"
+            if ($bad) { Write-Host "::error::repeated starts ($($a.arch))"; $failed++ }
+            # Functions treated as missing (test mode only): each answers "not there" in its own calling convention.
+            $env:PUSHFPS_NATIVE_TEST_DIR = "$dir\none"
+            $sets = @(
+              @{ lib = "dxgi"; names = "DXGIGetDebugInterface1,DXGIDeclareAdapterRemovalSupport,DXGIDisableVBlankVirtualization,CreateDXGIFactory,CreateDXGIFactory1,CreateDXGIFactory2" },
+              @{ lib = "d3d9"; names = "Direct3DCreate9On12,Direct3DCreate9On12Ex,D3DPERF_GetStatus,D3DPERF_QueryRepeatFrame,D3DPERF_EndEvent,D3DPERF_BeginEvent,D3DPERF_SetMarker,D3DPERF_SetRegion,D3DPERF_SetOptions,Direct3DCreate9,Direct3DCreate9Ex" },
+              @{ lib = "d3d8"; names = "Direct3DCreate8" },
+              @{ lib = "vulkan-1"; names = "vkEnumerateInstanceVersion,vkEnumerateInstanceExtensionProperties,vkEnumerateInstanceLayerProperties,vkCreateInstance,vkGetInstanceProcAddr,vkGetDeviceProcAddr" }
+            )
+            foreach ($s in $sets) {
+              Write-Host "=== $($a.arch): $($s.lib) without $($s.names)"
+              $env:PUSHFPS_NATIVE_TEST_MISSING = $s.names
+              & "$dir\ProxyProbe.exe" $s.lib --missing
+              if ($LASTEXITCODE -ne 0) { Write-Host "::error::missing functions of $($s.lib) ($($a.arch)), exit code $LASTEXITCODE"; $failed++ }
+            }
+            # A missing function that has no answer of its own: the program is stopped, as Windows refuses one that
+            # imports a function it does not have (0xC0000139), and the log says which function it was.
+            Write-Host "=== $($a.arch): a missing function that cannot be answered"
+            $env:PUSHFPS_NATIVE_TEST_MISSING = "DebugSetLevel"
+            Remove-Item "$logs\ProxyProbe.exe.log" -ErrorAction SilentlyContinue
+            & "$dir\ProxyProbe.exe" d3d9 --stopped DebugSetLevel
+            $code = $LASTEXITCODE
+            Get-Content "$logs\ProxyProbe.exe.log" -ErrorAction SilentlyContinue
+            if ($code -ne -1073741511) { Write-Host "::error::the program was not stopped with 0xC0000139 (exit code $code)"; $failed++ }
+            if (-not (Select-String -Path "$logs\ProxyProbe.exe.log" -Pattern "stopped: the game called DebugSetLevel" -SimpleMatch -Quiet)) { Write-Host "::error::no line in the log about the missing function"; $failed++ }
+            Remove-Item Env:PUSHFPS_NATIVE_TEST_MISSING, Env:PUSHFPS_NATIVE_TEST_DIR
+          }
+          if ($failed) { throw "$failed proxy checks failed" }
+          exit 0      # the last program run above was stopped on purpose, and its exit code is not this step's
+
       - name: Test games run on their own
         shell: pwsh
         run: |
@@ -327,8 +378,16 @@ jobs:
           Run 6 @("--install", "`"$game\TestGame11.exe`"")
           Run 0 @("--install", "`"$game\TestGame11.exe`"", "--keep-other")
           if (-not (Test-Path "$game\dxgi.chain.dll")) { throw "the other dxgi.dll was not kept" }
+          # The kept mod behaves badly here: while Windows is still loading it, it calls back into the dxgi.dll
+          # beside it (PushFPS Native, which is loading it). It must get Windows' own answers, and nothing may hang.
+          $env:OTHERMOD_CALL_BACK = "1"
           & "$game\TestGame11.exe" --frames 20
           if ($LASTEXITCODE -ne 0) { throw "the game did not run with a chained dxgi.dll" }
+          Remove-Item Env:OTHERMOD_CALL_BACK
+          Get-Content "$game\othermod-callback.txt" -ErrorAction SilentlyContinue
+          if (-not (Select-String -Path "$game\othermod-callback.txt" -Pattern "passed on: as Windows answers" -SimpleMatch -Quiet)) { throw "the kept mod's call back into PushFPS Native was not passed on to Windows" }
+          if (-not (Select-String -Path "$game\othermod-callback.txt" -Pattern "factory: as Windows answers" -SimpleMatch -Quiet)) { throw "the kept mod's call for a factory did not get Windows' own answer" }
+          Remove-Item "$game\othermod-callback.txt"
           if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log" -Pattern "dxgi.chain.dll beside the game" -Quiet)) { throw "the chained mod was not loaded" }
           if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log" -Pattern "^\[.*\] swapchain:" -Quiet)) { throw "PushFPS Native did not take the swapchain with a chained mod" }
           $other = (Get-FileHash "$env:TESTS\OtherMod.dll").Hash

@@ -4,7 +4,8 @@
 """Turns src/proxy/exports.txt into the files that make PushFPS Native's DLL stand in for Windows'
 graphics libraries: ExportList.h (the table Proxy.cpp fills), exports.def (the export names) and the
 jumps to the real library for every export PushFPS Native does not write itself, for MSVC
-(thunks_x64.asm, thunks_x86.asm) and for a GNU toolchain (thunks_x64.S, thunks_x86.S, local checks).
+(thunks_x64.asm, thunks_x86.asm) and for a GNU toolchain (thunks_x64.S, thunks_x86.S, local checks), with the
+table those jumps go through and what stands in for a function the real library lacks.
 
 Run it after changing exports.txt; the generated files are kept in the repository."""
 import os
@@ -31,13 +32,27 @@ def read():
             groups.append((gid, module))
             current = gid
             continue
-        ours = line.endswith("*")
-        name = line.rstrip("*")
+        parts = line.split()
+        ours = parts[0].endswith("*")
+        name = parts[0].rstrip("*")
+        # What a call gets when the real library has no such function: "?hr:N" E_NOTIMPL, "?zero:N" 0 or
+        # null, "?fn:N" a function written in Proxy.cpp (pfn_fallback_<name>); N is the bytes of arguments
+        # a 32-bit caller pushed (the function takes them off). Nothing: the game is stopped, with a line
+        # in the log, as Windows itself refuses a program that imports a function it does not have.
+        missing, arg_bytes = "fail", 0
+        for extra in parts[1:]:
+            if not extra.startswith("?"):
+                sys.exit(f"{name}: unknown word {extra}")
+            kind, _, n = extra[1:].partition(":")
+            if kind not in ("hr", "zero", "fn") or not n.isdigit() or int(n) % 4:
+                sys.exit(f"{name}: unknown fallback {extra}")
+            missing, arg_bytes = kind, int(n)
         if name.startswith("@"):
             entries.append({"group": current, "name": None, "ordinal": int(name[1:]), "ours": ours,
-                            "symbol": f"pfn_ord_{current}_{name[1:]}"})
+                            "symbol": f"pfn_ord_{current}_{name[1:]}", "missing": missing, "bytes": arg_bytes})
         else:
-            entries.append({"group": current, "name": name, "ordinal": 0, "ours": ours, "symbol": f"pfn_{name}"})
+            entries.append({"group": current, "name": name, "ordinal": 0, "ours": ours, "symbol": f"pfn_{name}",
+                            "missing": missing, "bytes": arg_bytes})
     names = [e["name"] for e in entries if e["name"]]
     dup = {n for n in names if names.count(n) > 1}
     if dup:
@@ -66,11 +81,15 @@ def main():
          "inline constexpr const wchar_t* kGroupFile[kGroupCount] = {" + ", ".join(f'L"{m}"' for _, m in groups) + "};",
          "inline constexpr const wchar_t* kGroupChain[kGroupCount] = {" +
          ", ".join('L"' + m.rsplit(".", 1)[0] + '.chain.dll"' for _, m in groups) + "};", "",
-         "struct Export { const char* name; unsigned short ordinal; Group group; bool ours; };", "",
+         "// What a call gets when the real library has no such function (exports.txt): the game is stopped",
+         "// (Fail), E_NOTIMPL, 0 or null, or a function written in Proxy.cpp.",
+         "enum class Missing : unsigned char { Fail, Hresult, Zero, Function };",
+         "struct Export { const char* name; unsigned short ordinal; Group group; bool ours; Missing missing; };", "",
          "inline constexpr Export kExports[] = {"]
+    kinds = {"fail": "Missing::Fail", "hr": "Missing::Hresult", "zero": "Missing::Zero", "fn": "Missing::Function"}
     for e in entries:
         nm = f'"{e["name"]}"' if e["name"] else "nullptr"
-        h.append(f'    {{{nm}, {e["ordinal"]}, {GROUP_IDS[e["group"]]}, {"true" if e["ours"] else "false"}}},')
+        h.append(f'    {{{nm}, {e["ordinal"]}, {GROUP_IDS[e["group"]]}, {"true" if e["ours"] else "false"}, {kinds[e["missing"]]}}},')
     h += ["};", f"inline constexpr int kExportCount = {n};", "", "namespace index {"]
     for i, e in enumerate(entries):
         if e["ours"]:
@@ -88,29 +107,171 @@ def main():
     write("exports.def", "\n".join(d) + "\n")
 
     thunks = [(i, e) for i, e in enumerate(entries) if not e["ours"]]
-    a64 = [comment("; "), "; Jumps to the real library for every export PushFPS Native does not write itself; Proxy.cpp",
-           "; fills the addresses when the DLL loads (a missing one points at a stub).", "EXTERN g_pfnRealProcs:QWORD", "", ".code", ""]
+    fallbacks = [e for e in entries if e["missing"] == "fn"]
+
+    def fallback64(i, e):
+        return {"fail": f"pfn_missing_fail_{i}", "hr": "pfn_missing_hr", "zero": "pfn_missing_zero",
+                "fn": f'pfn_fallback_{e["name"]}'}[e["missing"]]
+
+    def fallback86(i, e):
+        return {"fail": f"_pfn_missing_fail_{i}", "hr": f'_pfn_missing_hr_{e["bytes"]}', "zero": f'_pfn_missing_zero_{e["bytes"]}',
+                "fn": f'_pfn_fallback_{e["name"]}@{e["bytes"]}'}[e["missing"]]
+
+    typed86 = sorted({(e["missing"], e["bytes"]) for e in entries if e["missing"] in ("hr", "zero")})
+    what = ["; Every export of the five libraries. An export PushFPS Native does not write itself is a jump through",
+            "; g_pfnRealProcs. Nothing is loaded when the DLL itself is loaded (Windows' loader lock is held then):",
+            "; each entry of the table starts at that export's pfn_lazy_<index>, which has Proxy.cpp find the real",
+            "; function at the first call (pfn_resolve), with the caller's arguments kept, and jumps to it; from then",
+            "; on the table holds the real function itself. g_pfnMissing holds what a call gets when the real library",
+            "; has no such function: a typed answer where exports.txt names one, otherwise pfn_missing_called (the",
+            "; game is stopped with a line in the log)."]
+
+    # --- MSVC, 64-bit -------------------------------------------------------------------------------
+    a64 = [comment("; ")] + what + ["", "EXTERN pfn_resolve:PROC", "EXTERN pfn_missing_called:PROC"]
+    a64 += [f'EXTERN pfn_fallback_{e["name"]}:PROC' for e in fallbacks]
+    a64 += ["PUBLIC g_pfnRealProcs", "PUBLIC g_pfnMissing", "", ".data", "", "g_pfnRealProcs LABEL QWORD"]
+    a64 += [f"    DQ pfn_lazy_{i}" for i in range(n)]
+    a64 += ["", "g_pfnMissing LABEL QWORD"]
+    a64 += [f"    DQ {fallback64(i, e)}" for i, e in enumerate(entries)]
+    a64 += ["", ".code", "",
+            "; r11d: the export's index. The four argument registers (integer and floating point) are kept.",
+            "pfn_lazy_common PROC FRAME",
+            "    sub rsp, 88h",
+            "    .allocstack 88h",
+            "    .endprolog",
+            "    mov QWORD PTR [rsp + 20h], rcx",
+            "    mov QWORD PTR [rsp + 28h], rdx",
+            "    mov QWORD PTR [rsp + 30h], r8",
+            "    mov QWORD PTR [rsp + 38h], r9",
+            "    movdqu XMMWORD PTR [rsp + 40h], xmm0",
+            "    movdqu XMMWORD PTR [rsp + 50h], xmm1",
+            "    movdqu XMMWORD PTR [rsp + 60h], xmm2",
+            "    movdqu XMMWORD PTR [rsp + 70h], xmm3",
+            "    mov ecx, r11d",
+            "    call pfn_resolve",
+            "    mov rcx, QWORD PTR [rsp + 20h]",
+            "    mov rdx, QWORD PTR [rsp + 28h]",
+            "    mov r8, QWORD PTR [rsp + 30h]",
+            "    mov r9, QWORD PTR [rsp + 38h]",
+            "    movdqu xmm0, XMMWORD PTR [rsp + 40h]",
+            "    movdqu xmm1, XMMWORD PTR [rsp + 50h]",
+            "    movdqu xmm2, XMMWORD PTR [rsp + 60h]",
+            "    movdqu xmm3, XMMWORD PTR [rsp + 70h]",
+            "    add rsp, 88h",
+            "    jmp rax",
+            "pfn_lazy_common ENDP", "",
+            "pfn_missing_hr PROC", "    mov eax, 80004001h", "    ret", "pfn_missing_hr ENDP", "",
+            "pfn_missing_zero PROC", "    xor eax, eax", "    ret", "pfn_missing_zero ENDP", ""]
+    for i in range(n):
+        a64 += [f"pfn_lazy_{i} PROC", f"    mov r11d, {i}", "    jmp pfn_lazy_common", f"pfn_lazy_{i} ENDP", ""]
+    for i, e in enumerate(entries):
+        if e["missing"] == "fail":
+            a64 += [f"pfn_missing_fail_{i} PROC", f"    mov ecx, {i}", "    jmp pfn_missing_called", f"pfn_missing_fail_{i} ENDP", ""]
     for i, e in thunks:
         a64 += [f'{e["symbol"]} PROC', f"    jmp QWORD PTR [g_pfnRealProcs + {i * 8}]", f'{e["symbol"]} ENDP', ""]
     a64.append("END")
     write("thunks_x64.asm", "\n".join(a64) + "\n")
 
-    a86 = [comment("; "), "; The same jumps for 32-bit games.", ".686", ".model flat", "EXTERN _g_pfnRealProcs:DWORD", "", ".code", ""]
+    # --- MSVC, 32-bit -------------------------------------------------------------------------------
+    a86 = [comment("; ")] + what + ["", ".686", ".model flat", "EXTERN _pfn_resolve:PROC", "EXTERN _pfn_missing_called:PROC"]
+    a86 += [f'EXTERN _pfn_fallback_{e["name"]}@{e["bytes"]}:PROC' for e in fallbacks]
+    a86 += ["PUBLIC _g_pfnRealProcs", "PUBLIC _g_pfnMissing", "", ".data", "", "_g_pfnRealProcs LABEL DWORD"]
+    a86 += [f"    DD _pfn_lazy_{i}" for i in range(n)]
+    a86 += ["", "_g_pfnMissing LABEL DWORD"]
+    a86 += [f"    DD {fallback86(i, e)}" for i, e in enumerate(entries)]
+    a86 += ["", ".code", "",
+            "; On the stack: the export's index, then the caller's return address and arguments, untouched. ecx and",
+            "; edx are kept (a register calling convention would pass arguments in them).",
+            "_pfn_lazy_common PROC",
+            "    push ecx",
+            "    push edx",
+            "    push DWORD PTR [esp + 8]",
+            "    call _pfn_resolve",
+            "    add esp, 4",
+            "    pop edx",
+            "    pop ecx",
+            "    add esp, 4",
+            "    jmp eax",
+            "_pfn_lazy_common ENDP", ""]
+    for kind, b in typed86:
+        value = "    mov eax, 80004001h" if kind == "hr" else "    xor eax, eax"
+        a86 += [f"_pfn_missing_{kind}_{b} PROC", value, f"    ret {b}" if b else "    ret", f"_pfn_missing_{kind}_{b} ENDP", ""]
+    for i in range(n):
+        a86 += [f"_pfn_lazy_{i} PROC", f"    push {i}", "    jmp _pfn_lazy_common", f"_pfn_lazy_{i} ENDP", ""]
+    for i, e in enumerate(entries):
+        if e["missing"] == "fail":
+            a86 += [f"_pfn_missing_fail_{i} PROC", f"    push {i}", "    call _pfn_missing_called", "    int 3", f"_pfn_missing_fail_{i} ENDP", ""]
     for i, e in thunks:
         a86 += [f'_{e["symbol"]} PROC', f"    jmp DWORD PTR [_g_pfnRealProcs + {i * 4}]", f'_{e["symbol"]} ENDP', ""]
     a86.append("END")
     write("thunks_x86.asm", "\n".join(a86) + "\n")
 
-    s64 = [comment("# "), "# The same jumps as thunks_x64.asm for a GNU toolchain (local checks only).", ".intel_syntax noprefix", ".text"]
+    # --- A GNU toolchain (local checks only): the same, in its own words ----------------------------
+    hash_what = ["# " + l[2:] for l in what]
+    s64 = [comment("# ")] + hash_what + [".intel_syntax noprefix", ".data", ".globl g_pfnRealProcs", "g_pfnRealProcs:"]
+    s64 += [f"    .quad pfn_lazy_{i}" for i in range(n)]
+    s64 += [".globl g_pfnMissing", "g_pfnMissing:"]
+    s64 += [f"    .quad {fallback64(i, e)}" for i, e in enumerate(entries)]
+    s64 += [".text", "pfn_lazy_common:",
+            "    sub rsp, 0x88",
+            "    mov QWORD PTR [rsp + 0x20], rcx",
+            "    mov QWORD PTR [rsp + 0x28], rdx",
+            "    mov QWORD PTR [rsp + 0x30], r8",
+            "    mov QWORD PTR [rsp + 0x38], r9",
+            "    movdqu XMMWORD PTR [rsp + 0x40], xmm0",
+            "    movdqu XMMWORD PTR [rsp + 0x50], xmm1",
+            "    movdqu XMMWORD PTR [rsp + 0x60], xmm2",
+            "    movdqu XMMWORD PTR [rsp + 0x70], xmm3",
+            "    mov ecx, r11d",
+            "    call pfn_resolve",
+            "    mov rcx, QWORD PTR [rsp + 0x20]",
+            "    mov rdx, QWORD PTR [rsp + 0x28]",
+            "    mov r8, QWORD PTR [rsp + 0x30]",
+            "    mov r9, QWORD PTR [rsp + 0x38]",
+            "    movdqu xmm0, XMMWORD PTR [rsp + 0x40]",
+            "    movdqu xmm1, XMMWORD PTR [rsp + 0x50]",
+            "    movdqu xmm2, XMMWORD PTR [rsp + 0x60]",
+            "    movdqu xmm3, XMMWORD PTR [rsp + 0x70]",
+            "    add rsp, 0x88",
+            "    jmp rax",
+            "pfn_missing_hr:", "    mov eax, 0x80004001", "    ret",
+            "pfn_missing_zero:", "    xor eax, eax", "    ret"]
+    for i in range(n):
+        s64 += [f"pfn_lazy_{i}:", f"    mov r11d, {i}", "    jmp pfn_lazy_common"]
+    for i, e in enumerate(entries):
+        if e["missing"] == "fail":
+            s64 += [f"pfn_missing_fail_{i}:", f"    mov ecx, {i}", "    jmp pfn_missing_called"]
     for i, e in thunks:
         s64 += [f'.globl {e["symbol"]}', f'{e["symbol"]}:', f"    jmp QWORD PTR [rip + g_pfnRealProcs + {i * 8}]"]
     write("thunks_x64.S", "\n".join(s64) + "\n")
 
-    s86 = [comment("# "), "# The same jumps as thunks_x86.asm for a GNU toolchain (local checks only).", ".intel_syntax noprefix", ".text"]
+    s86 = [comment("# ")] + hash_what + [".intel_syntax noprefix", ".data", ".globl _g_pfnRealProcs", "_g_pfnRealProcs:"]
+    s86 += [f"    .long _pfn_lazy_{i}" for i in range(n)]
+    s86 += [".globl _g_pfnMissing", "_g_pfnMissing:"]
+    s86 += [f"    .long {fallback86(i, e)}" for i, e in enumerate(entries)]
+    s86 += [".text", "_pfn_lazy_common:",
+            "    push ecx",
+            "    push edx",
+            "    push DWORD PTR [esp + 8]",
+            "    call _pfn_resolve",
+            "    add esp, 4",
+            "    pop edx",
+            "    pop ecx",
+            "    add esp, 4",
+            "    jmp eax"]
+    for kind, b in typed86:
+        value = "    mov eax, 0x80004001" if kind == "hr" else "    xor eax, eax"
+        s86 += [f"_pfn_missing_{kind}_{b}:", value, f"    ret {b}" if b else "    ret"]
+    for i in range(n):
+        s86 += [f"_pfn_lazy_{i}:", f"    push {i}", "    jmp _pfn_lazy_common"]
+    for i, e in enumerate(entries):
+        if e["missing"] == "fail":
+            s86 += [f"_pfn_missing_fail_{i}:", f"    push {i}", "    call _pfn_missing_called", "    int3"]
     for i, e in thunks:
         s86 += [f'.globl _{e["symbol"]}', f'_{e["symbol"]}:', f"    jmp DWORD PTR [_g_pfnRealProcs + {i * 4}]"]
     write("thunks_x86.S", "\n".join(s86) + "\n")
-    print(f"{n} exports in {len(groups)} groups, {len(thunks)} jumps")
+    print(f"{n} exports in {len(groups)} groups, {len(thunks)} jumps, {len(fallbacks)} fallbacks written in C++, "
+          f"{sum(1 for e in entries if e['missing'] != 'fail')} typed answers for a missing function")
 
 
 if __name__ == "__main__":

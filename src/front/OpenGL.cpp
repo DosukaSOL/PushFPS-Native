@@ -411,19 +411,27 @@ void hookGdi() {
 
 extern "C" {
 
+// A kept mod that calls back into this file while Windows is still loading it gets System32's own function
+// (PFN_PASS_ON_WHILE_LOADING): nothing of PushFPS Native's is set up from inside that load.
+#define PFN_PASS_ON_WHILE_LOADING(type, name, ...) \
+    if (pfn::proxy::loading()) return reinterpret_cast<type>(pfn::proxy::realProc(pfn::proxy::index::name))(__VA_ARGS__)
+
 BOOL WINAPI pfn_wglSwapBuffers(HDC dc) {
+    PFN_PASS_ON_WHILE_LOADING(BOOL(WINAPI*)(HDC), wglSwapBuffers, dc);
     if (pfn::gl::swap(dc)) return TRUE;
     pfn::gl::loadBase();
     return pfn::gl::g.SwapBuffers ? pfn::gl::g.SwapBuffers(dc) : FALSE;
 }
 
 BOOL WINAPI pfn_wglSwapLayerBuffers(HDC dc, UINT planes) {
+    PFN_PASS_ON_WHILE_LOADING(BOOL(WINAPI*)(HDC, UINT), wglSwapLayerBuffers, dc, planes);
     if ((planes & WGL_SWAP_MAIN_PLANE) && pfn::gl::swap(dc)) return TRUE;
     pfn::gl::loadBase();
     return pfn::gl::g.SwapLayerBuffers ? pfn::gl::g.SwapLayerBuffers(dc, planes) : FALSE;
 }
 
 BOOL WINAPI pfn_wglDeleteContext(HGLRC context) {
+    PFN_PASS_ON_WHILE_LOADING(BOOL(WINAPI*)(HGLRC), wglDeleteContext, context);
     using namespace pfn::gl;
     loadBase();
     std::unique_ptr<Front> gone;
@@ -441,6 +449,7 @@ BOOL WINAPI pfn_wglDeleteContext(HGLRC context) {
 }
 
 HGLRC WINAPI pfn_wglCreateContext(HDC dc) {
+    PFN_PASS_ON_WHILE_LOADING(HGLRC(WINAPI*)(HDC), wglCreateContext, dc);
     pfn::gl::loadBase();
     pfn::gl::hookGdi();
     return pfn::gl::g.CreateContext ? pfn::gl::g.CreateContext(dc) : nullptr;
@@ -448,6 +457,7 @@ HGLRC WINAPI pfn_wglCreateContext(HDC dc) {
 
 // The game's vsync choice (wglSwapIntervalEXT) is followed by PushFPS Native's own swapchain.
 PROC WINAPI pfn_wglGetProcAddress(LPCSTR name) {
+    PFN_PASS_ON_WHILE_LOADING(PROC(WINAPI*)(LPCSTR), wglGetProcAddress, name);
     using namespace pfn::gl;
     loadBase();
     PROC p = g.GetProcAddress ? g.GetProcAddress(name) : nullptr;

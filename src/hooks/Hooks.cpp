@@ -481,6 +481,11 @@ Internal::Internal() { ++g_internal; }
 Internal::~Internal() { --g_internal; }
 
 bool decide() {
+    // A kept mod calling back into this file while Windows is still loading it: passed on, decided at the
+    // game's own first call. The real library is found before the once-only part starts, so that part never
+    // waits on a load that could call back into it.
+    if (proxy::loading()) return false;
+    proxy::ensureLoaded();
     std::call_once(g_decideOnce, [] {
         Internal guard;
         g_allowed.store(allowed());
@@ -489,6 +494,8 @@ bool decide() {
 }
 
 void onFactory() {
+    if (proxy::loading()) return;
+    proxy::ensureLoaded();
     std::call_once(g_once, [] {
         Internal guard;            // the factory made while deciding goes nowhere
         startDxgi();
