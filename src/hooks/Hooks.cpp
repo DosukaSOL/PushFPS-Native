@@ -17,6 +17,8 @@
 #include <vector>
 
 #include "../core/AntiCheat.h"
+#include "../core/Eligibility.h"
+#include "../core/InstallIdentity.h"
 #include "../core/Session.h"
 #include "../core/SteamLookup.h"
 #include "../core/Log.h"
@@ -359,6 +361,26 @@ bool hookImpl(void* target, void* detour, void** original, const char* what) {
 }
 
 
+}  // namespace
+
+bool antiCheatLoaded(std::string& which) {
+    HMODULE mods[1024];
+    DWORD needed = 0;
+    if (K32EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &needed)) {
+        const DWORD n = std::min<DWORD>(needed / sizeof(HMODULE), DWORD(1024));
+        for (DWORD k = 0; k < n; ++k) {
+            wchar_t name[MAX_PATH] = {};
+            if (K32GetModuleBaseNameW(GetCurrentProcess(), mods[k], name, MAX_PATH)) {
+                const auto m = anticheat::fromName(paths::narrow(name));
+                if (m.found) { which = m.product; return true; }
+            }
+        }
+    }
+    return false;
+}
+
+namespace {
+
 // An anti-cheat beside the game (up to three folders up: many games keep the executable in a
 // subfolder such as Binaries\Win64) or loaded in the process.
 bool antiCheatPresent(std::string& which) {
@@ -381,19 +403,34 @@ bool antiCheatPresent(std::string& which) {
         if (s == std::wstring::npos || s < 3) break;
         folder = folder.substr(0, s);
     }
-    HMODULE mods[1024];
-    DWORD needed = 0;
-    if (K32EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &needed)) {
-        const DWORD n = std::min<DWORD>(needed / sizeof(HMODULE), DWORD(1024));
-        for (DWORD k = 0; k < n; ++k) {
-            wchar_t name[MAX_PATH] = {};
-            if (K32GetModuleBaseNameW(GetCurrentProcess(), mods[k], name, MAX_PATH)) {
-                const auto m = anticheat::fromName(paths::narrow(name));
-                if (m.found) { which = m.product; return true; }
-            }
-        }
+    return antiCheatLoaded(which);
+}
+
+std::wstring fileOfModule(HMODULE m) {
+    std::wstring buf(32768, L'\0');
+    buf.resize(GetModuleFileNameW(m, buf.data(), DWORD(buf.size())));
+    return buf;
+}
+
+// Whether this copy of the DLL is the one the app installed for this very program (InstallIdentity.h).
+// Anything that does not fit, and PushFPS Native does nothing: `record` is only filled when it does.
+bool installedHere(install::Manifest& record) {
+    identity::Running run;
+    run.library = paths::narrow(proxy::groupFile());
+    run.program = paths::narrow(paths::gameExeName());
+    run.folder = paths::narrow(paths::shownPath(paths::gameFolder()));
+    const std::wstring self = fileOfModule(proxy::self());
+    if (self.empty() || !paths::sha256File(self, run.dllSha256)) run.dllSha256.clear();
+    std::string note, text;
+    const bool haveNote = paths::readFile(paths::gameFolder() + L"\\pushfps-native-target.txt", note, 1024);
+    const bool haveRecord = paths::readFile(paths::gameFolder() + L"\\pushfps-native-install.ini", text, 8192);
+    const identity::Answer answer = identity::check(haveNote, note, haveRecord, text, run);
+    if (!answer.ok) {
+        PFN_LOG("off: %s. PushFPS Native only works in the program its app installed it for: open the app and use Repair, or install it again.", answer.why.c_str());
+        return false;
     }
-    return false;
+    record = answer.record;
+    return true;
 }
 
 // Whether PushFPS Native works in this program at all: the off switch, the program it was installed
@@ -417,32 +454,59 @@ bool allowed() {
         PFN_LOG("off: pushfps-native.off beside the game");
         return false;
     }
-    // The app writes the name of the game it installed for beside the DLL: other programs in the same
-    // folder (a launcher, a crash reporter) load the same file too, and get Windows' own behaviour.
-    std::string target;
-    if (paths::readFile(paths::gameFolder() + L"\\pushfps-native-target.txt", target, 1024)) {
-        while (!target.empty() && (target.back() == '\n' || target.back() == '\r' || target.back() == ' ')) target.pop_back();
-        if (!target.empty() && anticheat::lower(target) != anticheat::lower(paths::narrow(paths::gameExeName()))) {
-            PFN_LOG("off: installed for %s, not for this program", target.c_str());
-            return false;
-        }
-    }
+    // The app writes down, beside the DLL, which program in which folder it installed which file for. Other
+    // programs in the same folder (a launcher, a crash reporter) load the same file too and get Windows'
+    // own behaviour; so does a copy that somebody put there by hand, a game that was renamed, moved or
+    // copied, and a file that was replaced. Missing, unreadable or not fitting all mean: nothing.
+    install::Manifest record;
+    if (!installedHere(record)) return false;
     std::string which;
     if (antiCheatPresent(which)) {
         PFN_LOG("off: %s found. PushFPS Native does nothing in games with anti-cheat or online protection.", which.c_str());
         return false;
     }
-    // What Steam itself says about the game (its store categories, read from Steam's files here).
-    const steam::Lookup st = steam::lookUp(paths::gameExePath());
+    // What Steam itself says about the game (its store categories, read from Steam's files here), asked
+    // again at every start: a game can gain online play or an anti-cheat with an update. A record that
+    // cannot be read at this moment (Steam may be writing it) is tried twice more before it counts as
+    // unreadable, and an unreadable record is never taken for a good one.
+    steam::Lookup st = steam::lookUp(paths::gameExePath());
+    for (int again = 0; again < 2 && st.steamGame && !st.infoRead; ++again) {
+        Sleep(150);
+        st = steam::lookUp(paths::gameExePath());
+    }
     if (st.steamGame)
         PFN_LOG("Steam game %u: %s", st.appid, st.infoRead ? ("\"" + st.facts.name + "\", record read").c_str() : "no record of it found");
-    if (st.judgement.verdict == steam::Verdict::Blocked) {
-        PFN_LOG("off: %s. PushFPS Native does nothing in games with anti-cheat or online play only.", st.judgement.reason.c_str());
+    eligibility::Inputs in;
+    in.steamGame = st.steamGame;
+    in.appid = st.appid;
+    in.recordRead = st.infoRead;
+    in.facts = st.facts;
+    const eligibility::Verdict verdict = eligibility::classify(in);
+    eligibility::Words words;
+    words.playsOffline = record.playsOffline;
+    words.singlePlayer = record.singlePlayer;
+    PFN_LOG("this game: %s (%s)", eligibility::name(verdict.cls), verdict.reason.c_str());
+    if (verdict.cls == eligibility::Class::Blocked) {
+        PFN_LOG("off: %s. PushFPS Native does nothing in games with anti-cheat or online play only.", verdict.reason.c_str());
         return false;
     }
-    if (st.judgement.verdict == steam::Verdict::OfflineOnly) {
+    if (!eligibility::satisfied(verdict.cls, words)) {
+        if (verdict.cls == eligibility::Class::OfflineOnly)
+            PFN_LOG("off: %s, and the record of the installation does not hold your word that you play it offline. Open the PushFPS Native app, "
+                    "select this game, tick the box and install again.",
+                    verdict.reason.c_str());
+        else
+            PFN_LOG("off: %s. PushFPS Native stays off in a game nobody could check until you have said, in its app, that it is a single-player "
+                    "game without anti-cheat that you play offline.",
+                    verdict.reason.c_str());
+        return false;
+    }
+    if (verdict.cls == eligibility::Class::OfflineOnly) {
         session::onlineToo.store(true);
-        PFN_LOG("%s: the start-up notice says to play offline", st.judgement.reason.c_str());
+        PFN_LOG("on your word that you play it offline: the start-up notice says so every time");
+    } else if (verdict.cls == eligibility::Class::Unknown) {
+        session::unchecked.store(true);
+        PFN_LOG("on your word that it is a single-player game without anti-cheat: the start-up notice says so every time");
     }
     std::string text;
     paths::readFile(paths::settingsFile(paths::gameExeName()), text, 64 * 1024);

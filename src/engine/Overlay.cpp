@@ -124,13 +124,25 @@ void Overlay::pollInput(const Settings& s) {
 
 bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) {
     changed = false;
-    if (info.testMenu && !menuOpen_ && GetTickCount64() - startTick_ < 1000) { menuOpen_ = true; hooks::g_menuOpen.store(true); }
-    pollInput(settings);
+    // Shut off (an anti-cheat was loaded into the game): the menu closes and no key opens it again; one
+    // line says why, for a few seconds, and after that nothing of PushFPS Native's is drawn.
+    const bool off = session::shutOff.load();
+    if (off) {
+        if (menuOpen_) { menuOpen_ = false; hooks::g_menuOpen.store(false); }
+        if (!shutOffTold_) {
+            shutOffTold_ = true;
+            toast("PushFPS Native has switched itself off: an anti-cheat was loaded.", 10000);
+        }
+        if (GetTickCount64() >= toastUntil_) return false;
+    } else {
+        if (info.testMenu && !menuOpen_ && GetTickCount64() - startTick_ < 1000) { menuOpen_ = true; hooks::g_menuOpen.store(true); }
+        pollInput(settings);
+    }
     const unsigned long long now = GetTickCount64();
     // The quick key: the menu's modifiers with G switch frame generation off and back on.
     {
         const bool fg = isForeground(hwnd_);
-        const bool combo = fg && down('G') && down(VK_CONTROL) == settings.menuCtrl && down(VK_SHIFT) == settings.menuShift &&
+        const bool combo = !off && fg && down('G') && down(VK_CONTROL) == settings.menuCtrl && down(VK_SHIFT) == settings.menuShift &&
                            down(VK_MENU) == settings.menuAlt && (settings.menuCtrl || settings.menuShift || settings.menuAlt) && !ui_->capturingKey;
         if (combo && !toggleWasDown_) {
             if (settings.fgMultiplier > 1) { lastMultiplier_ = settings.fgMultiplier; settings.fgMultiplier = 1; }
@@ -146,7 +158,7 @@ bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) 
     // and M (marker), as the G above.
     {
         const bool fg = isForeground(hwnd_);
-        const bool mods = fg && down(VK_CONTROL) == settings.menuCtrl && down(VK_SHIFT) == settings.menuShift && down(VK_MENU) == settings.menuAlt &&
+        const bool mods = !off && fg && down(VK_CONTROL) == settings.menuCtrl && down(VK_SHIFT) == settings.menuShift && down(VK_MENU) == settings.menuAlt &&
                           (settings.menuCtrl || settings.menuShift || settings.menuAlt) && !ui_->capturingKey;
         const int keys[4] = {'R', 'S', 'C', 'M'};
         for (int k = 0; k < 4; ++k) {
@@ -160,7 +172,8 @@ bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) 
         }
     }
     const bool recIndicator = info.record.recording || info.record.comparing;
-    const bool notice = (settings.startupNotice || session::onlineToo.load()) && now - startTick_ < 9000;
+    // The start-up notice is always shown where the game runs on the player's own word.
+    const bool notice = !off && (settings.startupNotice || session::onlineToo.load() || session::unchecked.load()) && now - startTick_ < 9000;
     const bool toast = now < toastUntil_;
     if (!menuOpen_ && !settings.perfOverlay && !notice && !toast && !recIndicator) { lastTick_ = now; return false; }
     if (!rtv_) return false;

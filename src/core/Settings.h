@@ -67,6 +67,23 @@ struct Settings {
     // For this session only (never written to the file): the split view of the menu's picture tabs.
     bool compare = false;
 
+    // Everything PushFPS Native adds, off: the game's frames as they come. For a session that was shut
+    // off (an anti-cheat was loaded into the game); never written to the file.
+    void switchEverythingOff() {
+        enabled = false;
+        fgMultiplier = 1;
+        useDepth = false;
+        lowLatency = false;
+        hdr = false;
+        sharpen = 0.0f;
+        brightness = contrast = saturation = 1.0f;
+        fpsLimit = 0;
+        perfOverlay = false;
+        startupNotice = false;
+        replay = false;
+        compare = false;
+    }
+
     void clamp() {
         fgMultiplier = std::clamp(fgMultiplier, 1, 4);
         if (recordFolder.size() > 1024) recordFolder.clear();

@@ -31,19 +31,7 @@ bool isLink(const std::wstring& path) {
     return (fd.dwReserved0 & 0x20000000u) != 0;         // IsReparseTagNameSurrogate
 }
 
-// The true path of a folder: \\?\C:\... (or \\?\UNC\...), every link on the way followed.
-bool truePath(const std::wstring& folder, std::wstring& out) {
-    HANDLE h = CreateFileW(folder.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    std::wstring buf(32768, L'\0');
-    const DWORD n = GetFinalPathNameByHandleW(h, buf.data(), DWORD(buf.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    CloseHandle(h);
-    if (n == 0 || n >= buf.size()) return false;
-    buf.resize(n);
-    while (buf.size() > 7 && buf.back() == L'\\') buf.pop_back();
-    out = buf;
-    return true;
-}
+using paths::truePath;
 
 bool inside(const std::wstring& path, const std::wstring& folder) {
     const std::wstring p = lower(path) + L"\\", f = lower(folder) + L"\\";
@@ -145,27 +133,7 @@ std::wstring unsafeFile(const GameFolder& folder, const std::string& library) {
     return {};
 }
 
-bool hashFile(const std::wstring& path, std::string& sha256) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    LARGE_INTEGER size{};
-    bool ok = GetFileSizeEx(f, &size) && size.QuadPart >= 0 && size.QuadPart <= (LONGLONG(1) << 30);
-    Sha256 sha;
-    std::vector<unsigned char> block(256 * 1024);
-    LONGLONG total = 0;
-    while (ok) {
-        DWORD got = 0;
-        ok = ReadFile(f, block.data(), DWORD(block.size()), &got, nullptr) != 0;
-        if (!ok || got == 0) break;
-        sha.add(block.data(), got);
-        total += got;
-    }
-    const DWORD error = GetLastError();
-    CloseHandle(f);
-    if (!ok || total != size.QuadPart) { SetLastError(ok ? ERROR_READ_FAULT : error); return false; }
-    sha256 = sha.hex();
-    return true;
-}
+bool hashFile(const std::wstring& path, std::string& sha256) { return paths::sha256File(path, sha256); }
 
 // Windows refuses to open a file for writing while a program has it loaded: that refusal is the sign. (No
 // byte is written, and the game's own process is never touched or even looked at.)

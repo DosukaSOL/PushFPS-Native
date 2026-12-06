@@ -57,9 +57,16 @@ struct Fs {
     virtual bool read(const std::string& name, std::string& text) = 0;
 };
 
-// What the app wrote beside a game: which file is PushFPS Native's, for which program, and what it kept.
+// What the app wrote beside a game: which file is PushFPS Native's, for which program in which folder, how
+// the app classified the game (src/core/Eligibility.h) and the word the player gave for it, and what it
+// kept. The DLL does nothing in a program whose record does not fit it (src/core/InstallIdentity.h).
 struct Manifest {
     std::string library, target, version, architecture, dllSha256;
+    std::string folder;                 // the game's folder (its true path) when PushFPS Native was installed
+    unsigned steamAppId = 0;            // the game's Steam app, when it is one and that could be told
+    std::string gameClass = "unknown";  // verified, offline-only or unknown: as the app found it then
+    bool playsOffline = false;          // the player's word: "I play this game offline"
+    bool singlePlayer = false;          // the player's word: "a single-player game without anti-cheat, and I play it offline"
     bool keptMod = false;
     std::string keptModSha256;          // the kept mod's file as it was when PushFPS Native was installed
 };
@@ -70,8 +77,12 @@ enum class Existing { None, Other, Ours };
 struct Request {
     std::string library;                // dxgi.dll, d3d9.dll, d3d8.dll, opengl32.dll or vulkan-1.dll
     std::string target;                 // the game's program (file name)
+    std::string folder;                 // the game's folder (its true path)
     std::string version;                // PushFPS Native's version
     std::string architecture;           // x64 or x86
+    unsigned steamAppId = 0;
+    std::string gameClass = "unknown";  // verified, offline-only or unknown
+    bool playsOffline = false, singlePlayer = false;      // the player's word, as given in the app
     Existing existing = Existing::None; // as the app found it; Other only with the user's word to keep that mod
 };
 
@@ -150,27 +161,54 @@ inline bool isLibrary(const std::string& s) {
     return s == "dxgi.dll" || s == "d3d9.dll" || s == "d3d8.dll" || s == "opengl32.dll" || s == "vulkan-1.dll";
 }
 
+inline bool isClass(const std::string& s) { return s == "verified" || s == "offline-only" || s == "unknown"; }
+
+inline bool flag(const std::string& text, const char* key, bool& out) {
+    std::string v;
+    if (!valueOf(text, key, v) || (v != "0" && v != "1")) return false;
+    out = v == "1";
+    return true;
+}
+
+inline bool number(const std::string& s, unsigned& out) {
+    if (s.empty() || s.size() > 10) return false;
+    unsigned long long v = 0;
+    for (char c : s) {
+        if (c < '0' || c > '9') return false;
+        v = v * 10 + unsigned(c - '0');
+    }
+    if (v > 0xFFFFFFFFull) return false;
+    out = unsigned(v);
+    return true;
+}
+
 }  // namespace detail
 
 inline std::string writeManifest(const Manifest& m) {
     return "; PushFPS Native: what its app put beside this game. The app's Remove takes this file away again.\n"
-           "Schema=1\nLibrary=" + m.library + "\nTarget=" + m.target + "\nVersion=" + m.version + "\nArchitecture=" + m.architecture + "\nDllSha256=" +
-           m.dllSha256 + "\nKeptMod=" + (m.keptMod ? "1" : "0") + "\nKeptModSha256=" + m.keptModSha256 + "\n";
+           "; PushFPS Native does nothing in a game whose record does not fit: change nothing here by hand.\n"
+           "Schema=1\nLibrary=" + m.library + "\nTarget=" + m.target + "\nFolder=" + m.folder + "\nVersion=" + m.version + "\nArchitecture=" + m.architecture +
+           "\nDllSha256=" + m.dllSha256 + "\nSteamAppId=" + std::to_string(m.steamAppId) + "\nClass=" + m.gameClass + "\nPlaysOffline=" +
+           (m.playsOffline ? "1" : "0") + "\nSinglePlayer=" + (m.singlePlayer ? "1" : "0") + "\nKeptMod=" + (m.keptMod ? "1" : "0") + "\nKeptModSha256=" +
+           m.keptModSha256 + "\n";
 }
 
 // False for anything that is not a manifest this version understands (a damaged or foreign file).
 inline bool parseManifest(const std::string& text, Manifest& m) {
     using namespace detail;
-    std::string schema, kept;
+    std::string schema, app;
     m = Manifest{};
-    if (text.size() > 4096 || !valueOf(text, "Schema", schema) || schema != "1") return false;
+    if (text.size() > 8192 || !valueOf(text, "Schema", schema) || schema != "1") return false;
     if (!valueOf(text, "Library", m.library) || !isLibrary(m.library)) return false;
     if (!valueOf(text, "Target", m.target) || !plain(m.target, 260)) return false;
+    if (!valueOf(text, "Folder", m.folder) || !plain(m.folder, 2048)) return false;
     if (!valueOf(text, "Version", m.version) || !plain(m.version, 32)) return false;
     if (!valueOf(text, "Architecture", m.architecture) || (m.architecture != "x64" && m.architecture != "x86")) return false;
     if (!valueOf(text, "DllSha256", m.dllSha256) || !isSha(m.dllSha256)) return false;
-    if (!valueOf(text, "KeptMod", kept) || (kept != "0" && kept != "1")) return false;
-    m.keptMod = kept == "1";
+    if (!valueOf(text, "SteamAppId", app) || !number(app, m.steamAppId)) return false;
+    if (!valueOf(text, "Class", m.gameClass) || !isClass(m.gameClass)) return false;
+    if (!flag(text, "PlaysOffline", m.playsOffline) || !flag(text, "SinglePlayer", m.singlePlayer)) return false;
+    if (!flag(text, "KeptMod", m.keptMod)) return false;
     valueOf(text, "KeptModSha256", m.keptModSha256);
     if (m.keptMod ? !isSha(m.keptModSha256) : !m.keptModSha256.empty()) return false;
     return true;
@@ -336,7 +374,8 @@ inline Report install(Fs& fs, const Request& q) {
     Report r;
     const Names n(q.library);
     auto fail = [&](const char* at) { r.ok = false; r.failedAt = at; return r; };
-    if (!isLibrary(q.library) || !plain(q.target, 260) || !plain(q.version, 32) || (q.architecture != "x64" && q.architecture != "x86"))
+    if (!isLibrary(q.library) || !plain(q.target, 260) || !plain(q.folder, 2048) || !plain(q.version, 32) || (q.architecture != "x64" && q.architecture != "x86") ||
+        !isClass(q.gameClass))
         return fail("the request is not one PushFPS Native makes");
     if (fs.exists(kJournal)) return fail("an earlier change to this folder was interrupted: it has to be finished or undone first");
 
@@ -356,9 +395,14 @@ inline Report install(Fs& fs, const Request& q) {
     Manifest m;
     m.library = q.library;
     m.target = q.target;
+    m.folder = q.folder;
     m.version = q.version;
     m.architecture = q.architecture;
     m.dllSha256 = j.ourSha;
+    m.steamAppId = q.steamAppId;
+    m.gameClass = q.gameClass;
+    m.playsOffline = q.playsOffline;
+    m.singlePlayer = q.singlePlayer;
     if (q.existing == Existing::Other) {
         // Two mods are never kept: which of them the game should get is not PushFPS Native's to guess.
         if (fs.exists(n.chain)) return fail("a kept mod is already there under the .chain.dll name");

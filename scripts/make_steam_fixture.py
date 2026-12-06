@@ -3,12 +3,16 @@
 # Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 """A pretend Steam library for the Windows test of PushFPS Native's Steam check.
 
-    make_steam_fixture.py <library folder> <game.exe to copy> [v41|v42]
+    make_steam_fixture.py <library folder> <game.exe to copy> [v41|v42] [turned|broken|absent]
 
 Makes <library>\\steamapps\\common\\<game>\\ with a copy of the game for each case, its app manifest,
 and Steam's app info cache in <library>\\appcache (the library's parent is where PushFPS Native looks
 when the registry names no Steam folder). Written apart from the C++ reader on purpose: two writers
 of the same format that agree are a better check than one.
+
+The fourth word changes Steam's record only, as time does to a real one, and leaves the game folders alone:
+"turned" (the single-player game now lists Valve Anti-Cheat, and the online game lists multiplayer only: an
+update of the game changed them), "broken" (the cache is there and cannot be read) and "absent" (no cache).
 """
 import os
 import shutil
@@ -96,27 +100,47 @@ def write_v41(path, apps):
         f.write(struct.pack("<IIq", 0x07564429, 1, table_at) + body + table)
 
 
+TURNED = {"SinglePlayer": [2, 22, 8], "OnlineToo": [1, 36, 38]}
+
+
 def main():
     library, game_exe = sys.argv[1], sys.argv[2]
     version = sys.argv[3] if len(sys.argv) > 3 else "v42"
+    later = sys.argv[4] if len(sys.argv) > 4 else ""
+    if later not in ("", "turned", "broken", "absent"):
+        sys.exit("unknown fourth word: " + later)
     steamapps = os.path.join(library, "steamapps")
     apps = []
     for folder, (appid, name, cats, extra) in GAMES.items():
-        game_dir = os.path.join(steamapps, "common", folder)
-        os.makedirs(game_dir, exist_ok=True)
-        shutil.copy2(game_exe, os.path.join(game_dir, os.path.basename(game_exe)))
-        with open(os.path.join(steamapps, "appmanifest_%d.acf" % appid), "w", encoding="utf-8") as f:
-            f.write('"AppState"\n{\n\t"appid"\t\t"%d"\n\t"Universe"\t\t"1"\n\t"name"\t\t"%s"\n\t"installdir"\t\t"%s"\n}\n' % (appid, name, folder))
+        if not later:
+            game_dir = os.path.join(steamapps, "common", folder)
+            os.makedirs(game_dir, exist_ok=True)
+            shutil.copy2(game_exe, os.path.join(game_dir, os.path.basename(game_exe)))
+            with open(os.path.join(steamapps, "appmanifest_%d.acf" % appid), "w", encoding="utf-8") as f:
+                f.write('"AppState"\n{\n\t"appid"\t\t"%d"\n\t"Universe"\t\t"1"\n\t"name"\t\t"%s"\n\t"installdir"\t\t"%s"\n}\n' % (appid, name, folder))
+        if later == "turned":
+            cats = TURNED.get(folder, cats)
         apps.append((appid, record(appid, name, cats, extra)))
     appcache = os.path.join(library, "appcache")
     if os.path.isdir(appcache):
         shutil.rmtree(appcache)
+    if later == "absent":
+        print("pretend Steam library in %s: its app info cache is gone" % library)
+        return
     if version == "v42":
         write_v42(os.path.join(appcache, "appinfo"), apps)
     else:
         os.makedirs(appcache, exist_ok=True)
         write_v41(os.path.join(appcache, "appinfo.vdf"), apps)
-    print("pretend Steam library (%s) in %s" % (version, library))
+    if later == "broken":
+        # Every file of the cache is there, of its own length, and holds noise.
+        for root, _, files in os.walk(appcache):
+            for name in files:
+                path = os.path.join(root, name)
+                size = os.path.getsize(path)
+                with open(path, "wb") as f:
+                    f.write(bytes((i * 37 + 11) & 0xFF for i in range(size)))
+    print("pretend Steam library (%s%s) in %s" % (version, " " + later if later else "", library))
 
 
 if __name__ == "__main__":

@@ -43,7 +43,9 @@ early 2000s to today.
 > what anti-cheat software is built to find, and it cannot tell a frame rate tool from a cheat: using
 > PushFPS Native in a game with anti-cheat, or in any online game, can get your account banned, and
 > some bans are permanent. PushFPS Native refuses to install where it finds an anti-cheat and switches
-> itself off in such games, but it cannot know every game. **When in doubt, leave it out.**
+> itself off in such games, but it cannot know every game, and it cannot keep a game offline for you.
+> Switched off, its file is still loaded by the game: **before you play a game online, remove PushFPS
+> Native from it. When in doubt, leave it out.**
 
 ## What it does
 
@@ -123,7 +125,13 @@ maker is needed or included; the frame generation and the HDR conversion are Pus
 4. Start the game. A short notice says PushFPS Native is on; **Ctrl+Shift+N** opens its menu.
 
 The app looks at a game before it installs anything: if it finds an anti-cheat (Easy Anti-Cheat,
-BattlEye, Vanguard and others) or knows the game as an online one, it refuses.
+BattlEye, Vanguard and others) or knows the game as an online one, it refuses, and nothing in the app
+lifts that.
+
+A game **nobody could check** (one that is not on Steam, such as an Epic or GOG game, or a Steam game
+whose record cannot be read on your PC) is not taken for safe: the app installs only after you have ticked
+*This is a single-player game without anti-cheat, and I play it offline*. That is your word, and your
+account. If you are not sure, leave it out.
 
 ### Steam games
 
@@ -135,13 +143,19 @@ PC (the store categories Steam keeps in `appcache`; nothing is downloaded or sen
 - **Multiplayer without a single-player mode, or an MMO**: refused.
 - **Single-player with online play as well** (a souls-like with online invasions, for example): the app
   asks you to confirm that you play offline, and the game shows a reminder every time it starts. Online,
-  the game's own servers can ban a changed game.
+  the game's own servers can ban a changed game, and PushFPS Native cannot keep the game offline for you.
 - **Single-player only**: installed as usual.
+- **Steam's record missing or unreadable**: the game counts as one nobody could check (above).
 
-The DLL checks the same record again each time the game starts, so a game that gains VAC in an update,
-or a copy of the DLL put there by hand, is caught too. Steam itself does not ban for single-player mods: VAC
-acts only on VAC-secured servers. If another mod's file of the same name is already there (ReShade, for
-example), you can keep it: PushFPS Native then loads it after itself.
+PushFPS Native asks again every time the game starts: it reads the same record, looks for an anti-cheat
+beside the game and in it, and checks that it is the very file the app installed for that very program.
+A game that gains VAC or online play in an update is caught at its next start; a copy of the DLL put
+there by hand, a game that was renamed, moved or copied, and a file that was changed all get nothing. An
+anti-cheat that is loaded while the game runs switches PushFPS Native off for the rest of that session.
+The whole of it is in [docs/ELIGIBILITY.md](docs/ELIGIBILITY.md).
+
+If another mod's file of the same name is already there (ReShade, for example), you can keep it: PushFPS
+Native then loads it after itself.
 
 ## In the game
 

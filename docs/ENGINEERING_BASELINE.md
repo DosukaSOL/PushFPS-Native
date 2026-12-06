@@ -92,8 +92,21 @@ reads. Its keys are never renamed or removed, only added to: `schema`, `code`, `
 x64 or x86 program, 5 the folder needs administrator rights, 6 another mod's file is there, 7 a program of
 the other architecture beside it loads the same library, 8 online play too (needs `--offline`).
 
-Files beside a game: PushFPS Native's DLL under one of `dxgi.dll`, `d3d9.dll`, `d3d8.dll`,
-`opengl32.dll`, `vulkan-1.dll`; `pushfps-native-target.txt`; a kept mod as `<name>.chain.dll`.
+Since the baseline (all added; nothing above changed its name or its meaning): `revision` (2), `record`
+(`none`, `ok`, `missing`, `stale`), `target`, `interrupted`, `needsRepair`, `folderProblem`, `plan` (what
+Install would change, in words), `class` (`verified`, `offline-only`, `unknown`, `blocked`), `classReason`,
+`needs` (`""`, `offline`, `single-player`), `playsOffline`, `singlePlayer`, `store`. New exit codes: 9 the game
+is running, 10 a folder PushFPS Native does not write to, 11 an interrupted change could not be finished or
+undone yet, 12 another copy of the app is at work in that folder, 13 a game nobody could check (needs
+`--confirm-single-player`). New commands: `--repair <game.exe>`; new option: `--confirm-single-player`.
+What changes for a program that drives the app: `--check` now answers 13 (it answered 0) for a game that
+is not Steam's or whose Steam record cannot be read, and `--install` refuses such a game without the new
+option; 10 for a program that is not there or in a refused place. A program that treats every code but 0
+as "not fit" stays right. `docs/ELIGIBILITY.md` says what the classes are.
+
+Files beside a game at the baseline: PushFPS Native's DLL under one of `dxgi.dll`, `d3d9.dll`, `d3d8.dll`,
+`opengl32.dll`, `vulkan-1.dll`; `pushfps-native-target.txt`; a kept mod as `<name>.chain.dll`. Since:
+`pushfps-native-install.ini` as well (`docs/SECURITY_AND_INSTALL_RECOVERY.md`).
 Per-user data: `%LOCALAPPDATA%\PushFPS Native` (`app.ini`, `games\<exe>.ini`, `logs\<exe>.log`, `replay\`,
 `update.ini`).
 

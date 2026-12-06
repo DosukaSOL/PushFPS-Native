@@ -5,6 +5,10 @@
 #include <windows.h>
 #include <shlobj.h>
 
+#include <vector>
+
+#include "Sha256.h"
+
 namespace pfn::paths {
 
 std::string narrow(const std::wstring& w) {
@@ -92,6 +96,52 @@ bool writeFileAtomically(const std::wstring& path, const std::string& data) {
     CloseHandle(f);
     if (!ok) { DeleteFileW(tmp.c_str()); return false; }
     return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+bool sha256File(const std::wstring& path, std::string& sha256) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{};
+    bool ok = GetFileSizeEx(f, &size) && size.QuadPart >= 0 && size.QuadPart <= (LONGLONG(1) << 30);
+    Sha256 sha;
+    std::vector<unsigned char> block(256 * 1024);
+    LONGLONG total = 0;
+    while (ok) {
+        DWORD got = 0;
+        ok = ReadFile(f, block.data(), DWORD(block.size()), &got, nullptr) != 0;
+        if (!ok || got == 0) break;
+        sha.add(block.data(), got);
+        total += got;
+    }
+    const DWORD error = GetLastError();
+    CloseHandle(f);
+    if (!ok || total != size.QuadPart) {
+        SetLastError(ok ? ERROR_READ_FAULT : error);
+        return false;
+    }
+    sha256 = sha.hex();
+    return true;
+}
+
+bool truePath(const std::wstring& folder, std::wstring& out) {
+    HANDLE h = CreateFileW(folder.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    std::wstring buf(32768, L'\0');
+    const DWORD n = GetFinalPathNameByHandleW(h, buf.data(), DWORD(buf.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(h);
+    if (n == 0 || n >= buf.size()) return false;
+    buf.resize(n);
+    while (buf.size() > 7 && buf.back() == L'\\') buf.pop_back();
+    out = buf;
+    return true;
+}
+
+std::wstring shownPath(const std::wstring& folder) {
+    std::wstring path;
+    if (!truePath(folder, path)) return {};
+    if (path.compare(0, 8, L"\\\\?\\UNC\\") == 0) return {};
+    if (path.compare(0, 4, L"\\\\?\\") != 0 || path.size() < 7 || path[5] != L':') return {};
+    return path.substr(4);
 }
 
 }  // namespace pfn::paths

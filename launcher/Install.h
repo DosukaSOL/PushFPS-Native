@@ -51,6 +51,15 @@ struct Scan {
     std::string steamName;
     bool onlineToo = false;          // Steam lists online play as well as single-player: install only to play offline
     std::string onlineReason;
+    // Whether PushFPS Native may work in this game at all (src/core/Eligibility.h): verified, offline-only
+    // (needs the player's word that they play it offline), unknown (nobody could check it: needs the
+    // player's word that it is a single-player game without anti-cheat) or blocked. And the word already
+    // given for it, from the app's record when PushFPS Native is installed.
+    std::string gameClass = "unknown";
+    std::string classReason;
+    bool playsOffline = false, singlePlayer = false;
+    std::string needs() const;       // the word still missing: "", "offline" or "single-player"
+    std::string store;               // where the game is from, when its folder shows it: steam, epic, gog; else empty
     std::string apiSummary() const;  // for people: "Direct3D 12", "probably Vulkan or OpenGL", ...
     bool likelySupported() const;
 };
@@ -63,13 +72,16 @@ Scan scan(const std::wstring& exe, const std::string& as = {});
 
 // Running: the game (or another program) has the file loaded. UnsafeFolder: a place PushFPS Native does not
 // write to. Interrupted: an earlier change to the folder could not be finished or undone yet. Busy: another
-// copy of the app is changing this folder right now.
-enum class Result { Ok, Blocked, NotX64, AccessDenied, OtherMod, Failed, Folder32, OfflineOnly, Running, UnsafeFolder, Interrupted, Busy };
+// copy of the app is changing this folder right now. NeedsWord: nobody could check the game, and the player
+// has not said that it is a single-player game without anti-cheat.
+enum class Result { Ok, Blocked, NotX64, AccessDenied, OtherMod, Failed, Folder32, OfflineOnly, Running, UnsafeFolder, Interrupted, Busy, NeedsWord };
 // `dll64` and `dll86` are the DLLs that ship with the app (pushfps-native-dxgi.dll, the 64-bit one,
 // and pushfps-native-x86.dll); NotX64 now means neither a 64-bit nor a 32-bit x86 program (ARM).
 // `playsOffline`: the player has said they will play this game offline (needed when Steam lists
-// online play for it as well as single-player).
-Result install(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, bool keepOther, bool playsOffline,
+// online play for it as well as single-player). `singlePlayer`: the player has said that this is a
+// single-player game without anti-cheat that they play offline (needed for a game nobody could check).
+// A word given at an earlier install is kept.
+Result install(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, bool keepOther, bool playsOffline, bool singlePlayer,
                const std::string& as, std::wstring& message);
 Result remove(const std::wstring& exe, std::wstring& message);
 // Finishes or undoes a change to the game's folder that was interrupted, deletes temporary files of

@@ -81,9 +81,10 @@
     </div>
     <ul class="checks">
       <li>The app refuses to install where it finds an anti-cheat: Easy Anti-Cheat, BattlEye, Vanguard and more.</li>
-      <li>PushFPS Native switches itself off in a game when one is loaded or lies beside it, and stays out of games it knows are online.</li>
-      <li>Steam games: it reads Steam's own record of the game on your PC and refuses where Steam lists Valve Anti-Cheat or multiplayer only. A single-player game with online play asks you to play offline.</li>
-      <li>It cannot know every game. You decide where it goes, and you can take it out again with one click.</li>
+      <li>PushFPS Native switches itself off in a game when one is loaded or lies beside it, also when that happens while you play, and stays out of games it knows are online.</li>
+      <li>Steam games: it reads Steam's own record of the game on your PC, every time the game starts, and refuses where Steam lists Valve Anti-Cheat or multiplayer only. A single-player game with online play asks for your word that you play offline.</li>
+      <li>A game nobody could check (not on Steam, or its Steam record cannot be read) stays off until you say it is a single-player game without anti-cheat.</li>
+      <li>It cannot know every game, and it cannot keep a game offline for you. Switched off, its file is still loaded by the game: before you play a game online, remove it. One click takes it out.</li>
     </ul>
   </div>
 </section>
@@ -214,7 +215,11 @@
     </details>
     <details>
       <summary>Is it safe in Steam games?</summary>
-      <p>In single-player Steam games, yes: Steam does not ban for single-player mods, and Valve Anti-Cheat acts only on VAC-secured servers. To keep it that way, PushFPS Native reads Steam's record of each game from Steam's files on your PC. It refuses games Steam lists with Valve Anti-Cheat, MMOs and multiplayer-only games, and it asks you to play offline where a single-player game has online play too. Nothing is downloaded or sent.</p>
+      <p>No tool that runs inside a game can promise that. What PushFPS Native does: it reads Steam's record of each game from Steam's files on your PC, every time the game starts. It refuses games Steam lists with Valve Anti-Cheat, MMOs and multiplayer-only games, and nothing in the app lifts that. Where a single-player game has online play too, it works only on your word that you play it offline. Valve Anti-Cheat acts on VAC-secured servers, and a game's own servers can ban a changed game: play single-player, offline, and remove PushFPS Native from a game before you take it online. Nothing is downloaded or sent.</p>
+    </details>
+    <details>
+      <summary>What about games that are not on Steam?</summary>
+      <p>Nobody can check those for PushFPS Native: Epic's and GOG's records say nothing about anti-cheat or online play. So it stays off in such a game until you have ticked, in the app, that it is a single-player game without anti-cheat that you play offline. It still looks for the anti-cheats it knows by name, and refuses where it finds one. Your word, your account: if you are not sure, leave it out.</p>
     </details>
     <details>
       <summary>Which games work?</summary>

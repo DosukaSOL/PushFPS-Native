@@ -6,6 +6,7 @@
 
 #include "../core/Log.h"
 #include "../core/Paths.h"
+#include "../core/Session.h"
 
 namespace pfn {
 
@@ -22,10 +23,16 @@ Store::Store() {
 
 Settings Store::settings() {
     std::lock_guard<std::mutex> lock(mutex_);
-    return s_;
+    if (!session::shutOff.load(std::memory_order_relaxed)) return s_;
+    // Shut off for the rest of this session: the game's frames as they come, nothing added, nothing kept.
+    // (The file keeps what the player chose; this copy is never written back.)
+    Settings off = s_;
+    off.switchEverythingOff();
+    return off;
 }
 
 void Store::set(const Settings& in) {
+    if (session::shutOff.load(std::memory_order_relaxed)) return;       // nothing is changed, or written, once shut off
     Settings s = in;
     s.clamp();
     std::lock_guard<std::mutex> lock(mutex_);

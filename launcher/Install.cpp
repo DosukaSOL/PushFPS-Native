@@ -9,6 +9,8 @@
 #include <cstring>
 
 #include "../src/core/AntiCheat.h"
+#include "../src/core/Eligibility.h"
+#include "../src/core/InstallIdentity.h"
 #include "../src/core/InstallTransaction.h"
 #include "../src/core/Paths.h"
 #include "../src/core/SteamLookup.h"
@@ -197,6 +199,46 @@ std::wstring afterFailure(const install::Report& r) {
                       : L"The game's folder could not be put back completely: use Repair (nothing of another mod's was deleted).";
 }
 
+eligibility::Class classOf(const std::string& name) {
+    return name == "verified" ? eligibility::Class::Verified : name == "offline-only" ? eligibility::Class::OfflineOnly
+           : name == "unknown" ? eligibility::Class::Unknown : eligibility::Class::Blocked;
+}
+
+// Where a game is from, when its own folder (or one of the three above it) shows it. Epic's and GOG's
+// records say nothing about anti-cheat or online play, so such a game is one nobody could check.
+std::string storeOf(const std::wstring& folder) {
+    std::wstring dir = folder;
+    for (int up = 0; up < 4 && !dir.empty(); ++up) {
+        if (GetFileAttributesW((dir + L"\\.egstore").c_str()) != INVALID_FILE_ATTRIBUTES) return "epic";
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileExW((dir + L"\\goggame-*.info").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+        if (h != INVALID_HANDLE_VALUE) { FindClose(h); return "gog"; }
+        const size_t cut = dir.find_last_of(L"\\/");
+        if (cut == std::wstring::npos || cut < 3) break;
+        dir = dir.substr(0, cut);
+    }
+    return {};
+}
+
+// What an installation writes down about the game and the player's word, from what the app found.
+void describe(const Scan& s, const GameFolder& folder, bool playsOffline, bool singlePlayer, install::Request& q) {
+    q.target = paths::narrow(folder.exeName);
+    q.folder = paths::narrow(folder.shown);
+    q.architecture = s.x86 ? "x86" : "x64";
+    q.steamAppId = s.steamAppId;
+    q.gameClass = s.gameClass == "blocked" ? "unknown" : s.gameClass;
+    q.playsOffline = playsOffline || s.playsOffline;
+    q.singlePlayer = singlePlayer || s.singlePlayer;
+}
+
+std::wstring wordStillNeeded(const Scan& s) {
+    const std::string needs = s.needs();
+    if (needs == "offline") return L" It stays off in this game until you have said that you play it offline: tick the box and press Install.";
+    if (needs == "single-player")
+        return L" It stays off in this game until you have said that it is a single-player game without anti-cheat: tick the box and press Install.";
+    return {};
+}
+
 bool newer(const std::string& a, const std::string& b) {     // a is a later version than b
     int x[3] = {}, y[3] = {};
     if (std::sscanf(a.c_str(), "%d.%d.%d", &x[0], &x[1], &x[2]) != 3 || std::sscanf(b.c_str(), "%d.%d.%d", &y[0], &y[1], &y[2]) != 3) return false;
@@ -303,13 +345,24 @@ Scan scan(const std::wstring& exe, const std::string& as) {
     s.steamAppId = st.appid;
     s.steamInfoRead = st.infoRead;
     s.steamName = st.facts.name;
-    if (s.antiCheat.empty() && st.judgement.verdict == steam::Verdict::Blocked) {
-        s.antiCheat = st.judgement.reason;
+    // The same rule the DLL applies at every start of the game (src/core/Eligibility.h).
+    eligibility::Inputs in;
+    in.antiCheat = s.antiCheat;
+    in.steamGame = st.steamGame;
+    in.appid = st.appid;
+    in.recordRead = st.infoRead;
+    in.facts = st.facts;
+    const eligibility::Verdict verdict = eligibility::classify(in);
+    s.gameClass = eligibility::name(verdict.cls);
+    s.classReason = verdict.reason;
+    s.store = st.steamGame ? "steam" : storeOf(folder);
+    if (s.antiCheat.empty() && verdict.cls == eligibility::Class::Blocked) {
+        s.antiCheat = verdict.reason;
         s.antiCheatWhere = L"Steam's record of the game";
     }
-    if (st.judgement.verdict == steam::Verdict::OfflineOnly) {
+    if (verdict.cls == eligibility::Class::OfflineOnly) {
         s.onlineToo = true;
-        s.onlineReason = st.judgement.reason;
+        s.onlineReason = verdict.reason;
     }
     // What is beside the game now, against the app's own record of what it installed.
     install::Manifest record;
@@ -338,6 +391,16 @@ Scan scan(const std::wstring& exe, const std::string& as) {
     if (!oursLibrary.empty()) {
         s.oursTarget = haveRecord ? record.target : note;
         while (!s.oursTarget.empty() && (s.oursTarget.back() == '\n' || s.oursTarget.back() == '\r' || s.oursTarget.back() == ' ')) s.oursTarget.pop_back();
+        // The word given for this game. A version before 1.2 wrote none down, and installed a game with
+        // online play only on the player's word to play it offline: that word is kept.
+        if (haveRecord) {
+            s.playsOffline = record.playsOffline;
+            s.singlePlayer = record.singlePlayer;
+        } else if (s.onlineToo && !exists(noteFile(folder, install::kManifest))) {
+            s.playsOffline = true;
+        }
+        // The record is of this folder, too: a game that was moved or copied has to be looked at again.
+        if (s.record == Scan::Record::Ok && !identity::detail::sameName(record.folder, paths::narrow(paths::shownPath(folder)))) s.record = Scan::Record::Stale;
     }
     s.chain = exists(folder + L"\\" + base(s.installAs) + L".chain.dll");
     // Whether PushFPS Native writes into this folder at all.
@@ -368,6 +431,14 @@ Scan scan(const std::wstring& exe, const std::string& as) {
     return s;
 }
 
+std::string Scan::needs() const {
+    eligibility::Words words;
+    words.playsOffline = playsOffline;
+    words.singlePlayer = singlePlayer;
+    const eligibility::Class cls = classOf(gameClass);
+    return eligibility::satisfied(cls, words) ? "" : eligibility::needs(cls);
+}
+
 std::vector<std::string> Scan::plan(bool keepOther) const {
     std::vector<std::string> p;
     // Nothing is planned where nothing would be installed.
@@ -387,7 +458,7 @@ std::vector<std::string> Scan::plan(bool keepOther) const {
     return p;
 }
 
-Result install(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, bool keepOther, bool playsOffline,
+Result install(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, bool keepOther, bool playsOffline, bool singlePlayer,
                const std::string& as, std::wstring& message) {
     // The folder first: whether PushFPS Native writes there at all, alone, with nothing half-done in it.
     GameFolder folder;
@@ -410,11 +481,6 @@ Result install(const std::wstring& exe, const std::wstring& dll64, const std::ws
                             L"). PushFPS Native is only for single-player games without anti-cheat.";
         return Result::Blocked;
     }
-    if (s.onlineToo && !playsOffline) {
-        message = L"Not installed yet: " + paths::widen(s.onlineReason) +
-                  L". Install it only if you play this game offline: online servers can ban a changed game.";
-        return Result::OfflineOnly;
-    }
     if (s.readable && !s.x64 && !s.x86) { message = L"Not installed: this program is not for an x64 or x86 processor."; return Result::NotX64; }
     const std::wstring name = paths::widen(s.installAs);
     const std::wstring kept = base(s.installAs) + L".chain.dll";
@@ -426,6 +492,21 @@ Result install(const std::wstring& exe, const std::wstring& dll64, const std::ws
     if (!s.oursElsewhere.empty()) {
         message = L"PushFPS Native is already beside this game as " + s.oursElsewhere + L": remove it first.";
         return Result::Failed;
+    }
+    // The player's word, where the game needs one: given now, or at an earlier install of this game.
+    eligibility::Words words;
+    words.playsOffline = playsOffline || s.playsOffline;
+    words.singlePlayer = singlePlayer || s.singlePlayer;
+    if (!eligibility::satisfied(classOf(s.gameClass), words)) {
+        if (s.onlineToo) {
+            message = L"Not installed yet: " + paths::widen(s.onlineReason) +
+                      L". Install it only if you play this game offline: online servers can ban a changed game.";
+            return Result::OfflineOnly;
+        }
+        message = L"Not installed yet: " + paths::widen(s.classReason) +
+                  L". PushFPS Native only goes into single-player games without anti-cheat, and what nobody could check is not taken for one. "
+                  L"If this is a single-player game without anti-cheat and you play it offline, say so (the box in the app, or --confirm-single-player).";
+        return Result::NeedsWord;
     }
     install::Request q;
     q.library = s.installAs;
@@ -449,10 +530,9 @@ Result install(const std::wstring& exe, const std::wstring& dll64, const std::ws
         message = L"The game seems to be running (a program has " + name + L" loaded): close it and try again. Nothing was changed.";
         return Result::Running;
     }
-    q.target = paths::narrow(folder.exeName);
+    describe(s, folder, playsOffline, singlePlayer, q);
     q.version = versionOf(ourDll, nullptr);
     if (q.version.empty()) q.version = "unknown";
-    q.architecture = s.x86 ? "x86" : "x64";
     FolderFs fs(folder, ourDll);
     const install::Report r = install::install(fs, q);
     if (!r.ok) {
@@ -534,7 +614,7 @@ Result repair(const std::wstring& exe, const std::wstring& dll64, const std::wst
         return Result::Ok;
     }
     if (s.record == Scan::Record::Ok) {
-        message = did + L"PushFPS Native's " + paths::widen(library) + L" and its notes beside this game are as the app wrote them.";
+        message = did + L"PushFPS Native's " + paths::widen(library) + L" and its notes beside this game are as the app wrote them." + wordStillNeeded(s);
         return Result::Ok;
     }
     // Its file is there without a record that fits (a version before 1.2 installed it, or a note was deleted
@@ -557,10 +637,9 @@ Result repair(const std::wstring& exe, const std::wstring& dll64, const std::wst
     }
     install::Request q;
     q.library = library;
-    q.target = paths::narrow(folder.exeName);
+    describe(s, folder, false, false, q);
     q.version = versionOf(ourDll, nullptr);
     if (q.version.empty()) q.version = "unknown";
-    q.architecture = s.x86 ? "x86" : "x64";
     q.existing = install::Existing::Ours;
     FolderFs fs(folder, ourDll);
     const install::Report r = install::install(fs, q);
@@ -568,7 +647,7 @@ Result repair(const std::wstring& exe, const std::wstring& dll64, const std::wst
         message = did + L"Not repaired: " + paths::widen(r.failedAt) + L". " + afterFailure(r);
         return failure(r, fs);
     }
-    message = did + L"Repaired: PushFPS Native's " + name + L" and its notes beside this game are the app's own again." + leftoverNote(r);
+    message = did + L"Repaired: PushFPS Native's " + name + L" and its notes beside this game are the app's own again." + wordStillNeeded(s) + leftoverNote(r);
     return Result::Ok;
 }
 
@@ -605,11 +684,13 @@ bool refresh(const std::wstring& exe, const std::wstring& dll64, const std::wstr
     if (inUse(folder.path + L"\\" + paths::widen(library))) return false;       // the game is running: at the app's next start
     install::Request q;
     q.library = library;
-    // Still for the program it was installed for.
-    q.target = s.oursTarget.empty() ? paths::narrow(folder.exeName) : s.oursTarget;
+    describe(s, folder, false, false, q);
+    // Still for the program it was installed for, with the word that was given for it then. (A game nobody
+    // could check, installed by a version that did not ask, gets the new file too: it does nothing there
+    // until the player has given their word in the app.)
+    if (!s.oursTarget.empty()) q.target = s.oursTarget;
     q.version = versionOf(source, nullptr);
     if (q.version.empty()) q.version = version;
-    q.architecture = s.x86 ? "x86" : "x64";
     q.existing = install::Existing::Ours;
     FolderFs fs(folder, source);
     return install::install(fs, q).ok;

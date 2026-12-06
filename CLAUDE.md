@@ -60,14 +60,29 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
 | The menu and readout (Dear ImGui into their own texture) | `src/engine/Overlay.cpp`, `Ui.cpp`, `Input.cpp`; settings `src/core/Settings.h` (INI, pure), `src/engine/Store.cpp` |
 | The app | `launcher/Main.cpp` (window and command line), `launcher/Install.cpp` (scan, install, remove, repair, refresh) |
 | A change to a game's folder is a transaction | the steps `src/core/InstallTransaction.h` (pure, over an abstract `Fs`: `install`, `remove`, `recover`, `tidy`, the record `pushfps-native-install.ini` and the journal; `tests/unit/InstallTests.cpp` breaks every operation), on a real folder `launcher/InstallFs.cpp` (true path, refused places, the lock per folder, `inUse`, SHA-256 `src/core/Sha256.h`; test faults `PUSHFPS_NATIVE_TEST_INSTALL_FAIL` / `_DIE`, only with `PUSHFPS_NATIVE_TEST_DIR`); what it does and how to get out by hand: `docs/SECURITY_AND_INSTALL_RECOVERY.md` |
+| Where it works at all: the four classes, the installation's identity, the player's word | `src/core/Eligibility.h`, `src/core/InstallIdentity.h`, `src/core/TrustedGames.h` (pure, `tests/unit/EligibilityTests.cpp`); `Hooks.cpp` `allowed()`; the app's `scan()` and `install()`; `docs/ELIGIBILITY.md`; the build's steps "PushFPS Native does nothing where it should not" and "Steam's record of a game" (the fixture's later states: `turned`, `broken`, `absent`) |
 | Steam's record of a game (VAC, MMO, multiplayer only refused; online play too = the player's word to play offline, `--offline`, exit 8) | rules and readers `src/core/SteamInfo.h` (pure: app manifest, `appinfo.vdf` v39-41 and the v42 shards of November 2026, `judge`), files `src/core/SteamLookup.cpp` (registry, manifests, the shard `appinfo_XX.vdf`), used in `Hooks.cpp` `start()` and `Install.cpp` `scan()`; reminder `src/core/Session.h` `onlineToo`; tests `tests/unit/SteamInfoTests.cpp` (g++ too, ASan/UBSan) and the CI step with `scripts/make_steam_fixture.py` (a second writer of the formats). Category 8 = VAC; the v42 layout is SteamDB's description (ValveResourceFormat/SteamAppInfo, MIT): re-check it when Steam changes the magic |
 | Tests | `tests/unit` (pure, also g++), `tests/games` (test games for D3D8, 9, 10, 11 (`--depth`), 12, OpenGL and Vulkan, `OtherMod` as another mod's dxgi), `tests/integration/CheckFrames.cpp` (GPU frames vs reference and vs truth, `--depth`); test mode in `src/engine/TestDump.cpp` (only with `PUSHFPS_NATIVE_TEST_DIR`) |
 | Brand | `scripts/brand/make_logo.py` (icon: PushFPS chevrons in corner marks; wordmark: PushFPS logo with "Native"), `make_og.py` |
 
 ## Safety rules in the code
 
-- The app writes `pushfps-native-target.txt` (the game's program name) beside the DLL; the DLL stays
-  out of every other program in that folder (launchers, crash reporters load the same library).
+- **What could not be checked is not taken for safe, and what does not fit does nothing**
+  (`docs/ELIGIBILITY.md`). The DLL works only where its app installed it: the note
+  `pushfps-native-target.txt` and the record `pushfps-native-install.ini` must be there, readable and fit
+  the library name, the program, the folder and the DLL's own SHA-256 (`src/core/InstallIdentity.h`,
+  `Hooks.cpp` `installedHere()`); a copy put there by hand, another program in the folder (a launcher, a
+  crash reporter), a renamed, moved or copied game and a changed file all get Windows' own behaviour.
+  There is no test-mode way round this: the build installs with the app (`tests/ci/Native.ps1`).
+- A game is verified, offline-only, unknown or blocked (`src/core/Eligibility.h`, the same code in the
+  app and in the DLL, asked at every start of the game). Offline-only and unknown need the player's word,
+  written into the record (`--offline`, `--confirm-single-player`, the boxes in the app) and required by
+  the DLL; blocked has no way round, in the app or anywhere. A Steam record that cannot be read makes a
+  game unknown, never fine. The reviewed list (`src/core/TrustedGames.h`) is empty; an entry needs the
+  evidence its header asks for.
+- An anti-cheat module loaded while the game runs (`hooks::antiCheatLoaded`, asked every 2 s by the
+  presenter) sets `session::shutOff`: `Store::settings()` then hands out a copy with everything off, the
+  overlay closes, recording stops, for the rest of the session.
 - The app installs the DLL of the game's architecture and refuses a folder with a program of the other
   architecture that loads the same library (it would no longer start).
 - A second PushFPS Native in the same process (a game that loads two of the libraries) is passed on by the

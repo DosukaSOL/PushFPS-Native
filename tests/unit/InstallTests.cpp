@@ -125,8 +125,12 @@ static Request request(Existing e) {
     Request q;
     q.library = "dxgi.dll";
     q.target = "Game.exe";
+    q.folder = "C:\\Games\\Spiel \xC3\xA4";
     q.version = "1.2.0";
     q.architecture = "x64";
+    q.steamAppId = 123456;
+    q.gameClass = "offline-only";
+    q.playsOffline = true;
     q.existing = e;
     return q;
 }
@@ -164,6 +168,8 @@ static void checkDone(const Folder& f, const Scenario& s, const std::string& lab
         check(f.files.count(kManifest) && parseManifest(f.files.at(kManifest), m) && m.dllSha256 == Folder::sum(probe.source) && m.keptMod == s.hasMod &&
                   (!s.hasMod || m.keptModSha256 == Folder::sum(kMod)),
               label + ": the record names the file and the kept mod");
+        check(m.folder == "C:\\Games\\Spiel \xC3\xA4" && m.steamAppId == 123456 && m.gameClass == "offline-only" && m.playsOffline && !m.singlePlayer,
+              label + ": the record holds the folder, the game's class and the player's word");
         if (s.hasMod) check(f.files.count("dxgi.chain.dll") && f.files.at("dxgi.chain.dll") == kMod, label + ": the mod is kept under its .chain.dll name");
     }
 }
@@ -311,6 +317,7 @@ int main() {
     Manifest installed;
     installed.library = "dxgi.dll";
     installed.target = "Game.exe";
+    installed.folder = "C:\\Games\\Spiel \xC3\xA4";
     installed.version = "1.1.0";
     installed.architecture = "x64";
     installed.dllSha256 = Folder::sum(kOldOurs);
@@ -397,6 +404,12 @@ int main() {
         q = request(Existing::None);
         q.target = "Game.exe\nLibrary=d3d9.dll";
         check(!install(g, q).ok, "a program name with a line break is refused");
+        q = request(Existing::None);
+        q.folder = "C:\\Games\nSinglePlayer=1";
+        check(!install(g, q).ok, "a folder with a line break is refused");
+        q = request(Existing::None);
+        q.gameClass = "blocked";
+        check(!install(g, q).ok && g.files.size() == 1, "nothing is ever installed for a game that is blocked");
         Folder h;
         h.files = {{kJournal, "garbage"}, {"dxgi.dll", kMod}};
         const auto untouched = h.files;
@@ -409,14 +422,31 @@ int main() {
         Manifest m, back;
         m.library = "vulkan-1.dll";
         m.target = "Spiel \xC3\xA4.exe";
+        m.folder = "D:\\Spiele\\Gro\xC3\x9F";
         m.version = "1.2.0";
         m.architecture = "x86";
         m.dllSha256 = Folder::sum("a");
+        m.steamAppId = 4000000000u;
+        m.gameClass = "unknown";
+        m.singlePlayer = true;
         m.keptMod = true;
         m.keptModSha256 = Folder::sum("b");
         check(parseManifest(writeManifest(m), back) && back.library == m.library && back.target == m.target && back.version == m.version &&
-                  back.architecture == m.architecture && back.dllSha256 == m.dllSha256 && back.keptMod && back.keptModSha256 == m.keptModSha256,
+                  back.architecture == m.architecture && back.dllSha256 == m.dllSha256 && back.keptMod && back.keptModSha256 == m.keptModSha256 &&
+                  back.folder == m.folder && back.steamAppId == m.steamAppId && back.gameClass == m.gameClass && back.singlePlayer && !back.playsOffline,
               "the record written is the record read");
+        for (const char* line : {"Class=unknown", "SteamAppId=4000000000", "PlaysOffline=0", "SinglePlayer=1", "Folder=D:"}) {
+            std::string without = writeManifest(m);
+            const size_t at = without.find(line);
+            without.erase(at, without.find('\n', at) - at + 1);
+            check(at != std::string::npos && !parseManifest(without, back), std::string("a record without its ") + line + " line is not a record");
+        }
+        std::string odd = writeManifest(m);
+        odd.replace(odd.find("Class=unknown"), 13, "Class=trusted");
+        check(!parseManifest(odd, back), "a record with a class nobody knows is refused");
+        odd = writeManifest(m);
+        odd.replace(odd.find("SteamAppId=4000000000"), 21, "SteamAppId=99999999999");
+        check(!parseManifest(odd, back), "a record with a number that is none is refused");
         std::string text = writeManifest(m);
         check(!parseManifest(text.substr(0, text.size() / 2), back), "half a record is not a record");
         check(!parseManifest("", back) && !parseManifest(std::string(100000, 'x'), back), "nothing, and a huge file, are not records");

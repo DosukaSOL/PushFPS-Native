@@ -72,6 +72,7 @@ private:
     HWND hwnd_ = nullptr;
     UINT w_ = 0, h_ = 0;
     bool menuOpen_ = false;
+    bool shutOffTold_ = false;
     bool keyWasDown_ = false;
     bool escWasDown_ = false;
     unsigned long long startTick_ = 0;

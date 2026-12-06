@@ -12,6 +12,7 @@
 #include <dxgi1_6.h>
 
 #include <atomic>
+#include <string>
 
 namespace pfn::hooks {
 
@@ -19,6 +20,9 @@ namespace pfn::hooks {
 // program it was installed for, anti-cheat, Steam's record, the settings); every library's first
 // call asks. MinHook is started when the answer is yes.
 bool decide();
+// An anti-cheat's module is loaded in this process right now (asked again every few seconds while the game
+// runs: some are loaded late). `which` gets its name.
+bool antiCheatLoaded(std::string& which);
 // Called by the DXGI factory exports: decide(), then the swapchain hooks (once).
 void onFactory();
 // Some library's frames go through PushFPS Native (for the readout and the tests).

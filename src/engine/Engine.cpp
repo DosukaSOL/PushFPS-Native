@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "../core/Log.h"
+#include "../core/Session.h"
 #include "../hooks/Hooks.h"
 #include "../proxy/Proxy.h"
 #include "Store.h"
@@ -656,6 +657,7 @@ void Engine::presenterLoop() {
         }
         Settings s = Store::get().settings();
         if (test_) test_->override(s);
+        if (session::shutOff.load(std::memory_order_relaxed)) s.switchEverythingOff();      // after the test's own settings too
         process(f, s);
         Store::get().tick();
     }
@@ -700,7 +702,26 @@ void Engine::updateDisplay() {
 void Engine::process(const Frame& f, const Settings& sIn) {
     Settings s = sIn;
     const double t0 = now();
-    if (t0 - displayCheckedAt_ > 2.0) { updateDisplay(); displayCheckedAt_ = t0; }
+    if (t0 - displayCheckedAt_ > 2.0) {
+        updateDisplay();
+        displayCheckedAt_ = t0;
+        // Some anti-cheats are loaded long after the game has started. From the moment one is seen the game
+        // is shown untouched for the rest of the session: no frames made, no HDR, no menu, no recording.
+        std::string which;
+        if (!session::shutOff.load() && hooks::antiCheatLoaded(which)) {
+            session::shutOff.store(true);
+            PFN_LOG("switched off for the rest of this session: %s was loaded into the game. PushFPS Native does nothing in games with anti-cheat; "
+                    "remove it from this game with its app.",
+                    which.c_str());
+            log::flush();
+            if (recorder_) {
+                const rec::Status st = recorder_->status();
+                if (st.recording) recorder_->act(rec::Recorder::Action::ToggleRecording);
+                if (st.comparing) recorder_->act(rec::Recorder::Action::ToggleCompare);
+            }
+            s.switchEverythingOff();            // from this very frame on
+        }
+    }
     hdrWanted_ = s.enabled && s.hdr && displayHdr_ && encoding_ == 0;
     if (f.pixels) ctx_->UpdateSubresource(slots_[f.slot].tex.Get(), 0, nullptr, f.pixels->data(), f.pitch, 0);
     if (f.ready) ctx_->Wait(readyFence_.Get(), f.ready);

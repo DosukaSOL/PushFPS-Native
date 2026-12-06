@@ -107,11 +107,18 @@ int main(int argc, char** argv) {
         device->CreateDepthStencilState(&sd, &dss);
     }
 
-    for (int k = 0; k < a.frames; ++k) {
+    const ULONGLONG started = GetTickCount64();
+    int shown = 0;
+    for (int k = 0; k < a.frames || double(GetTickCount64() - started) < a.seconds * 1000.0; ++k, ++shown) {
         testgame::pump();
         if (waitable) WaitForSingleObjectEx(waitable, 1000, TRUE);
+        if (k == 10 && !a.lateModule.empty()) {
+            const HMODULE late = LoadLibraryA(a.lateModule.c_str());
+            std::printf("%s the late module %s\n", late ? "loaded" : "COULD NOT LOAD", a.lateModule.c_str());
+            if (!late) return 1;
+        }
         // Half way: a resize to the same size, as a game does after alt-tab, with its buffers released.
-        if (a.resize && k == a.frames / 2) {
+        if (a.resize && k == a.frames / 2 && k < a.frames) {
             hr = swap->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, d.Flags);
             if (FAILED(hr)) return testgame::fail("ResizeBuffers", hr);
             // Zero sizes mean the window's client area, as with Windows' own swapchain.
@@ -153,6 +160,6 @@ int main(int argc, char** argv) {
         if (FAILED(hr)) return testgame::fail("Present", hr);
     }
     if (waitable) CloseHandle(waitable);
-    std::printf("OK %d frames shown\n", a.frames);
+    std::printf("OK %d frames shown\n", shown);
     return 0;
 }

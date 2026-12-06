@@ -8,6 +8,11 @@
 
 #include "../../src/core/AntiCheat.h"
 #include "../../src/core/DepthChooser.h"
+#include "../../src/core/Eligibility.h"
+#include "../../src/core/InstallIdentity.h"
+#include "../../src/core/InstallTransaction.h"
+#include "../../src/core/Sha256.h"
+#include "../../src/core/TrustedGames.h"
 #include "../../src/core/UpdateRules.h"
 #include "../../src/record/AudioTimeline.h"
 #include "../../src/record/RecordPlan.h"

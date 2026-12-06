@@ -362,13 +362,22 @@ void tabAbout(const OverlayInfo& info, Settings& s, bool& changed) {
     hint("It works from inside the game's own process and changes what the game draws. Anti-cheat software is "
          "made to find exactly that, and it cannot tell a frame rate tool from a cheat: an account can be "
          "banned for it, and some bans are permanent. PushFPS Native switches itself off where it finds an "
-         "anti-cheat, but it cannot know every game. In online games, leave it out.");
-    hint("Steam games: it reads Steam's own record of the game on this PC and stays off where Steam lists "
-         "Valve Anti-Cheat or online play only. Valve Anti-Cheat bans accounts on a game's secured servers.");
+         "anti-cheat, but it cannot know every game, and it cannot keep a game offline. Switched off, its file "
+         "is still loaded by the game, and an anti-cheat can notice a file it does not know: before you play a "
+         "game online, remove PushFPS Native from it with its app.");
+    hint("Steam games: it reads Steam's own record of the game on this PC, every time the game starts, and stays "
+         "off where Steam lists Valve Anti-Cheat or online play only. A game nobody could check stays off "
+         "until you have said in the app that it is a single-player game without anti-cheat.");
     if (session::onlineToo.load()) {
         ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
-        ImGui::TextWrapped("Steam lists online play for this game too. Play it offline, or turn PushFPS Native off "
-                           "before you go online: the game's servers can ban a changed game.");
+        ImGui::TextWrapped("Steam lists online play for this game too. It is on because you said you play it offline. "
+                           "Remove PushFPS Native from it before you go online: the game's servers can ban a changed game.");
+        ImGui::PopStyleColor();
+    } else if (session::unchecked.load()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
+        ImGui::TextWrapped("Nobody could check this game for anti-cheat or online play (it is not a Steam game, or Steam's "
+                           "record of it could not be read). It is on because you said it is a single-player game without "
+                           "anti-cheat that you play offline.");
         ImGui::PopStyleColor();
     }
     heading("Turn off");
@@ -463,6 +472,8 @@ void drawNotice(const Settings& s, float seconds) {
     ImGui::Text("%s opens its settings.", comboText(s).c_str());
     if (session::onlineToo.load())
         wrapColored(kWarn, "This game can be played online too: play it offline while PushFPS Native is on.");
+    else if (session::unchecked.load())
+        wrapColored(kWarn, "Nobody could check this game for anti-cheat or online play: it runs on your word. Play it offline.");
     else
         wrapColored(kMuted, "Single-player games without anti-cheat only.");
     ImGui::End();

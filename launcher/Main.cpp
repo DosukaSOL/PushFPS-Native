@@ -116,6 +116,13 @@ std::string checkJson(const Scan& s, int code, bool keepOther) {
     j += std::string(",\"interrupted\":") + (s.interrupted ? "true" : "false");
     j += std::string(",\"needsRepair\":") + (s.needsRepair() ? "true" : "false");
     j += ",\"folderProblem\":" + jsonText(paths::narrow(s.folderProblem));
+    // How PushFPS Native may be used in this game, and the word the player still has to give for it.
+    j += ",\"class\":" + jsonText(s.gameClass);
+    j += ",\"classReason\":" + jsonText(s.classReason);
+    j += ",\"needs\":" + jsonText(s.needs());
+    j += std::string(",\"playsOffline\":") + (s.playsOffline ? "true" : "false");
+    j += std::string(",\"singlePlayer\":") + (s.singlePlayer ? "true" : "false");
+    j += ",\"store\":" + jsonText(s.store);
     j += ",\"plan\":[";
     bool first = true;
     for (const std::string& line : s.plan(keepOther)) {
@@ -133,6 +140,7 @@ int checkCode(const Scan& s) {
     if (s.readable && !s.x64 && !s.x86) return 4;
     if (!s.blocker32.empty()) return 7;
     if (s.onlineToo) return 8;
+    if (s.gameClass == "unknown") return 13;        // nobody could check it: --install needs --confirm-single-player
     return 0;
 }
 
@@ -149,6 +157,7 @@ int resultCode(Result r) {
     case Result::UnsafeFolder: return 10;
     case Result::Interrupted: return 11;
     case Result::Busy: return 12;
+    case Result::NeedsWord: return 13;
     default: return 1;
     }
 }
@@ -166,6 +175,7 @@ Result resultOf(int code) {
     case 10: return Result::UnsafeFolder;
     case 11: return Result::Interrupted;
     case 12: return Result::Busy;
+    case 13: return Result::NeedsWord;
     default: return Result::Failed;
     }
 }
@@ -202,13 +212,19 @@ int commandLine(int argc, wchar_t** argv) {
         out(why.empty() ? L"removed" : why);
         return 0;
     }
-    if (argc < 3) { out(L"usage: --check|--install|--remove|--repair <game.exe> [--keep-other] [--offline] [--as <library>] [--json]"); return 2; }
+    if (argc < 3) {
+        out(L"usage: --check|--install|--remove|--repair <game.exe> [--keep-other] [--offline] [--confirm-single-player] [--as <library>] [--json]");
+        return 2;
+    }
     const std::wstring exe = argv[2];
-    bool keep = false, offline = false;
+    bool keep = false, offline = false, single = false;
     std::string as;
     for (int i = 3; i < argc; ++i) {
         keep = keep || std::wstring(argv[i]) == L"--keep-other";
         offline = offline || std::wstring(argv[i]) == L"--offline";
+        // The player's own word, for a game nobody could check: a single-player game without anti-cheat,
+        // played offline. Never for a game that is blocked: nothing lifts that.
+        single = single || std::wstring(argv[i]) == L"--confirm-single-player";
         if (std::wstring(argv[i]) == L"--as" && i + 1 < argc) as = paths::narrow(argv[++i]);
     }
     bool json = false;
@@ -230,6 +246,9 @@ int commandLine(int argc, wchar_t** argv) {
         if (s.steamGame)
             out(L"Steam: app " + std::to_wstring(s.steamAppId) + (s.steamInfoRead ? L", \"" + paths::widen(s.steamName) + L"\"" : std::wstring(L", no record of it found")) +
                 (s.onlineToo ? L", " + paths::widen(s.onlineReason) : std::wstring()));
+        out(L"this game: " + paths::widen(s.gameClass) + L" (" + paths::widen(s.classReason) + L")" +
+            (s.needs() == "offline" ? L"; needs --offline (your word that you play it offline)"
+             : s.needs() == "single-player" ? L"; needs --confirm-single-player (your word that it is a single-player game without anti-cheat, played offline)" : L""));
         if (!s.folderProblem.empty()) out(L"PushFPS Native does not write into this folder: " + s.folderProblem);
         if (s.interrupted) out(L"a change to this folder was interrupted: --repair finishes or undoes it");
         if (s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty())
@@ -242,7 +261,7 @@ int commandLine(int argc, wchar_t** argv) {
     Result r = Result::Failed;
     if (cmd == L"--install") {
         out(L"PushFPS Native is only for single-player games without anti-cheat: anti-cheat software cannot tell it from a cheat.");
-        r = install(exe, dll64(), dll86(), keep, offline, as, message);
+        r = install(exe, dll64(), dll86(), keep, offline, single, as, message);
     } else if (cmd == L"--remove") {
         r = remove(exe, message);
     } else if (cmd == L"--repair") {
@@ -454,8 +473,12 @@ const char* kSafety =
     "program, and it cannot tell a frame rate tool from a cheat. Using PushFPS Native in a game with "
     "anti-cheat, or in any online game, can get your account banned, and some bans are permanent.\n\n"
     "So: use PushFPS Native only in single-player games without anti-cheat. It refuses to install where it "
-    "finds an anti-cheat and switches itself off in such games, but it cannot know every game. When in "
-    "doubt, leave it out.";
+    "finds an anti-cheat and switches itself off in such games, but it cannot know every game, and it "
+    "cannot keep a game offline for you. A game nobody could check (one that is not on Steam, or whose "
+    "Steam record cannot be read) stays off until you say it is a single-player game without anti-cheat: "
+    "that is your word, and your account.\n\n"
+    "Switched off, its file is still loaded by the game, and an anti-cheat can notice a file it does not "
+    "know. Before you play a game online, remove PushFPS Native from it. When in doubt, leave it out.";
 
 struct Ui {
     AppData data;
@@ -466,6 +489,7 @@ struct Ui {
     bool messageBad = false;
     bool keepOther = false;
     bool playsOffline = false;
+    bool singlePlayer = false;    // the box for a game nobody could check
     int installAs = 0;            // 0: the library read from the game; 1..5: libraryNames()[n - 1]
     bool safetyAck = false;
     bool aboutOpen = false;
@@ -479,6 +503,7 @@ struct Ui {
         message.clear();
         keepOther = false;
         playsOffline = false;
+        singlePlayer = false;
         installAs = 0;
         if (i >= 0 && i < int(data.games.size())) {
             scan = launcher::scan(data.games[size_t(i)]);
@@ -506,6 +531,7 @@ struct Ui {
         case 10: return L"PushFPS Native does not write into this folder.";
         case 11: return L"A change to this game's folder was interrupted and could not be finished or undone yet. Close the game if it is running, then use Repair.";
         case 12: return L"Another copy of the app is changing this game's folder right now: try again in a moment.";
+        case 13: return L"Not installed yet: nobody could check this game, and the box that says it is a single-player game without anti-cheat is not ticked.";
         default: return L"It did not work, even with administrator rights.";
         }
     }
@@ -513,9 +539,9 @@ struct Ui {
     void act(Action a) {
         const std::wstring exe = data.games[size_t(selected)];
         const bool installing = a == Action::Install;
-        // An update keeps the word given at the first install (the game was installed for offline play).
-        const bool offline = playsOffline || scan.dxgi == Scan::Dxgi::Ours;
-        Result r = a == Action::Install  ? install(exe, dll64(), dll86(), keepOther, offline, as(), message)
+        // A word given at an earlier install is kept by install() itself (it is in the record).
+        const bool offline = playsOffline;
+        Result r = a == Action::Install  ? install(exe, dll64(), dll86(), keepOther, offline, singlePlayer, as(), message)
                    : a == Action::Remove ? remove(exe, message)
                                          : repair(exe, dll64(), dll86(), PFN_VERSION_STRING, message);
         if (r == Result::AccessDenied) {
@@ -523,7 +549,7 @@ struct Ui {
             // everything again itself, and what the folder shows afterwards is what counts here.
             const wchar_t* verb = a == Action::Install ? L"--install \"" : a == Action::Remove ? L"--remove \"" : L"--repair \"";
             const int code = elevated(verb + exe + L"\"" + (installing && keepOther ? L" --keep-other" : L"") + (installing && offline ? L" --offline" : L"") +
-                                      (installing && installAs > 0 ? L" --as " + paths::widen(as()) : L""));
+                                      (installing && singlePlayer ? L" --confirm-single-player" : L"") + (installing && installAs > 0 ? L" --as " + paths::widen(as()) : L""));
             r = resultOf(code);
             message = elevatedMessage(code, a);
             rescan();
@@ -727,15 +753,27 @@ void drawGame(Ui& ui) {
     if (!s.likelySupported()) wrapped(kWarn, "This program is not one PushFPS Native can run in.");
     if (s.installAs == "d3d8.dll") wrapped(kMuted, "Direct3D 8 goes through Direct3D 9 (d3d8to9). Games with shaders need D3DX 9 (the DirectX End-User Runtime many games install) or Windows' own D3DCompiler; without them PushFPS Native leaves the game alone.");
     const bool blocked = !s.folderProblem.empty() || !s.antiCheat.empty() || (s.readable && !s.x64 && !s.x86) || !s.blocker32.empty() || !s.oursElsewhere.empty();
+    const std::string needs = s.needs();
     if (!blocked && s.onlineToo) {
-        wrapped(kWarn, (s.onlineReason + ". Online, the game's servers can ban a changed game: play it offline while PushFPS Native is installed, or remove it before you go online.").c_str());
-        if (s.dxgi != Scan::Dxgi::Ours) ImGui::Checkbox("I play this game offline", &ui.playsOffline);
+        wrapped(kWarn, (s.onlineReason + ". Online, the game's servers can ban a changed game: play it offline while PushFPS Native is installed, and remove it before you go online. PushFPS Native cannot keep a game offline for you.").c_str());
+        if (needs == "offline") ImGui::Checkbox("I play this game offline", &ui.playsOffline);
+    } else if (!blocked && s.gameClass == "unknown") {
+        const char* from = s.store == "epic" ? "An Epic Games Store game: " : s.store == "gog" ? "A GOG game: " : "";
+        wrapped(kWarn, (std::string(from) + "nobody could check this game (" + s.classReason + "). PushFPS Native only goes into single-player games without anti-cheat, and what could not be checked is not taken for one.").c_str());
+        if (needs == "single-player") {
+            ImGui::Checkbox("This is a single-player game without anti-cheat, and I play it offline", &ui.singlePlayer);
+            wrapped(kMuted, "Your word, and your account: anti-cheat software cannot tell PushFPS Native from a cheat. If you are not sure, leave it out.");
+        }
     }
+    const bool oursAnywhere = s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty();
+    if (!blocked && oursAnywhere && !needs.empty())
+        wrapped(kBad, "PushFPS Native is beside this game but does nothing in it until you have given your word above. Tick the box and press Update.");
     ImGui::Spacing();
     const bool oursHere = s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty();
     if (s.dxgi != Scan::Dxgi::Ours) {
         const bool twoMods = s.dxgi == Scan::Dxgi::Other && s.chain;
-        const bool waiting = blocked || twoMods || (s.onlineToo && !ui.playsOffline) || ((s.dxgi == Scan::Dxgi::Other || s.chain) && !ui.keepOther);
+        const bool wordMissing = (needs == "offline" && !ui.playsOffline) || (needs == "single-player" && !ui.singlePlayer);
+        const bool waiting = blocked || twoMods || wordMissing || ((s.dxgi == Scan::Dxgi::Other || s.chain) && !ui.keepOther);
         if (waiting) ImGui::BeginDisabled();
         if (primary("Install")) ui.act(Ui::Action::Install);
         if (waiting) ImGui::EndDisabled();
@@ -744,7 +782,10 @@ void drawGame(Ui& ui) {
             if (ImGui::Button("Remove")) ui.act(Ui::Action::Remove);
         }
     } else {
+        const bool wordMissing = (needs == "offline" && !ui.playsOffline) || (needs == "single-player" && !ui.singlePlayer);
+        if (blocked || wordMissing) ImGui::BeginDisabled();
         if (primary("Update")) ui.act(Ui::Action::Install);
+        if (blocked || wordMissing) ImGui::EndDisabled();
         ImGui::SameLine();
         if (ImGui::Button("Remove")) ui.act(Ui::Action::Remove);
     }
@@ -958,6 +999,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         int refreshed = 0;
         for (const auto& g : ui.data.games) refreshed += refresh(g, dll64(), dll86(), PFN_VERSION_STRING) ? 1 : 0;
         if (refreshed > 0) ui.message = L"PushFPS Native " PFN_VERSION_STRING_W L" is now in " + std::to_wstring(refreshed) + (refreshed == 1 ? L" game." : L" games.");
+        int waiting = 0;
+        for (const auto& g : ui.data.games) {
+            const Scan s = scan(g);
+            if ((s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty()) && s.antiCheat.empty() && !s.needs().empty()) ++waiting;
+        }
+        if (waiting > 0)
+            ui.message += (ui.message.empty() ? L"" : L" ") + std::to_wstring(waiting) + (waiting == 1 ? L" game needs" : L" games need") +
+                          L" your word before PushFPS Native works there (again): select the game, tick the box and press Update.";
         if (checkDue()) ui.updater.check();
     } else {
         // A copy that leaves the games' files to another (PushFPS's own, or one that is not installed) still

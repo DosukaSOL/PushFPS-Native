@@ -29,9 +29,14 @@
   kept until the new app has started. **PushFPS Native never downloads anything made by anyone else**:
   no third-party installer, tool or component, ever.
 - It needs no account, has no analytics and collects nothing.
-- It stays out of games where it finds an anti-cheat (and the app refuses to install there), and it
-  can be switched off for a game at any time: in its menu, in the app, with a file called
-  `pushfps-native.off` beside the game, or with the environment variable `PUSHFPS_NATIVE_DISABLE=1`.
+- It stays out of games where it finds an anti-cheat (and the app refuses to install there), out of
+  games nobody could check until you have given your word for them, and out of every program its app
+  did not install it for: a copy put there by hand, a game that was renamed, moved or copied, a file
+  that was changed ([docs/ELIGIBILITY.md](docs/ELIGIBILITY.md)). It can be switched off for a game at any
+  time: in its menu, in the app, with a file called `pushfps-native.off` beside the game, or with the
+  environment variable `PUSHFPS_NATIVE_DISABLE=1`. Switched off, the file is still loaded by the game,
+  and an anti-cheat can notice a file it does not know: remove it from a game before playing that game
+  online.
 - Removing it from a game (the app's Remove button) takes its DLL and its two notes away again and
   gives a mod it kept its own name back; the app says what it did. A file that is not PushFPS Native's
   own is only ever renamed, never deleted or written over. A change that fails is undone, and one that

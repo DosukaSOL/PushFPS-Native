@@ -59,12 +59,16 @@ jobs:
         run: |
           # One DLL per architecture; the steps below use it under the name a game loads.
           Copy-Item build\Release\pushfps-native.dll build\Release\dxgi.dll
+          # The app with its two DLLs beside it, as it ships: PushFPS Native does nothing in a program its
+          # app did not install it for, so the steps below install with it (tests\ci\Native.ps1).
+          Copy-Item build\Release\pushfps-native.dll "build\launcher\Release\pushfps-native-dxgi.dll"
+          Copy-Item build32\Release\pushfps-native.dll "build\launcher\Release\pushfps-native-x86.dll"
           Get-Item build\Release\pushfps-native.dll, build32\Release\pushfps-native.dll | Format-Table Name, Length, DirectoryName
 
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -190,7 +194,7 @@ jobs:
       - name: Frame generation through PushFPS Native (WARP)
         shell: pwsh
         run: |
-          Copy-Item build\Release\dxgi.dll "$env:TESTS\dxgi.dll"
+          . .\tests\ci\Native.ps1
           $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
           $runs = @(
             @{ game = "TestGame11"; args = @("--frames", "40"); fg = 2; extra = @() },
@@ -207,6 +211,7 @@ jobs:
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
             Write-Host "=== $($r.game) $($r.args) at $($r.fg)X"
+            Install-Native "$env:TESTS\$($r.game).exe"
             & "$env:TESTS\$($r.game).exe" @($r.args)
             $code = $LASTEXITCODE
             Get-Content "$logs\$($r.game).exe.log" -ErrorAction SilentlyContinue
@@ -228,7 +233,8 @@ jobs:
             Install-WindowsFeature Server-Media-Foundation | Format-List
           }
           if (-not (Test-Path "$env:WINDIR\System32\mfplat.dll")) { throw "Media Foundation could not be installed, so recording cannot be tested" }
-          Copy-Item build\Release\dxgi.dll "$env:TESTS\dxgi.dll" -Force
+          . .\tests\ci\Native.ps1
+          Install-Native "$env:TESTS\TestGame11.exe"
           $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
           $runs = @(
             @{ frames = 60; script = "R3,M20,C3"; layout = 0; replay = 0; checks = @(@{ p = "*comparison.mp4"; k = "split" }, @{ p = "PushFPS Native * TestGame11.mp4"; k = "record" }) },
@@ -271,8 +277,9 @@ jobs:
       - name: Older games and other libraries through PushFPS Native (WARP, Mesa's software Vulkan)
         shell: pwsh
         run: |
+          . .\tests\ci\Native.ps1
           $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
-          # Each run in a folder of its own: the game, and PushFPS Native's DLL under the name it loads.
+          # Each run in a folder of its own: the game, and PushFPS Native installed for it under the name it loads.
           $runs = @(
             @{ arch = "x86"; game = "TestGame11"; as = "dxgi"; args = @(); fg = 2; extra = @(); log = "swapchain: Direct3D 11" },
             @{ arch = "x64"; game = "TestGame9"; as = "d3d9"; args = @(); fg = 2; extra = @("--bgra"); log = "Direct3D 9 device:" },
@@ -292,7 +299,8 @@ jobs:
             Remove-Item $folder, $dir -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force $folder | Out-Null
             Copy-Item "$bin\tests\Release\$($r.game).exe" $folder
-            Copy-Item "$bin\Release\pushfps-native.dll" "$folder\$($r.as).dll"
+            Install-Native "$folder\$($r.game).exe" "$($r.as).dll"
+            if ((Get-FileHash "$folder\$($r.as).dll").Hash -ne (Get-FileHash "$bin\Release\pushfps-native.dll").Hash) { Write-Host "::error::$name`: the app did not install the $($r.arch) DLL as $($r.as).dll"; $failed++; continue }
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
             Write-Host "=== $($r.game) ($($r.arch)) as $($r.as).dll $($r.args) at $($r.fg)X"
@@ -322,7 +330,7 @@ jobs:
           $folder = "$env:RUNNER_TEMP\api-TestGame10-warp"
           New-Item -ItemType Directory -Force $folder | Out-Null
           Copy-Item "build\tests\Release\TestGame10.exe" $folder
-          Copy-Item "build\Release\pushfps-native.dll" "$folder\dxgi.dll"
+          Install-Native "$folder\TestGame10.exe" "dxgi.dll"
           Write-Host "=== TestGame10 (x64) on WARP itself"
           Remove-Item "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
           & "$folder\TestGame10.exe" --frames 20
@@ -333,28 +341,131 @@ jobs:
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           if ($failed) { throw "$failed runs failed" }
 
-      - name: The off switch and anti-cheat keep PushFPS Native out
+      - name: PushFPS Native does nothing where it should not (fail closed)
         shell: pwsh
         run: |
+          # Every case here must end the same way: the game runs, and PushFPS Native takes no swapchain and
+          # says in its log why it stays out. "Nothing" is the answer to everything that does not fit.
+          . .\tests\ci\Native.ps1
           $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          $root = "$env:RUNNER_TEMP\failclosed"
+          Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+          function NewGame($name) {
+            $dir = "$root\$name"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Copy-Item "$env:TESTS\TestGame11.exe" $dir
+            $dir
+          }
+          # Runs the game and checks that PushFPS Native stayed out, with this reason in its log.
+          function StaysOut($dir, $reason, $what, $exe = "TestGame11.exe") {
+            $log = "$logs\$exe.log"
+            Remove-Item $log -ErrorAction SilentlyContinue
+            & "$dir\$exe" --frames 12
+            if ($LASTEXITCODE -ne 0) { throw "$what`: the game did not run" }
+            if (-not (Test-Path $log)) { throw "$what`: no log" }
+            if (Select-String -Path $log -Pattern "^\[.*\] swapchain:" -Quiet) { Get-Content $log | Write-Host; throw "$what`: PushFPS Native took the swapchain" }
+            if (-not (Select-String -Path $log -Pattern $reason -SimpleMatch -Quiet)) { Get-Content $log | Write-Host; throw "$what`: the log does not say '$reason'" }
+            Write-Host "out: $what"
+          }
+          function GoesIn($dir, $what) {
+            $log = "$logs\TestGame11.exe.log"
+            Remove-Item $log -ErrorAction SilentlyContinue
+            & "$dir\TestGame11.exe" --frames 12
+            if ($LASTEXITCODE -ne 0) { throw "$what`: the game did not run" }
+            if (-not (Select-String -Path $log -Pattern "^\[.*\] swapchain:" -Quiet)) { Get-Content $log | Write-Host; throw "$what`: PushFPS Native did not take the swapchain" }
+            Write-Host "in:  $what"
+          }
+
+          # The control: installed by the app, with the player's word, it works.
+          $ok = NewGame "installed"
+          Install-Native "$ok\TestGame11.exe"
+          GoesIn $ok "installed by the app"
+          if (-not (Select-String -Path "$logs\TestGame11.exe.log" -Pattern "this game: unknown" -SimpleMatch -Quiet)) { throw "the log does not name the game's class" }
+
+          # The two off switches.
           $env:PUSHFPS_NATIVE_DISABLE = "1"
-          & "$env:TESTS\TestGame11.exe" --frames 10
-          if ($LASTEXITCODE -ne 0) { throw "the game did not run with PushFPS Native switched off" }
-          if (-not (Select-String -Path "$logs\TestGame11.exe.log" -Pattern "off: PUSHFPS_NATIVE_DISABLE" -Quiet)) { throw "the off switch was not seen" }
+          StaysOut $ok "off: PUSHFPS_NATIVE_DISABLE" "the environment variable"
           Remove-Item Env:PUSHFPS_NATIVE_DISABLE
-          $game = "$env:RUNNER_TEMP\acgame"
-          New-Item -ItemType Directory -Force "$game\EasyAntiCheat" | Out-Null
-          Copy-Item "$env:TESTS\TestGame11.exe", "$env:TESTS\dxgi.dll" $game
-          & "$game\TestGame11.exe" --frames 10
-          if ($LASTEXITCODE -ne 0) { throw "the game did not run beside an anti-cheat folder" }
-          if (-not (Select-String -Path "$logs\TestGame11.exe.log" -Pattern "Easy Anti-Cheat found" -Quiet)) { throw "the anti-cheat was not seen" }
+          New-Item -ItemType File -Force "$ok\pushfps-native.off" | Out-Null
+          StaysOut $ok "off: pushfps-native.off" "the file pushfps-native.off"
+          Remove-Item "$ok\pushfps-native.off"
+
+          # A game nobody could check is not installed without the player's word.
+          $d = NewGame "noword"
+          if ((Invoke-NativeApp @("--install", "`"$d\TestGame11.exe`"")) -ne 13 -or (Test-Path "$d\dxgi.dll")) { throw "installed for a game nobody could check, without the player's word" }
+          $j = Get-NativeCheck "$d\TestGame11.exe"
+          if ($j.code -ne 13 -or $j.class -ne "unknown" -or $j.needs -ne "single-player" -or -not $j.classReason) { throw "json for a game nobody could check: $($j | ConvertTo-Json -Compress)" }
+
+          # Put there by hand: the DLL alone, and the DLL with the note a version before 1.2 wrote.
+          $d = NewGame "byhand"
+          Copy-Item build\Release\pushfps-native.dll "$d\dxgi.dll"
+          StaysOut $d "there is no note of the program" "the DLL copied by hand"
+          Set-Content -Path "$d\pushfps-native-target.txt" -Value "TestGame11.exe" -Encoding ascii
+          StaysOut $d "there is no record of the installation" "the DLL and a note, no record"
+          Set-Content -Path "$d\pushfps-native-install.ini" -Value "Schema=1`nLibrary=dxgi.dll`nnot a record" -Encoding ascii
+          StaysOut $d "cannot be read" "a record that cannot be read"
+
+          # The program was renamed (the note changed by hand to follow it changes nothing).
+          $d = NewGame "renamed"
+          Install-Native "$d\TestGame11.exe"
+          Rename-Item "$d\TestGame11.exe" "Renamed.exe"
+          StaysOut $d "installed for TestGame11.exe, not for this program" "a renamed program" "Renamed.exe"
+          Set-Content -Path "$d\pushfps-native-target.txt" -Value "Renamed.exe" -Encoding ascii
+          StaysOut $d "names another program" "a renamed program with its note edited" "Renamed.exe"
+
+          # The whole folder was copied somewhere else.
+          $d = "$root\copied"
+          Copy-Item $ok $d -Recurse
+          StaysOut $d "moved or copied since" "a copy of an installed game's folder"
+
+          # The file is not the one the app installed.
+          $d = NewGame "replaced"
+          Install-Native "$d\TestGame11.exe"
+          $f = [IO.File]::Open("$d\dxgi.dll", [IO.FileMode]::Append)
+          $f.WriteByte(0); $f.Close()
+          StaysOut $d "not the one the app installed" "a DLL changed after the installation"
+          $j = Get-NativeCheck "$d\TestGame11.exe"
+          if ($j.record -ne "stale" -or -not $j.needsRepair) { throw "the app does not see the changed DLL: $($j | ConvertTo-Json -Compress)" }
+          if ((Invoke-NativeApp @("--repair", "`"$d\TestGame11.exe`"")) -ne 0) { throw "the changed DLL was not repaired" }
+          GoesIn $d "after Repair"
+
+          # The player's word taken out of the record by hand.
+          $d = NewGame "wordgone"
+          Install-Native "$d\TestGame11.exe"
+          (Get-Content "$d\pushfps-native-install.ini") -replace "^SinglePlayer=1", "SinglePlayer=0" | Set-Content "$d\pushfps-native-install.ini"
+          StaysOut $d "stays off in a game nobody could check" "a record without the player's word"
+
+          # An anti-cheat that arrives after the installation (a game's update brings one). (The folder's own
+          # name must not sound like one: the games beside it would be refused too.)
+          $d = NewGame "gotone"
+          Install-Native "$d\TestGame11.exe"
+          New-Item -ItemType Directory -Force "$d\EasyAntiCheat" | Out-Null
+          StaysOut $d "Easy Anti-Cheat found" "an anti-cheat folder that appeared after the installation"
+          $j = Get-NativeCheck "$d\TestGame11.exe"
+          if ($j.code -ne 3 -or $j.class -ne "blocked" -or $j.dxgi -ne "ours") { throw "json for an installed game that got an anti-cheat: $($j | ConvertTo-Json -Compress)" }
+          if ((Invoke-NativeApp @("--install", "`"$d\TestGame11.exe`"", "--confirm-single-player")) -ne 3) { throw "the player's word lifted a block" }
+          if ((Invoke-NativeApp @("--remove", "`"$d\TestGame11.exe`"")) -ne 0 -or (Test-Path "$d\dxgi.dll")) { throw "it could not be removed from a game that got an anti-cheat" }
+
+          # An anti-cheat that is loaded long after the game has started: from then on the game is shown
+          # untouched for the rest of the session.
+          $d = NewGame "late"
+          Install-Native "$d\TestGame11.exe"
+          $far = "$env:RUNNER_TEMP\elsewhere"
+          New-Item -ItemType Directory -Force $far | Out-Null
+          Copy-Item "$env:TESTS\OtherMod.dll" "$far\EasyAntiCheat_x64.dll"
+          $log = "$logs\TestGame11.exe.log"
+          Remove-Item $log -ErrorAction SilentlyContinue
+          & "$d\TestGame11.exe" --frames 30 --seconds 6 --no-resize --late-module "$far\EasyAntiCheat_x64.dll"
+          if ($LASTEXITCODE -ne 0) { throw "the game with a late module did not run" }
+          if (-not (Select-String -Path $log -Pattern "^\[.*\] swapchain:" -Quiet)) { Get-Content $log | Write-Host; throw "late module: PushFPS Native was not working before it" }
+          if (-not (Select-String -Path $log -Pattern "switched off for the rest of this session: Easy Anti-Cheat was loaded" -SimpleMatch -Quiet)) { Get-Content $log | Write-Host; throw "an anti-cheat loaded late was not seen" }
+          Write-Host "out: an anti-cheat loaded after the start (from that moment on)"
+          exit 0
 
       - name: The app installs, refuses and removes
         shell: pwsh
         run: |
           $app = "build\launcher\Release\PushFPS Native.exe"
-          Copy-Item build\Release\pushfps-native.dll "build\launcher\Release\pushfps-native-dxgi.dll"
-          Copy-Item build32\Release\pushfps-native.dll "build\launcher\Release\pushfps-native-x86.dll"
           $game = "$env:RUNNER_TEMP\appgame"
           New-Item -ItemType Directory -Force $game | Out-Null
           Copy-Item "$env:TESTS\TestGame11.exe" $game
@@ -362,8 +473,13 @@ jobs:
             $p = Start-Process -FilePath $app -ArgumentList $a -Wait -PassThru -NoNewWindow
             if ($p.ExitCode -ne $expect) { throw "'$a' gave $($p.ExitCode), expected $expect" }
           }
-          Run 0 @("--check", "`"$game\TestGame11.exe`"")
-          Run 0 @("--install", "`"$game\TestGame11.exe`"")
+          # The test games are not Steam's: nobody could check them, so the app wants the player's word (exit 13
+          # without it) and writes it into the record of the installation.
+          $sp = "--confirm-single-player"
+          Run 13 @("--check", "`"$game\TestGame11.exe`"")
+          Run 13 @("--install", "`"$game\TestGame11.exe`"")
+          if (Test-Path "$game\dxgi.dll") { throw "installed without the player's word" }
+          Run 0 @("--install", "`"$game\TestGame11.exe`"", $sp)
           if ((Get-Item "$game\dxgi.dll").VersionInfo.ProductName -ne "PushFPS Native") { throw "not installed" }
           # Another program in the folder loads the same dxgi.dll and must get Windows' own.
           Copy-Item "$env:TESTS\TestGame12.exe" $game
@@ -375,8 +491,8 @@ jobs:
           if (Test-Path "$game\pushfps-native-target.txt") { throw "the target file was left behind" }
           if (Test-Path "$game\dxgi.dll") { throw "not removed" }
           Copy-Item "$env:TESTS\OtherMod.dll" "$game\dxgi.dll"
-          Run 6 @("--install", "`"$game\TestGame11.exe`"")
-          Run 0 @("--install", "`"$game\TestGame11.exe`"", "--keep-other")
+          Run 6 @("--install", "`"$game\TestGame11.exe`"", $sp)
+          Run 0 @("--install", "`"$game\TestGame11.exe`"", "--keep-other", $sp)
           if (-not (Test-Path "$game\dxgi.chain.dll")) { throw "the other dxgi.dll was not kept" }
           # The kept mod behaves badly here: while Windows is still loading it, it calls back into the dxgi.dll
           # beside it (PushFPS Native, which is loading it). It must get Windows' own answers, and nothing may hang.
@@ -407,15 +523,15 @@ jobs:
           New-Item -ItemType Directory -Force $plain | Out-Null
           Copy-Item "$env:TESTS\TestGame11.exe" $plain
           Copy-Item C:\Windows\SysWOW64\cmd.exe "$plain\tool32.exe"
-          Run 0 @("--install", "`"$plain\TestGame11.exe`"")
+          Run 0 @("--install", "`"$plain\TestGame11.exe`"", $sp)
           Run 0 @("--remove", "`"$plain\TestGame11.exe`"")
           # Older games: a 32-bit Direct3D 9 game gets the 32-bit DLL as d3d9.dll, and runs through it.
           $old = "$env:RUNNER_TEMP\oldgame"
           New-Item -ItemType Directory -Force $old | Out-Null
           Copy-Item build32\tests\Release\TestGame9.exe $old
           $j = (& $app --check "$old\TestGame9.exe" --json | Out-String | ConvertFrom-Json)
-          if ($j.code -ne 0 -or $j.arch -ne "x86" -or $j.installAs -ne "d3d9.dll" -or $j.graphics -ne "Direct3D 9") { throw "json for the Direct3D 9 game: $($j | ConvertTo-Json -Compress)" }
-          Run 0 @("--install", "`"$old\TestGame9.exe`"")
+          if ($j.code -ne 13 -or $j.class -ne "unknown" -or $j.arch -ne "x86" -or $j.installAs -ne "d3d9.dll" -or $j.graphics -ne "Direct3D 9") { throw "json for the Direct3D 9 game: $($j | ConvertTo-Json -Compress)" }
+          Run 0 @("--install", "`"$old\TestGame9.exe`"", $sp)
           if (-not (Test-Path "$old\d3d9.dll") -or (Get-FileHash "$old\d3d9.dll").Hash -ne (Get-FileHash build32\Release\pushfps-native.dll).Hash) { throw "the 32-bit DLL was not installed as d3d9.dll" }
           & "$old\TestGame9.exe" --frames 20
           if ($LASTEXITCODE -ne 0) { throw "the Direct3D 9 game did not run with PushFPS Native" }
@@ -425,7 +541,7 @@ jobs:
           if (Test-Path "$old\d3d9.dll") { throw "d3d9.dll was not removed" }
           # Chosen by hand: the OpenGL test game as opengl32.dll.
           Copy-Item "$env:TESTS\TestGameGL.exe" $old
-          Run 0 @("--install", "`"$old\TestGameGL.exe`"", "--as", "opengl32.dll")
+          Run 0 @("--install", "`"$old\TestGameGL.exe`"", "--as", "opengl32.dll", $sp)
           if (-not (Test-Path "$old\opengl32.dll")) { throw "not installed as opengl32.dll" }
           Run 0 @("--remove", "`"$old\TestGameGL.exe`"")
           New-Item -ItemType Directory -Force "$game\BattlEye" | Out-Null
@@ -457,26 +573,41 @@ jobs:
             throw "$when`: the other mod's file is under neither of its two names"
           }
           $root = "$env:RUNNER_TEMP\installfaults"
-          $t = @{ fresh = "$root\t-fresh"; mod = "$root\t-mod"; ours = "$root\t-ours"; oursmod = "$root\t-oursmod" }
-          foreach ($k in $t.Keys) { New-Item -ItemType Directory -Force $t[$k] | Out-Null; Copy-Item "$env:TESTS\TestGame11.exe" $t[$k] }
-          Copy-Item "$env:TESTS\OtherMod.dll" "$($t.mod)\dxgi.dll"
-          Copy-Item "$env:TESTS\OtherMod.dll" "$($t.oursmod)\dxgi.dll"
-          if ((Go @("--install", "`"$($t.ours)\TestGame11.exe`"")) -ne 0) { throw "the template with PushFPS Native could not be made" }
-          if ((Go @("--install", "`"$($t.oursmod)\TestGame11.exe`"", "--keep-other")) -ne 0) { throw "the template with a kept mod could not be made" }
-          $j = (& $app --check "$($t.oursmod)\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
-          if ($j.revision -lt 2 -or $j.record -ne "ok" -or $j.target -ne "TestGame11.exe" -or $j.interrupted -or $j.needsRepair -or -not $j.chain) { throw "json after an install with a kept mod: $($j | ConvertTo-Json -Compress)" }
-          $j = (& $app --check "$($t.mod)\TestGame11.exe" --keep-other --json | Out-String | ConvertFrom-Json)
+          $dir = "$root\game"
+          $sp = "--confirm-single-player"        # the test game is one nobody could check: the player's word
+          # The four starting situations, each made in the game's folder itself (the record of an installation
+          # names its folder) and kept as a copy that Fresh puts back.
+          $t = @{}
+          foreach ($kind in "fresh", "mod", "ours", "oursmod") {
+            if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Copy-Item "$env:TESTS\TestGame11.exe" $dir
+            if ($kind -like "*mod") { Copy-Item "$env:TESTS\OtherMod.dll" "$dir\dxgi.dll" }
+            if ($kind -like "ours*") {
+              $a = @("--install", "`"$dir\TestGame11.exe`"", $sp)
+              if ($kind -eq "oursmod") { $a += "--keep-other" }
+              if ((Go $a) -ne 0) { throw "the starting situation '$kind' could not be made" }
+            }
+            $t[$kind] = "$root\t-$kind"
+            if (Test-Path $t[$kind]) { Remove-Item $t[$kind] -Recurse -Force }
+            Copy-Item $dir $t[$kind] -Recurse
+          }
+          Fresh $dir $t.oursmod
+          $j = (& $app --check "$dir\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+          if ($j.revision -lt 2 -or $j.record -ne "ok" -or $j.target -ne "TestGame11.exe" -or $j.interrupted -or $j.needsRepair -or -not $j.chain -or $j.class -ne "unknown" -or
+              $j.needs -ne "" -or -not $j.singlePlayer) { throw "json after an install with a kept mod: $($j | ConvertTo-Json -Compress)" }
+          Fresh $dir $t.mod
+          $j = (& $app --check "$dir\TestGame11.exe" --keep-other --json | Out-String | ConvertFrom-Json)
           if ($j.plan.Count -lt 3 -or -not ($j.plan[0] -like "Rename the other mod's dxgi.dll to dxgi.chain.dll*")) { throw "the plan for keeping a mod: $($j | ConvertTo-Json -Compress)" }
-          $j = (& $app --check "$($t.mod)\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+          $j = (& $app --check "$dir\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
           if ($j.plan.Count -ne 0) { throw "a plan without the word to keep the mod: $($j | ConvertTo-Json -Compress)" }
           $jobs = @(
-            @{ name = "a first install"; from = "fresh"; args = @("--install"); mod = $false },
-            @{ name = "an install that keeps another mod"; from = "mod"; args = @("--install", "--keep-other"); mod = $true },
+            @{ name = "a first install"; from = "fresh"; args = @("--install", $sp); mod = $false },
+            @{ name = "an install that keeps another mod"; from = "mod"; args = @("--install", "--keep-other", $sp); mod = $true },
             @{ name = "an install over PushFPS Native"; from = "ours"; args = @("--install"); mod = $false },
             @{ name = "an install over PushFPS Native with a kept mod"; from = "oursmod"; args = @("--install"); mod = $true },
             @{ name = "a removal"; from = "ours"; args = @("--remove"); mod = $false },
             @{ name = "a removal that gives a kept mod its name back"; from = "oursmod"; args = @("--remove"); mod = $true })
-          $dir = "$root\game"
           $runs = 0
           foreach ($job in $jobs) {
             $exe = "`"$dir\TestGame11.exe`""
@@ -538,14 +669,14 @@ jobs:
           # Two copies of the app at the same folder at once: one after the other, never mixed.
           for ($round = 0; $round -lt 8; $round++) {
             Fresh $dir $t.mod
-            $a = Start-Process -FilePath $app -ArgumentList @("--install", "`"$dir\TestGame11.exe`"", "--keep-other") -PassThru -NoNewWindow
-            $b = Start-Process -FilePath $app -ArgumentList @("--install", "`"$dir\TestGame11.exe`"", "--keep-other") -PassThru -NoNewWindow
+            $a = Start-Process -FilePath $app -ArgumentList @("--install", "`"$dir\TestGame11.exe`"", "--keep-other", $sp) -PassThru -NoNewWindow
+            $b = Start-Process -FilePath $app -ArgumentList @("--install", "`"$dir\TestGame11.exe`"", "--keep-other", $sp) -PassThru -NoNewWindow
             $a.WaitForExit(); $b.WaitForExit()
             ModSafe $dir "two installs at once"
             $j = (& $app --check "$dir\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
             if ($j.dxgi -ne "ours" -or $j.record -ne "ok" -or $j.interrupted -or -not $j.chain) { throw "two installs at once (exit $($a.ExitCode), $($b.ExitCode)): $($j | ConvertTo-Json -Compress)" }
             $a = Start-Process -FilePath $app -ArgumentList @("--remove", "`"$dir\TestGame11.exe`"") -PassThru -NoNewWindow
-            $b = Start-Process -FilePath $app -ArgumentList @("--install", "`"$dir\TestGame11.exe`"", "--keep-other") -PassThru -NoNewWindow
+            $b = Start-Process -FilePath $app -ArgumentList @("--install", "`"$dir\TestGame11.exe`"", "--keep-other", $sp) -PassThru -NoNewWindow
             $a.WaitForExit(); $b.WaitForExit()
             ModSafe $dir "a removal and an install at once"
             $now = Snap $dir
@@ -588,7 +719,7 @@ jobs:
           $link = "$root\linked"
           if (Test-Path $link) { (Get-Item $link).Delete() }
           New-Item -ItemType Junction -Path $link -Target $dir | Out-Null
-          if ((Go @("--install", "`"$link\TestGame11.exe`"")) -ne 0 -or (Snap $dir) -ne (Snap $t.ours)) { throw "through a link to the game's folder: $(Snap $dir)" }
+          if ((Go @("--install", "`"$link\TestGame11.exe`"", $sp)) -ne 0 -or (Snap $dir) -ne (Snap $t.ours)) { throw "through a link to the game's folder: $(Snap $dir)" }
           if ((Go @("--remove", "`"$link\TestGame11.exe`"")) -ne 0 -or (Snap $dir) -ne (Snap $t.fresh)) { throw "removing through a link to the game's folder: $(Snap $dir)" }
           (Get-Item $link).Delete()
 
@@ -599,7 +730,12 @@ jobs:
           Set-Content -Path "$dir\pushfps-native-target.txt" -Value "TestGame11.exe" -Encoding ascii
           $j = (& $app --check "$dir\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
           if ($j.dxgi -ne "ours" -or $j.record -ne "missing" -or -not $j.needsRepair) { throw "an older installation: $($j | ConvertTo-Json -Compress)" }
-          if ((Go @("--repair", "`"$dir\TestGame11.exe`"")) -ne 0 -or (Snap $dir) -ne (Snap $t.ours)) { throw "an older installation was not repaired: $(Snap $dir)" }
+          if ((Go @("--repair", "`"$dir\TestGame11.exe`"")) -ne 0) { throw "an older installation was not repaired" }
+          # Repaired, its record is right; but that version never asked for the player's word, and a game nobody
+          # could check stays off until it is given.
+          $j = (& $app --check "$dir\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+          if ($j.record -ne "ok" -or $j.needsRepair -or $j.needs -ne "single-player" -or $j.singlePlayer) { throw "an older installation, repaired: $($j | ConvertTo-Json -Compress)" }
+          if ((Go @("--install", "`"$dir\TestGame11.exe`"", $sp)) -ne 0 -or (Snap $dir) -ne (Snap $t.ours)) { throw "an older installation, the word given: $(Snap $dir)" }
           (Get-Content "$dir\pushfps-native-install.ini") -replace "^DllSha256=.*", ("DllSha256=" + ("0" * 64)) | Set-Content "$dir\pushfps-native-install.ini"
           $j = (& $app --check "$dir\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
           if ($j.record -ne "stale" -or -not $j.needsRepair) { throw "a record that does not fit: $($j | ConvertTo-Json -Compress)" }
@@ -608,59 +744,107 @@ jobs:
           if ((Go @("--remove", "`"$dir\TestGame11.exe`"")) -ne 0 -or (Snap $dir) -ne (Snap $t.fresh)) { throw "notes without a file were left: $(Snap $dir)" }
           exit 0
 
-      - name: Steam's record of a game (Valve Anti-Cheat refused, online play needs the player's word)
+      - name: Steam's record of a game (what it says decides; what cannot be read is not taken for safe)
         shell: pwsh
         run: |
-          $app = "build\launcher\Release\PushFPS Native.exe"
+          . .\tests\ci\Native.ps1
           $log = "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log"
           function Run($expect, [string[]]$a) {
-            $p = Start-Process -FilePath $app -ArgumentList $a -Wait -PassThru -NoNewWindow
-            if ($p.ExitCode -ne $expect) { throw "'$a' gave $($p.ExitCode), expected $expect" }
+            $code = Invoke-NativeApp $a
+            if ($code -ne $expect) { throw "'$a' gave $code, expected $expect" }
           }
-          function Play($dir, $pattern, $what) {
+          # The game runs with PushFPS Native working in it, and the log says this.
+          function Works($dir, $pattern, $what) {
+            Remove-Item $log -ErrorAction SilentlyContinue
             & "$dir\TestGame11.exe" --frames 12
             if ($LASTEXITCODE -ne 0) { throw "the game in $dir did not run" }
-            if (-not (Select-String -Path $log -Pattern $pattern -Quiet)) { Get-Content $log | Write-Host; throw $what }
+            if (-not (Select-String -Path $log -Pattern "^\[.*\] swapchain:" -Quiet)) { Get-Content $log | Write-Host; throw "$what`: PushFPS Native did not take the swapchain" }
+            if (-not (Select-String -Path $log -Pattern $pattern -SimpleMatch -Quiet)) { Get-Content $log | Write-Host; throw "$what`: the log does not say '$pattern'" }
+          }
+          # The game runs, PushFPS Native stays out of it, and the log says why.
+          function StaysOut($dir, $pattern, $what) {
+            Remove-Item $log -ErrorAction SilentlyContinue
+            & "$dir\TestGame11.exe" --frames 12
+            if ($LASTEXITCODE -ne 0) { throw "the game in $dir did not run" }
+            if (Select-String -Path $log -Pattern "^\[.*\] swapchain:" -Quiet) { Get-Content $log | Write-Host; throw "$what`: PushFPS Native took the swapchain" }
+            if (-not (Select-String -Path $log -Pattern $pattern -SimpleMatch -Quiet)) { Get-Content $log | Write-Host; throw "$what`: the log does not say '$pattern'" }
           }
           # Both layouts of Steam's app info cache: one file (until November 2026) and 256 shards (since).
           foreach ($v in "v41", "v42") {
             $lib = "$env:RUNNER_TEMP\steamlib-$v"
+            Remove-Item $lib -Recurse -Force -ErrorAction SilentlyContinue
             python scripts/make_steam_fixture.py $lib "$env:TESTS\TestGame11.exe" $v
             if ($LASTEXITCODE -ne 0) { throw "fixture" }
             $apps = "$lib\steamapps\common"
-            Run 3 @("--check", "`"$apps\VacGame\TestGame11.exe`"")
-            Run 3 @("--install", "`"$apps\VacGame\TestGame11.exe`"")
-            Run 3 @("--install", "`"$apps\MultiOnly\TestGame11.exe`"")
+            $vac = "`"$apps\VacGame\TestGame11.exe`""; $multi = "`"$apps\MultiOnly\TestGame11.exe`""
+            $online = "`"$apps\OnlineToo\TestGame11.exe`""; $single = "`"$apps\SinglePlayer\TestGame11.exe`""
+            # Blocked: no word lifts it.
+            Run 3 @("--check", $vac)
+            Run 3 @("--install", $vac)
+            Run 3 @("--install", $vac, "--offline", "--confirm-single-player")
+            Run 3 @("--install", $multi, "--offline", "--confirm-single-player")
             if ((Test-Path "$apps\VacGame\dxgi.dll") -or (Test-Path "$apps\MultiOnly\dxgi.dll")) { throw "installed where Steam lists VAC or multiplayer only" }
-            Run 8 @("--check", "`"$apps\OnlineToo\TestGame11.exe`"")
-            Run 8 @("--install", "`"$apps\OnlineToo\TestGame11.exe`"")
+            # Online play beside single-player: the player's word that they play it offline.
+            Run 8 @("--check", $online)
+            Run 8 @("--install", $online)
             if (Test-Path "$apps\OnlineToo\dxgi.dll") { throw "installed without the player's word to play offline" }
-            Run 0 @("--install", "`"$apps\OnlineToo\TestGame11.exe`"", "--offline")
-            Run 0 @("--check", "`"$apps\SinglePlayer\TestGame11.exe`"")
-            Run 0 @("--install", "`"$apps\SinglePlayer\TestGame11.exe`"")
+            Run 0 @("--install", $online, "--offline")
+            # Single-player and nothing else: verified by Steam's record, no word needed.
+            Run 0 @("--check", $single)
+            Run 0 @("--install", $single)
             # The JSON form PushFPS's Native mode reads.
-            $j = (& $app --check "$apps\VacGame\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
-            if ($j.schema -ne 1 -or $j.code -ne 3 -or -not $j.bySteam -or $j.steamAppId -ne 730001 -or $j.steamName -ne "A VAC Game") { throw "json for the VAC game: $($j | ConvertTo-Json -Compress)" }
-            $j = (& $app --check "$apps\OnlineToo\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
-            if ($j.code -ne 8 -or -not $j.onlineToo -or $j.dxgi -ne "ours") { throw "json for the online game: $($j | ConvertTo-Json -Compress)" }
-            $j = (& $app --check "$apps\SinglePlayer\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
-            if ($j.code -ne 0 -or $j.dxgi -ne "ours" -or $j.version -ne "${{ steps.version.outputs.version }}" -or -not $j.x64 -or $j.graphics -notmatch "Direct3D 11") { throw "json for the single-player game: $($j | ConvertTo-Json -Compress)" }
-            # The DLL checks for itself too: copied by hand beside the VAC game, it stays off.
-            Copy-Item build\Release\dxgi.dll "$apps\VacGame\dxgi.dll"
-            Play "$apps\VacGame" "off: Steam lists Valve Anti-Cheat" "the DLL acted in a game Steam lists with VAC ($v)"
-            if (Select-String -Path $log -Pattern "^\[.*\] swapchain:" -Quiet) { throw "the DLL took the swapchain in a VAC game ($v)" }
-            Play "$apps\OnlineToo" "says to play offline" "the online reminder is missing ($v)"
-            Play "$apps\OnlineToo" "^\[.*\] swapchain:" "PushFPS Native did not run in a single-player game with online play ($v)"
-            Play "$apps\SinglePlayer" "record read" "Steam's record was not read ($v)"
-            Play "$apps\SinglePlayer" "^\[.*\] swapchain:" "PushFPS Native did not run in a single-player Steam game ($v)"
-            Run 0 @("--remove", "`"$apps\OnlineToo\TestGame11.exe`"")
-            Run 0 @("--remove", "`"$apps\SinglePlayer\TestGame11.exe`"")
+            $j = Get-NativeCheck "$apps\VacGame\TestGame11.exe"
+            if ($j.schema -ne 1 -or $j.code -ne 3 -or -not $j.bySteam -or $j.steamAppId -ne 730001 -or $j.steamName -ne "A VAC Game" -or $j.class -ne "blocked") { throw "json for the VAC game: $($j | ConvertTo-Json -Compress)" }
+            $j = Get-NativeCheck "$apps\OnlineToo\TestGame11.exe"
+            if ($j.code -ne 8 -or -not $j.onlineToo -or $j.dxgi -ne "ours" -or $j.class -ne "offline-only" -or $j.needs -ne "" -or -not $j.playsOffline -or $j.store -ne "steam") { throw "json for the online game: $($j | ConvertTo-Json -Compress)" }
+            $j = Get-NativeCheck "$apps\SinglePlayer\TestGame11.exe"
+            if ($j.code -ne 0 -or $j.dxgi -ne "ours" -or $j.version -ne "${{ steps.version.outputs.version }}" -or -not $j.x64 -or $j.graphics -notmatch "Direct3D 11" -or $j.class -ne "verified" -or
+                $j.needs -ne "" -or $j.record -ne "ok") { throw "json for the single-player game: $($j | ConvertTo-Json -Compress)" }
+            # The DLL reads Steam's record for itself, every time the game starts.
+            Works \"$apps\OnlineToo" "on your word that you play it offline" "a single-player game with online play ($v)"
+            Works \"$apps\SinglePlayer" "this game: verified" "a single-player Steam game ($v)"
+            if (-not (Select-String -Path $log -Pattern "record read" -SimpleMatch -Quiet)) { throw "Steam's record was not read ($v)" }
+            # The player's word taken out of the record by hand: the online game is left alone.
+            $ini = "$apps\OnlineToo\pushfps-native-install.ini"
+            (Get-Content $ini) -replace "^PlaysOffline=1", "PlaysOffline=0" | Set-Content $ini
+            StaysOut \"$apps\OnlineToo" "does not hold your word that you play it offline" "the online game without the player's word ($v)"
+            Run 0 @("--install", $online, "--offline")
+            # An update changes the games: the single-player one now lists Valve Anti-Cheat, the other one
+            # multiplayer only. PushFPS Native is still beside both, and stays out of both.
+            python scripts/make_steam_fixture.py $lib "$env:TESTS\TestGame11.exe" $v turned
+            StaysOut \"$apps\SinglePlayer" "off: Steam lists Valve Anti-Cheat" "a game that got Valve Anti-Cheat with an update ($v)"
+            StaysOut \"$apps\OnlineToo" "off: Steam lists this game as multiplayer without a single-player mode" "a game that became multiplayer only ($v)"
+            $j = Get-NativeCheck "$apps\SinglePlayer\TestGame11.exe"
+            if ($j.code -ne 3 -or $j.class -ne "blocked" -or $j.dxgi -ne "ours") { throw "json for the game that got VAC: $($j | ConvertTo-Json -Compress)" }
+            Run 3 @("--install", $single, "--confirm-single-player")
+            # Steam's record cannot be read, and then is gone altogether: nobody can check the games now, and
+            # no word was ever given for the single-player one. Neither is taken for safe.
+            foreach ($state in "broken", "absent") {
+              python scripts/make_steam_fixture.py $lib "$env:TESTS\TestGame11.exe" $v $state
+              StaysOut \"$apps\SinglePlayer" "Steam's record of this game could not be read" "Steam's record $state, single-player game ($v)"
+              StaysOut \"$apps\OnlineToo" "Steam's record of this game could not be read" "Steam's record $state, online game ($v)"
+              $j = Get-NativeCheck "$apps\SinglePlayer\TestGame11.exe"
+              if ($j.code -ne 13 -or $j.class -ne "unknown" -or $j.needs -ne "single-player" -or $j.steamInfoRead) { throw "json with Steam's record $state`: $($j | ConvertTo-Json -Compress)" }
+            }
+            # With the player's own word it works again, and says on whose word.
+            Run 0 @("--install", $single, "--confirm-single-player")
+            Works \"$apps\SinglePlayer" "on your word that it is a single-player game without anti-cheat" "a game nobody could check, on the player's word ($v)"
+            # Steam's record back as it was: the record decides again.
+            python scripts/make_steam_fixture.py $lib "$env:TESTS\TestGame11.exe" $v
+            Works \"$apps\SinglePlayer" "this game: verified" "Steam's record readable again ($v)"
+            Works \"$apps\OnlineToo" "on your word that you play it offline" "Steam's record readable again, online game ($v)"
+            Run 0 @("--remove", $online)
+            Run 0 @("--remove", $single)
+            if ((Test-Path "$apps\OnlineToo\dxgi.dll") -or (Test-Path "$apps\SinglePlayer\pushfps-native-install.ini")) { throw "not removed from the Steam games" }
           }
+          exit 0
 
       - name: Screenshots of the in-game menu
         shell: pwsh
         run: |
           python -m pip install --quiet pillow
+          . .\tests\ci\Native.ps1
+          Install-Native "$env:TESTS\TestGame11.exe"
           $env:PUSHFPS_NATIVE_TEST_FG = "2"
           $env:PUSHFPS_NATIVE_TEST_MENU = "1"
           # The menu draws the mouse pointer: keep the build machine's pointer off the game's window.
@@ -740,6 +924,7 @@ jobs:
       - name: Direct3D 10 through PushFPS Native (the build machine's display driver)
         shell: pwsh
         run: |
+          . .\tests\ci\Native.ps1
           $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
           $runs = @(
             @{ arch = "x64"; args = @("--hardware"); fg = 2; extra = @() },
@@ -754,7 +939,7 @@ jobs:
             Remove-Item $folder, $dir -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force $folder | Out-Null
             Copy-Item "$bin\tests\Release\TestGame10.exe" $folder
-            Copy-Item "$bin\Release\pushfps-native.dll" "$folder\dxgi.dll"
+            Install-Native "$folder\TestGame10.exe" "dxgi.dll"
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
             Write-Host "=== TestGame10 ($($r.arch)) $($r.args) at $($r.fg)X"

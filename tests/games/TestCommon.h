@@ -27,6 +27,8 @@ struct Args {
     bool resize = true;          // ResizeBuffers half way, to the window's size, as a game does after alt-tab
     bool pretty = false;         // a calm landscape for screenshots instead of the test scene
     int depth = 0;               // Direct3D 11: also a depth buffer with the scene's depth, 1 standard (near 0), 2 reversed (near 1)
+    std::string lateModule;      // Direct3D 11: a DLL loaded at the tenth frame, as some anti-cheats are loaded long after the start
+    double seconds = 0;          // Direct3D 11: frames are shown for at least this long (after the --frames it asks for)
 };
 
 inline Args parse(int argc, char** argv) {
@@ -43,6 +45,8 @@ inline Args parse(int argc, char** argv) {
         else if (s == "--pretty") a.pretty = true;
         else if (s == "--depth") a.depth = 1;
         else if (s == "--depth-reversed") a.depth = 2;
+        else if (s == "--late-module" && i + 1 < argc) a.lateModule = argv[++i];
+        else if (s == "--seconds" && i + 1 < argc) a.seconds = std::atof(argv[++i]);
     }
     return a;
 }
