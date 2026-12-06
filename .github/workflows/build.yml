@@ -14,6 +14,11 @@ on:
         description: "Publish a release with this tag (vX.Y.Z); empty: build and test only"
         required: false
         default: ""
+      private_draft:
+        description: "A build for the owner to try: put the package into a draft release (no tag, not published, never seen by the updater)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -1259,6 +1264,34 @@ jobs:
           git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Screenshots from ${GITHUB_SHA}"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots
+
+  private-draft:
+    # A build for the owner to try before a release. A draft release has no tag until someone publishes it,
+    # is shown only to people who can write to the repository, is never "latest", and the app's updater
+    # never sees it. What to try is in packaging/private-test-notes.md.
+    needs: [build, checks]
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.private_draft == 'true' && needs.build.outputs.tag == ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: package
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          RUN: ${{ github.run_id }}
+        run: |
+          zip="$(ls package/*.zip | head -1)"
+          test -f "$zip"
+          named="package/PushFPS-Native-${VERSION}-test-${RUN}-win64.zip"
+          cp "$zip" "$named"
+          { echo "Private test build ${RUN} of PushFPS Native ${VERSION}, from commit ${GITHUB_SHA} on ${GITHUB_REF_NAME}. Not a release."; echo; cat packaging/private-test-notes.md; echo; echo "SHA-256 of the zip: $(sha256sum "$named" | cut -d' ' -f1)"; } > notes.md
+          gh release create "private-test-${RUN}" "$named" --repo "$GITHUB_REPOSITORY" --draft --title "Private test build ${RUN} (not a release)" --notes-file notes.md --target "${GITHUB_SHA}"
 
   release:
     needs: [build, checks]

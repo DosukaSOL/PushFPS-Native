@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 cmake_minimum_required(VERSION 3.24)
-project(PushFPSNative VERSION 1.1.0 LANGUAGES C CXX)
+project(PushFPSNative VERSION 1.1.90 LANGUAGES C CXX)
 
 set(PFN_VERSION_STRING "${PROJECT_VERSION}" CACHE STRING "The version shown and stamped into the files")
 set(CMAKE_CXX_STANDARD 20)
