@@ -8,6 +8,8 @@
 #include <d3d10_1.h>
 #include <wrl/client.h>
 
+#include <cstdio>
+
 #include "../core/Log.h"
 #include "../engine/Engine.h"
 #include "../hooks/Hooks.h"
@@ -25,7 +27,8 @@ public:
 
     bool init(Engine& engine, std::string& why) override {
         if (!engine.keyedMutex()) { why = "the engine was not made for Direct3D 10"; return false; }
-        return true;
+        // Opened now, while the game can still get its own swapchain if this card cannot share them.
+        return open(engine, why);
     }
 
     bool makeBuffers(UINT, UINT width, UINT height, DXGI_FORMAT format, DXGI_FORMAT storage, UINT usage, DXGI_SAMPLE_DESC samples,
@@ -68,17 +71,40 @@ public:
     UINT bufferCount() const override { return 1; }
     bool keyed() const override { return true; }
 
+    // The engine's shared textures, opened on the game's device (again after the engine made new ones).
+    bool open(Engine& engine, std::string& why) {
+        if (slotsGeneration_ == engine.generation()) return true;
+        hooks::Internal guard;
+        for (int i = 0; i < Engine::kSlots; ++i) {
+            slots_[i].Reset();
+            mutexes_[i].Reset();
+            HRESULT hr = device_->OpenSharedResource(engine.slotHandle(i), IID_PPV_ARGS(&slots_[i]));
+            if (FAILED(hr)) {          // some drivers hand out only the resource or the DXGI interface
+                ComPtr<ID3D10Resource> r;
+                ComPtr<IDXGIResource> d;
+                if (SUCCEEDED(device_->OpenSharedResource(engine.slotHandle(i), IID_PPV_ARGS(&r)))) hr = r.As(&slots_[i]);
+                else if (SUCCEEDED(device_->OpenSharedResource(engine.slotHandle(i), IID_PPV_ARGS(&d)))) hr = d.As(&slots_[i]);
+            }
+            if (SUCCEEDED(hr)) hr = slots_[i].As(&mutexes_[i]);
+            if (FAILED(hr)) {
+                char t[96];
+                std::snprintf(t, sizeof t, "Direct3D 10 cannot open PushFPS Native's frames on this graphics card (0x%08lx)", static_cast<unsigned long>(hr));
+                why = t;
+                slots_[i].Reset();
+                return false;
+            }
+        }
+        slotsGeneration_ = engine.generation();
+        return true;
+    }
+
     bool copy(Engine& engine, UINT, int slot, UINT64, UINT64) override {
         if (slotsGeneration_ != engine.generation()) {
-            for (int i = 0; i < Engine::kSlots; ++i) {
-                slots_[i].Reset();
-                mutexes_[i].Reset();
-                if (FAILED(device_->OpenSharedResource(engine.slotHandle(i), IID_PPV_ARGS(&slots_[i]))) || FAILED(slots_[i].As(&mutexes_[i]))) {
-                    PFN_LOG("game side: shared texture %d could not be opened on Direct3D 10", i);
-                    return false;
-                }
+            std::string why;
+            if (!open(engine, why)) {
+                PFN_LOG("game side: %s", why.c_str());
+                return false;
             }
-            slotsGeneration_ = engine.generation();
         }
         if (mutexes_[slot]->AcquireSync(0, 1000) != S_OK) {
             PFN_LOG("game side: a shared texture was not handed back in 1 s");

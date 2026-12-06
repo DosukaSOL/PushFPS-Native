@@ -97,10 +97,22 @@ int main(int argc, char** argv) {
     // The test game's frames, as it stored them (8-bit), to find which ones each pair holds.
     std::vector<Image> frames;
     for (int k = 0; k < 200; ++k) frames.push_back(from8(testgame::frame(a, k), w, h, a.bgra));
+    // A 32-bit test game computes its scene with the 32-bit runtime's float functions, which can differ from
+    // this 64-bit program's in the last step of a few pixels: a frame is the closest one within 3 of 255
+    // (the scene's frames differ from each other far more than that).
     auto whichFrame = [&](const Image& im) {
-        for (int k = 0; k < int(frames.size()); ++k)
-            if (maxDiff(im, frames[size_t(k)]) < 0.5 / 255.0) return k;
-        return -1;
+        int best = -1;
+        double bestDiff = 1e9;
+        for (int k = 0; k < int(frames.size()); ++k) {
+            const double d = maxDiff(im, frames[size_t(k)]);
+            if (d < 0.5 / 255.0) return k;
+            if (d < bestDiff) { bestDiff = d; best = k; }
+        }
+        if (bestDiff >= 3.0 / 255.0) {
+            std::printf("  no game frame within 3/255 (closest: frame %d, %.1f/255 apart)\n", best, bestDiff * 255.0);
+            return -1;
+        }
+        return best;
     };
 
     std::map<int, std::string> pairs;

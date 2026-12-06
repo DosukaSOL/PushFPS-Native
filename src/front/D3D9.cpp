@@ -267,9 +267,16 @@ HRESULT STDMETHODCALLTYPE hSwapPresent(IDirect3DSwapChain9* swap, const RECT* sr
 HRESULT STDMETHODCALLTYPE hReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* pp) {
     Front* f = (hooks::internalCall() || !pp) ? nullptr : find(device);
     if (!f) return g_reset(device, pp);
+    // Direct3D 9 (not 9Ex) resets only once every object of the default pool is gone, PushFPS Native's
+    // own query included; the copies of the back buffer finish first.
+    f->copier.waitIdle();
+    f->flush.Reset();
     D3DPRESENT_PARAMETERS used = forced(*pp);
     const HRESULT hr = g_reset(device, &used);
-    if (FAILED(hr)) return hr;
+    if (FAILED(hr)) {
+        makeFlushQuery(*f);
+        return hr;
+    }
     writeBack(*pp, used);
     afterReset(*f, device, *pp);
     return hr;

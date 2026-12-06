@@ -33,8 +33,12 @@ jobs:
         run: |
           $tag = "${{ github.event.inputs.release_tag }}"
           if (-not $tag -and "${{ github.ref_type }}" -eq "tag") { $tag = "${{ github.ref_name }}" }
-          $v = if ($tag) { $tag.TrimStart("v") } else { "1.0.1" }
+          # The version is CMakeLists.txt's; a release tag must name the same one.
+          $cm = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(PushFPSNative VERSION (\d+\.\d+\.\d+)').Groups[1].Value
+          if (-not $cm) { throw "no version in CMakeLists.txt" }
+          $v = if ($tag) { $tag.TrimStart("v") } else { $cm }
           if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "A release tag is vX.Y.Z: '$tag'" }
+          if ($v -ne $cm) { throw "the release tag $tag is not CMakeLists.txt's version $cm" }
           "version=$v" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
 
@@ -501,6 +505,26 @@ jobs:
       version: ${{ steps.version.outputs.version }}
 
   # The menu screenshots, kept on the `screenshots` branch for the README and the website.
+  signing-key:
+    # Says whether the secret UPDATE_SIGNING_KEY is set and is the key whose public half is in the app (by its
+    # fingerprint). It never signs anything and never prints the key.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: The update signing key
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then echo "UPDATE_SIGNING_KEY: not set (releases will not be signed)"; exit 0; fi
+          umask 077
+          key="$(mktemp)"
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+          fp="$(openssl pkey -in "$key" -pubout -outform DER 2>/dev/null | sha256sum | cut -c1-16)"
+          rm -f "$key"
+          if [ "$fp" = "01a5c79c632e7296" ]; then echo "UPDATE_SIGNING_KEY: set, and it is the app's key"
+          else echo "::warning::UPDATE_SIGNING_KEY is set but is not the app's key (or not a key)"; fi
+
   screenshots:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'

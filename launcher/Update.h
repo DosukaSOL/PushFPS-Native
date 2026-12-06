@@ -28,10 +28,11 @@ bool managedByPushFps();           // a copy PushFPS brought along: PushFPS upda
 // Copies the running app's files into installFolder(), makes the shortcut and the entry in Windows' list
 // of apps, and starts the installed app. False with why.
 bool installApp(std::wstring& why, bool start);
-// Removes the app: PushFPS Native from every game in `games` first, then the shortcut, the entry and the
-// folder (once this app has closed). The settings and logs in %LOCALAPPDATA%\PushFPS Native are kept.
 // True when PushFPS has its own copy of PushFPS Native (its Native mode), which shares the game list.
 bool pushFpsKeepsNative();
+// Removes the app: PushFPS Native from every game in `games` first (unless pushFpsKeepsNative()), then the
+// shortcut, the entry and the folder (once this app has closed). The settings and logs in
+// %LOCALAPPDATA%\PushFPS Native are kept.
 bool uninstallApp(const std::vector<std::wstring>& games, std::wstring& why);
 // Whether `signature` is a valid signature of the file `path` with the key in UpdateKey.h (the release
 // job checks its own signature with this, through the app, before it publishes).
