@@ -49,6 +49,9 @@ struct Settings {
     bool menuCtrl = true;
     bool menuShift = true;
     bool menuAlt = false;
+    // The game these settings are for: its program's true path (UTF-8). Empty in a file an older version
+    // wrote. Not a setting: it names the file's game (GameProfile.h), and is written back as it was read.
+    std::string gamePath;
     // Recording (videos go to recordFolder, or Videos\PushFPS Native when it is empty)
     std::string recordFolder;     // UTF-8; set by the app's folder picker
     int recordSize = 1080;        // 0 the game's own, else the short side: 2160, 1440, 1080, 720
@@ -99,6 +102,9 @@ struct Settings {
         enhanceModel = std::clamp(enhanceModel, 0, 1);
         look = look.clamped();
         if (recordFolder.size() > 1024) recordFolder.clear();
+        if (gamePath.size() > 4096) gamePath.clear();
+        for (char& c : gamePath)
+            if (static_cast<unsigned char>(c) < 32) c = '_';
         for (char& c : recordFolder)
             if (static_cast<unsigned char>(c) < 32) c = '_';
         recordSize = recordSize <= 0 ? 0 : recordSize >= 2160 ? 2160 : recordSize >= 1440 ? 1440 : recordSize >= 1080 ? 1080 : 720;
@@ -212,6 +218,7 @@ inline Settings parse(const std::string& text) {
         else if (k == "MenuShift") s.menuShift = toBool(v, s.menuShift);
         else if (k == "MenuAlt") s.menuAlt = toBool(v, s.menuAlt);
         else if (k == "RecordFolder") s.recordFolder = v;
+        else if (k == "GamePath") s.gamePath = v;
         else if (k == "RecordSize" && toInt(v, i)) s.recordSize = i;
         else if (k == "RecordTall") s.recordTall = toBool(v, s.recordTall);
         else if (k == "RecordFill") s.recordFill = toBool(v, s.recordFill);
@@ -321,7 +328,7 @@ inline std::string write(const Settings& in) {
                   "EnhanceMaxDarken=%d\n",
                   s.enhance, s.enhanceSize, s.enhanceModel, s.look.tone, s.look.detail, s.look.total, s.look.brighten, s.look.darken, s.look.color, s.look.shadows,
                   s.look.midtones, s.look.highlights, s.look.hue, s.look.maxBrighten, s.look.maxDarken);
-    return std::string(buf) + more + "RecordFolder=" + s.recordFolder + "\n";
+    return std::string(buf) + more + "RecordFolder=" + s.recordFolder + "\n" + (s.gamePath.empty() ? std::string() : "GamePath=" + s.gamePath + "\n");
 }
 
 // Whether a text is a settings file as write() makes one (it always names these two keys), and not one

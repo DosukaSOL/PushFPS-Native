@@ -103,13 +103,13 @@ and none needs the game to have started.
 | **Remove** | `--remove <game.exe>` | Takes PushFPS Native out and gives a mod it kept its name back: the folder is as it was before. | The game's folder. |
 
 Switching off works whatever state the settings file is in. A file that is not a settings file as
-PushFPS Native writes one (damaged, cut off, written over) is kept beside it as `<game>.exe.ini.damaged`,
+PushFPS Native writes one (damaged, cut off, written over) is copied beside it as `<its name>.damaged`,
 and a new file with the standard settings takes its place. The app reads the file back afterwards and
 reports what the file says: when it could not be written, it says so, and nothing was switched.
 `--check --json` has `"enabled"` (revision 3).
 
-The game reads the switch when it starts. A game that is still running (or hangs) has to be closed
-first; its own menu would otherwise write its settings again.
+The switch holds from the game's next start. A game that is running takes it within a second or two
+(it looks once a second whether the app has written its settings); one that hangs has to be closed.
 
 Every change the app makes is written to `%LOCALAPPDATA%\PushFPS Native\logs\app.log`: the time, the
 app's version, what was asked (install, remove, repair, switch off, switch on), the game, the exit code

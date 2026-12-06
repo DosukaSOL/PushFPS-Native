@@ -73,7 +73,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -217,12 +217,13 @@ jobs:
             $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
             Write-Host "=== $($r.game) $($r.args) at $($r.fg)X"
             Install-Native "$env:TESTS\$($r.game).exe"
+            $log = Get-NativeLog "$env:TESTS\$($r.game).exe"
             & "$env:TESTS\$($r.game).exe" @($r.args)
             $code = $LASTEXITCODE
-            Get-Content "$logs\$($r.game).exe.log" -ErrorAction SilentlyContinue
+            Get-Content $log -ErrorAction SilentlyContinue
             if ($code -ne 0) { Write-Host "::error::$($r.game) failed through PushFPS Native"; $failed++; continue }
-            if (Select-String -Path "$logs\$($r.game).exe.log" -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$($r.game) $($r.args): a hand-over step was refused"; $failed++ }
-            if ($r.log -and -not (Select-String -Path "$logs\$($r.game).exe.log" -Pattern $r.log -SimpleMatch -Quiet)) {
+            if (Select-String -Path $log -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$($r.game) $($r.args): a hand-over step was refused"; $failed++ }
+            if ($r.log -and -not (Select-String -Path $log -Pattern $r.log -SimpleMatch -Quiet)) {
               Write-Host "::error::$($r.game) $($r.args): the log does not say '$($r.log)'"; $failed++
             }
             & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
@@ -304,7 +305,7 @@ jobs:
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_ENHANCE = if ($r.folder) { $r.folder } else { $fake }
             $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
-            $log = "$logs\$($r.game).exe.log"
+            $log = Get-NativeLog "$folder\$($r.game).exe"
             Remove-Item $log -ErrorAction SilentlyContinue
             Write-Host "=== $n. $name"
             $p = Start-Process -FilePath "$folder\$($r.game).exe" -ArgumentList $r.args -PassThru -NoNewWindow -RedirectStandardOutput $out
@@ -392,7 +393,7 @@ jobs:
             Write-Host "=== recording: $($r.script), layout $($r.layout), replay $($r.replay)"
             & "$env:TESTS\TestGame11.exe" --frames $r.frames --no-resize
             $code = $LASTEXITCODE
-            Get-Content "$logs\TestGame11.exe.log" -ErrorAction SilentlyContinue | Select-String "record|replay|sound|Media"
+            Get-Content (Get-NativeLog "$env:TESTS\TestGame11.exe") -ErrorAction SilentlyContinue | Select-String "record|replay|sound|Media"
             if ($code -ne 0) { Write-Host "::error::the test game failed while recording"; $failed++; continue }
             Get-ChildItem $dir -Filter *.mp4 | Format-Table Name, Length
             foreach ($c in $r.checks) {
@@ -415,7 +416,7 @@ jobs:
         run: |
           . .\tests\ci\Native.ps1
           Install-Native "$env:TESTS\TestGame11.exe"
-          $log = "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log"
+          $log = Get-NativeLog "$env:TESTS\TestGame11.exe"
           $planted = "another program's file"
           $failed = 0
           function Fail([string]$what) { Write-Host "::error::$what"; $script:failed++ }
@@ -551,13 +552,14 @@ jobs:
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
             Write-Host "=== $($r.game) ($($r.arch)) as $($r.as).dll $($r.args) at $($r.fg)X"
-            Remove-Item "$logs\$($r.game).exe.log" -ErrorAction SilentlyContinue
+            $log = Get-NativeLog "$folder\$($r.game).exe"
+            Remove-Item $log -ErrorAction SilentlyContinue
             & "$folder\$($r.game).exe" --frames 40 @($r.args)
             $code = $LASTEXITCODE
-            Get-Content "$logs\$($r.game).exe.log" -ErrorAction SilentlyContinue
+            Get-Content $log -ErrorAction SilentlyContinue
             if ($code -ne 0) { Write-Host "::error::$name failed through PushFPS Native"; $failed++; continue }
-            if (Select-String -Path "$logs\$($r.game).exe.log" -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$name`: a hand-over step was refused"; $failed++ }
-            if (-not (Select-String -Path "$logs\$($r.game).exe.log" -Pattern $r.log -SimpleMatch -Quiet)) { Write-Host "::error::$name did not go through PushFPS Native"; $failed++; continue }
+            if (Select-String -Path $log -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$name`: a hand-over step was refused"; $failed++ }
+            if (-not (Select-String -Path $log -Pattern $r.log -SimpleMatch -Quiet)) { Write-Host "::error::$name did not go through PushFPS Native"; $failed++; continue }
             & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
             if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $name"; $failed++ }
           }
@@ -580,12 +582,13 @@ jobs:
           Copy-Item "build\tests\Release\TestGame10.exe" $folder
           Install-Native "$folder\TestGame10.exe" "dxgi.dll"
           Write-Host "=== TestGame10 (x64) on WARP itself"
-          Remove-Item "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
+          $log = Get-NativeLog "$folder\TestGame10.exe"
+          Remove-Item $log -ErrorAction SilentlyContinue
           & "$folder\TestGame10.exe" --frames 20
           $code = $LASTEXITCODE
-          Get-Content "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
+          Get-Content $log -ErrorAction SilentlyContinue
           if ($code -ne 0) { Write-Host "::error::the Direct3D 10 game on WARP failed"; $failed++ }
-          elseif (-not (Select-String -Path "$logs\TestGame10.exe.log" -Pattern "swapchain: Direct3D 10", "The game gets its own swapchain" -SimpleMatch -Quiet)) { Write-Host "::error::no log of the Direct3D 10 game on WARP"; $failed++ }
+          elseif (-not (Select-String -Path $log -Pattern "swapchain: Direct3D 10", "The game gets its own swapchain" -SimpleMatch -Quiet)) { Write-Host "::error::no log of the Direct3D 10 game on WARP"; $failed++ }
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           if ($failed) { throw "$failed runs failed" }
 
@@ -651,7 +654,7 @@ jobs:
             $env:PUSHFPS_NATIVE_TEST_DIR = "$env:RUNNER_TEMP\fault-frames-$n"
             $env:PUSHFPS_NATIVE_TEST_FG = "2"
             $env:PUSHFPS_NATIVE_TEST_FAULT = $r.fault
-            $log = "$logs\$($r.game).exe.log"
+            $log = Get-NativeLog "$folder\$($r.game).exe"
             Remove-Item $log -ErrorAction SilentlyContinue
             Write-Host "=== $n. $name"
             $a = @("--frames", "40") + $r.args
@@ -726,7 +729,7 @@ jobs:
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_FG = "2"
             $env:PUSHFPS_NATIVE_TEST_FAULT = $r.fault
-            $log = "$logs\$($r.game).exe.log"
+            $log = Get-NativeLog "$folder\$($r.game).exe"
             Remove-Item $log -ErrorAction SilentlyContinue
             Write-Host "=== $n. $name"
             $a = @("--frames", "40") + $r.args
@@ -777,7 +780,7 @@ jobs:
           }
           # Runs the game and checks that PushFPS Native stayed out, with this reason in its log.
           function StaysOut($dir, $reason, $what, $exe = "TestGame11.exe") {
-            $log = "$logs\$exe.log"
+            $log = Get-NativeLog "$dir\$exe"
             Remove-Item $log -ErrorAction SilentlyContinue
             & "$dir\$exe" --frames 12
             if ($LASTEXITCODE -ne 0) { throw "$what`: the game did not run" }
@@ -787,7 +790,7 @@ jobs:
             Write-Host "out: $what"
           }
           function GoesIn($dir, $what) {
-            $log = "$logs\TestGame11.exe.log"
+            $log = Get-NativeLog "$dir\TestGame11.exe"
             Remove-Item $log -ErrorAction SilentlyContinue
             & "$dir\TestGame11.exe" --frames 12
             if ($LASTEXITCODE -ne 0) { throw "$what`: the game did not run" }
@@ -799,7 +802,7 @@ jobs:
           $ok = NewGame "installed"
           Install-Native "$ok\TestGame11.exe"
           GoesIn $ok "installed by the app"
-          if (-not (Select-String -Path "$logs\TestGame11.exe.log" -Pattern "this game: unknown" -SimpleMatch -Quiet)) { throw "the log does not name the game's class" }
+          if (-not (Select-String -Path (Get-NativeLog "$ok\TestGame11.exe") -Pattern "this game: unknown" -SimpleMatch -Quiet)) { throw "the log does not name the game's class" }
 
           # The two off switches.
           $env:PUSHFPS_NATIVE_DISABLE = "1"
@@ -872,7 +875,7 @@ jobs:
           $far = "$env:RUNNER_TEMP\elsewhere"
           New-Item -ItemType Directory -Force $far | Out-Null
           Copy-Item "$env:TESTS\OtherMod.dll" "$far\EasyAntiCheat_x64.dll"
-          $log = "$logs\TestGame11.exe.log"
+          $log = Get-NativeLog "$d\TestGame11.exe"
           Remove-Item $log -ErrorAction SilentlyContinue
           & "$d\TestGame11.exe" --frames 30 --seconds 6 --no-resize --late-module "$far\EasyAntiCheat_x64.dll"
           if ($LASTEXITCODE -ne 0) { throw "the game with a late module did not run" }
@@ -904,7 +907,7 @@ jobs:
           Copy-Item "$env:TESTS\TestGame12.exe" $game
           & "$game\TestGame12.exe" --frames 10
           if ($LASTEXITCODE -ne 0) { throw "another program in the folder did not run" }
-          if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame12.exe.log" -Pattern "off: installed for TestGame11.exe" -Quiet)) { throw "PushFPS Native acted in a program it was not installed for" }
+          if (-not (Select-String -Path (Get-NativeLog "$game\TestGame12.exe") -Pattern "off: installed for TestGame11.exe" -Quiet)) { throw "PushFPS Native acted in a program it was not installed for" }
           Remove-Item "$game\TestGame12.exe"
           Run 0 @("--remove", "`"$game\TestGame11.exe`"")
           if (Test-Path "$game\pushfps-native-target.txt") { throw "the target file was left behind" }
@@ -923,8 +926,8 @@ jobs:
           if (-not (Select-String -Path "$game\othermod-callback.txt" -Pattern "passed on: as Windows answers" -SimpleMatch -Quiet)) { throw "the kept mod's call back into PushFPS Native was not passed on to Windows" }
           if (-not (Select-String -Path "$game\othermod-callback.txt" -Pattern "factory: as Windows answers" -SimpleMatch -Quiet)) { throw "the kept mod's call for a factory did not get Windows' own answer" }
           Remove-Item "$game\othermod-callback.txt"
-          if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log" -Pattern "dxgi.chain.dll beside the game" -Quiet)) { throw "the chained mod was not loaded" }
-          if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log" -Pattern "^\[.*\] swapchain:" -Quiet)) { throw "PushFPS Native did not take the swapchain with a chained mod" }
+          if (-not (Select-String -Path (Get-NativeLog "$game\TestGame11.exe") -Pattern "dxgi.chain.dll beside the game" -Quiet)) { throw "the chained mod was not loaded" }
+          if (-not (Select-String -Path (Get-NativeLog "$game\TestGame11.exe") -Pattern "^\[.*\] swapchain:" -Quiet)) { throw "PushFPS Native did not take the swapchain with a chained mod" }
           $other = (Get-FileHash "$env:TESTS\OtherMod.dll").Hash
           if ((Get-FileHash "$game\dxgi.chain.dll").Hash -ne $other) { throw "dxgi.chain.dll is not the other mod's file" }
           Run 0 @("--remove", "`"$game\TestGame11.exe`"")
@@ -954,7 +957,7 @@ jobs:
           if (-not (Test-Path "$old\d3d9.dll") -or (Get-FileHash "$old\d3d9.dll").Hash -ne (Get-FileHash build32\Release\pushfps-native.dll).Hash) { throw "the 32-bit DLL was not installed as d3d9.dll" }
           & "$old\TestGame9.exe" --frames 20
           if ($LASTEXITCODE -ne 0) { throw "the Direct3D 9 game did not run with PushFPS Native" }
-          if (-not (Select-String -Path "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame9.exe.log" -Pattern "Direct3D 9 device:" -SimpleMatch -Quiet)) { throw "the Direct3D 9 game did not go through PushFPS Native" }
+          if (-not (Select-String -Path (Get-NativeLog "$old\TestGame9.exe") -Pattern "Direct3D 9 device:" -SimpleMatch -Quiet)) { throw "the Direct3D 9 game did not go through PushFPS Native" }
           Run 1 @("--install", "`"$old\TestGame9.exe`"", "--as", "opengl32.dll")
           Run 0 @("--remove", "`"$old\TestGame9.exe`"")
           if (Test-Path "$old\d3d9.dll") { throw "d3d9.dll was not removed" }
@@ -978,8 +981,6 @@ jobs:
           Copy-Item "$env:TESTS\TestGame11.exe" $game
           $exe = "$game\TestGame11.exe"
           $data = "$env:LOCALAPPDATA\PushFPS Native"
-          $ini = "$data\games\TestGame11.exe.ini"
-          $log = "$data\logs\TestGame11.exe.log"
           $appLog = "$data\logs\app.log"
           function Run($expect, [string[]]$a) {
             $p = Start-Process -FilePath $app -ArgumentList $a -Wait -PassThru -NoNewWindow
@@ -999,12 +1000,17 @@ jobs:
             $new = @(Get-Content $appLog | Select-Object -Skip $script:logStart)
             if (-not ($new | Select-String -Pattern $pattern -Quiet)) { $new | Write-Host; throw "the app's log does not say: $what" }
           }
-          # What an earlier step left of this game's settings is put back at the end.
-          $kept = if (Test-Path $ini) { [System.IO.File]::ReadAllBytes($ini) } else { $null }
-          Remove-Item $ini, "$ini.damaged", "$ini.tmp" -ErrorAction SilentlyContinue
           $script:logStart = if (Test-Path $appLog) { @(Get-Content $appLog).Count } else { 0 }
 
           Install-Native $exe
+          # This game's own settings file and log (the test game is installed in many folders by this build: the
+          # first has the plain names, this one has names of its own). The installation wrote the game's name
+          # into its settings file.
+          $ini = Get-NativeSettings $exe
+          $log = Get-NativeLog $exe
+          Write-Host "settings: $ini`nlog: $log"
+          Remove-Item "$ini.damaged", "$ini.tmp" -ErrorAction SilentlyContinue
+          if (-not (Select-String -Path $ini -Pattern "^GamePath=.*\\wayout\\TestGame11\.exe$" -Quiet)) { Get-Content $ini | Write-Host; throw "the settings file does not name its game" }
           $installed = Folder
           $j = Get-NativeCheck $exe
           if ($j.revision -ne 3 -or $j.enabled -ne $true) { throw "json after installing: $($j | ConvertTo-Json -Compress)" }
@@ -1093,8 +1099,82 @@ jobs:
           Logged "  repair  .*TestGame11\.exe  -> 0  Repaired:" "a repair that repaired"
           Logged "  remove  .*TestGame11\.exe  -> 0  " "a removal"
 
-          Remove-Item $ini, "$ini.damaged" -ErrorAction SilentlyContinue
-          if ($null -ne $kept) { [System.IO.File]::WriteAllBytes($ini, $kept) }
+          Remove-Item "$ini.damaged" -ErrorAction SilentlyContinue
+          exit 0
+
+      - name: Two games with the same file name do not share settings or logs
+        shell: pwsh
+        run: |
+          . .\tests\ci\Native.ps1
+          $data = "$env:LOCALAPPDATA\PushFPS Native"
+          $root = "$env:RUNNER_TEMP\twins"
+          Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "$data\games\Twin.exe*", "$data\games\Olden.exe*" -ErrorAction SilentlyContinue
+          # The test game under a name no other step uses, in two folders: two games called Twin.exe.
+          $one = "$root\one\Twin.exe"; $two = "$root\two\Twin.exe"
+          foreach ($g in $one, $two) {
+            New-Item -ItemType Directory -Force (Split-Path $g) | Out-Null
+            Copy-Item "$env:TESTS\TestGame11.exe" $g
+            Install-Native $g
+          }
+          $a = Get-NativeCheck $one; $b = Get-NativeCheck $two
+          Write-Host "one: $($a.gameId) $($a.settingsFile) $($a.logFile)`ntwo: $($b.gameId) $($b.settingsFile) $($b.logFile)"
+          if ($a.gameId -notmatch "^[0-9a-f]{16}$" -or $a.gameId -eq $b.gameId) { throw "the two games are not told apart" }
+          if ($a.settingsFile -ne "Twin.exe.ini" -or $a.logFile -ne "Twin.exe.log") { throw "the first game does not have the plain names: $($a.settingsFile), $($a.logFile)" }
+          if ($b.settingsFile -ne "Twin.exe.$($b.gameId.Substring(0, 8)).ini" -or $b.logFile -ne "Twin.exe.$($b.gameId.Substring(0, 8)).log") { throw "the second game does not have names of its own: $($b.settingsFile), $($b.logFile)" }
+          # The same game, asked for with another spelling of its path, is the same game.
+          $spelled = Get-NativeCheck ($one.ToUpper().Replace("\", "/"))
+          if ($spelled.gameId -ne $a.gameId -or $spelled.settingsFile -ne $a.settingsFile) { throw "another spelling of the path made another game" }
+          # One is switched off: the other is not, and each says so in its own log.
+          function Plays([string]$exe, [bool]$on, [string]$what) {
+            $j = Get-NativeCheck $exe
+            $log = "$data\logs\$($j.logFile)"
+            Remove-Item $log -ErrorAction SilentlyContinue
+            & $exe --frames 12 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "${what}: the game did not run" }
+            $took = [bool](Select-String -Path $log -Pattern "^\[.*\] swapchain:" -Quiet)
+            if ($took -ne $on) { Get-Content $log | Write-Host; throw "${what}: PushFPS Native was $(if ($took) { 'working' } else { 'off' })" }
+            if (-not (Select-String -Path $log -Pattern "settings: $($j.settingsFile)" -SimpleMatch -Quiet)) { Get-Content $log | Write-Host; throw "${what}: the log does not name the game's own settings file" }
+          }
+          if ((Invoke-NativeApp @("--disable", "`"$two`"")) -ne 0) { throw "--disable" }
+          if ((Get-NativeCheck $two).enabled -ne $false -or (Get-NativeCheck $one).enabled -ne $true) { throw "switching one game off switched the other" }
+          Plays $two $false "the game switched off"
+          Plays $one $true "the other game of the same name"
+          # The second game is moved (its folder renamed). At its new place it is another path, and starts from
+          # the settings it had: it is the only game of the name that is gone from its place.
+          Rename-Item "$root\two" "two-moved"
+          $moved2 = "$root\two-moved\Twin.exe"
+          $m = Get-NativeCheck $moved2
+          if ($m.gameId -eq $b.gameId -or $m.settingsFile -eq $b.settingsFile -or $m.settingsFile -eq "Twin.exe.ini") { throw "a moved game: $($m.settingsFile)" }
+          if ($m.enabled -ne $false) { throw "a moved game did not find the settings it had (it was switched off, and reads as on)" }
+          Install-Native $moved2
+          if ((Get-NativeCheck $moved2).enabled -ne $false -or -not (Test-Path "$data\games\$($m.settingsFile)")) { throw "a moved game, installed again, lost its settings" }
+          if ((Get-NativeCheck $one).enabled -ne $true) { throw "moving one game changed the other" }
+          Plays $moved2 $false "the moved game, still switched off"
+          # The first game is moved too. It had the plain file: at its new place it takes the plain file with it,
+          # and what the old place had is kept under the old place's own name.
+          if ((Invoke-NativeApp @("--disable", "`"$one`"")) -ne 0) { throw "--disable for the first game" }
+          Rename-Item "$root\one" "one-moved"
+          $moved1 = "$root\one-moved\Twin.exe"
+          Install-Native $moved1
+          $n = Get-NativeCheck $moved1
+          if ($n.settingsFile -ne "Twin.exe.ini" -or $n.enabled -ne $false) { throw "the first game, moved: $($n.settingsFile), enabled $($n.enabled)" }
+          if (-not (Select-String -Path "$data\games\Twin.exe.ini" -Pattern "^GamePath=.*\\one-moved\\Twin\.exe$" -Quiet)) { throw "the plain file does not name the game at its new place" }
+          $keptFor = "$data\games\Twin.exe.$($a.gameId.Substring(0, 8)).ini"
+          if (-not (Test-Path $keptFor) -or -not (Select-String -Path $keptFor -Pattern "^GamePath=.*\\one\\Twin\.exe$" -Quiet)) { throw "what the old place had was not kept under the old place's own name" }
+          if ((Get-NativeCheck $moved2).enabled -ne $false -or (Get-NativeCheck $moved2).settingsFile -ne $m.settingsFile) { throw "moving the first game changed the second" }
+          # A settings file as 1.1 wrote it (it names no game): the first game to be installed keeps it, the
+          # second starts with the standard settings.
+          $old1 = "$root\old1\Olden.exe"; $old2 = "$root\old2\Olden.exe"
+          foreach ($g in $old1, $old2) { New-Item -ItemType Directory -Force (Split-Path $g) | Out-Null; Copy-Item "$env:TESTS\TestGame11.exe" $g }
+          Set-Content -Path "$data\games\Olden.exe.ini" -Value "Enabled=1`nFrameGeneration=3`nSharpen=0.5"
+          Install-Native $old1
+          Install-Native $old2
+          $o1 = Get-NativeCheck $old1; $o2 = Get-NativeCheck $old2
+          if ($o1.settingsFile -ne "Olden.exe.ini" -or $o2.settingsFile -eq "Olden.exe.ini") { throw "an older version's settings file: $($o1.settingsFile), $($o2.settingsFile)" }
+          if (-not (Select-String -Path "$data\games\Olden.exe.ini" -Pattern "^FrameGeneration=3$" -Quiet) -or -not (Select-String -Path "$data\games\Olden.exe.ini" -Pattern "^GamePath=.*\\old1\\Olden\.exe$" -Quiet)) { throw "the first game did not keep the older version's settings under its own name" }
+          if (-not (Select-String -Path "$data\games\$($o2.settingsFile)" -Pattern "^FrameGeneration=1$" -Quiet)) { throw "the second game did not start with the standard settings" }
+          foreach ($g in $moved1, $moved2, $old1, $old2) { $null = Invoke-NativeApp @("--remove", "`"$g`"") }
           exit 0
 
       - name: Installing and removing, broken at every single step (on a real disk)
@@ -1296,13 +1376,13 @@ jobs:
         shell: pwsh
         run: |
           . .\tests\ci\Native.ps1
-          $log = "$env:LOCALAPPDATA\PushFPS Native\logs\TestGame11.exe.log"
           function Run($expect, [string[]]$a) {
             $code = Invoke-NativeApp $a
             if ($code -ne $expect) { throw "'$a' gave $code, expected $expect" }
           }
           # The game runs with PushFPS Native working in it, and the log says this.
           function Works($dir, $pattern, $what) {
+            $log = Get-NativeLog "$dir\TestGame11.exe"
             Remove-Item $log -ErrorAction SilentlyContinue
             & "$dir\TestGame11.exe" --frames 12
             if ($LASTEXITCODE -ne 0) { throw "the game in $dir did not run" }
@@ -1311,6 +1391,7 @@ jobs:
           }
           # The game runs, PushFPS Native stays out of it, and the log says why.
           function StaysOut($dir, $pattern, $what) {
+            $log = Get-NativeLog "$dir\TestGame11.exe"
             Remove-Item $log -ErrorAction SilentlyContinue
             & "$dir\TestGame11.exe" --frames 12
             if ($LASTEXITCODE -ne 0) { throw "the game in $dir did not run" }
@@ -1351,7 +1432,7 @@ jobs:
             # The DLL reads Steam's record for itself, every time the game starts.
             Works "$apps\OnlineToo" "on your word that you play it offline" "a single-player game with online play ($v)"
             Works "$apps\SinglePlayer" "this game: verified" "a single-player Steam game ($v)"
-            if (-not (Select-String -Path $log -Pattern "record read" -SimpleMatch -Quiet)) { throw "Steam's record was not read ($v)" }
+            if (-not (Select-String -Path (Get-NativeLog "$apps\SinglePlayer\TestGame11.exe") -Pattern "record read" -SimpleMatch -Quiet)) { throw "Steam's record was not read ($v)" }
             # The player's word taken out of the record by hand: the online game is left alone.
             $ini = "$apps\OnlineToo\pushfps-native-install.ini"
             (Get-Content $ini) -replace "^PlaysOffline=1", "PlaysOffline=0" | Set-Content $ini
@@ -1491,13 +1572,14 @@ jobs:
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
             Write-Host "=== TestGame10 ($($r.arch)) $($r.args) at $($r.fg)X"
-            Remove-Item "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
+            $log = Get-NativeLog "$folder\TestGame10.exe"
+            Remove-Item $log -ErrorAction SilentlyContinue
             & "$folder\TestGame10.exe" --frames 40 @($r.args)
             $code = $LASTEXITCODE
-            Get-Content "$logs\TestGame10.exe.log" -ErrorAction SilentlyContinue
+            Get-Content $log -ErrorAction SilentlyContinue
             if ($code -ne 0) { Write-Host "::error::$name failed through PushFPS Native"; $failed++; continue }
-            if (Select-String -Path "$logs\TestGame10.exe.log" -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$name`: a hand-over step was refused"; $failed++ }
-            if (-not (Select-String -Path "$logs\TestGame10.exe.log" -Pattern "swapchain: Direct3D 10" -SimpleMatch -Quiet)) { Write-Host "::error::$name did not go through PushFPS Native"; $failed++; continue }
+            if (Select-String -Path $log -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$name`: a hand-over step was refused"; $failed++ }
+            if (-not (Select-String -Path $log -Pattern "swapchain: Direct3D 10" -SimpleMatch -Quiet)) { Write-Host "::error::$name did not go through PushFPS Native"; $failed++; continue }
             & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
             if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $name"; $failed++ }
           }

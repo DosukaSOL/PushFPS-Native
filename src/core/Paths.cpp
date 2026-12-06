@@ -7,6 +7,8 @@
 
 #include <vector>
 
+#include "GameProfile.h"
+#include "Settings.h"
 #include "Sha256.h"
 
 namespace pfn::paths {
@@ -71,7 +73,130 @@ static std::wstring safeName(std::wstring n) {
 
 std::wstring settingsFile(const std::wstring& exeName) { return dataFolder() + L"\\games\\" + safeName(exeName) + L".ini"; }
 
-std::wstring logFile() { return dataFolder() + L"\\logs\\" + safeName(gameExeName()) + L".log"; }
+namespace {
+// Whether a program is still where a settings file says its game is. Asked only of a path on a drive that
+// is there and is this PC's own (a fixed, removable or RAM disk): a path on a network drive, on a drive
+// that is not plugged in, or of any other shape is never opened, and counts as still there (nothing is
+// taken over on a guess, and no file's text makes a game reach out to another computer).
+bool programStillThere(const std::string& utf8) {
+    const std::wstring p = widen(utf8);
+    if (p.size() < 4 || p[1] != L':' || p[2] != L'\\' || !((p[0] >= L'A' && p[0] <= L'Z') || (p[0] >= L'a' && p[0] <= L'z'))) return true;
+    const wchar_t root[4] = {p[0], L':', L'\\', 0};
+    const UINT kind = GetDriveTypeW(root);
+    if (kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE && kind != DRIVE_RAMDISK) return true;
+    if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+    const DWORD e = GetLastError();
+    return !(e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND);
+}
+}  // namespace
+
+GameFiles gameFiles(const std::wstring& exePath) {
+    GameFiles f;
+    const size_t slash = exePath.find_last_of(L"\\/");
+    const std::wstring exeName = slash == std::wstring::npos ? exePath : exePath.substr(slash + 1);
+    // The true path of the program itself (every link followed, the names as the disk has them); where
+    // Windows cannot give one (a network share, a file that is not there), the path as it was given.
+    const std::wstring shown = shownPath(exePath);
+    f.path = narrow(shown.empty() ? exePath : shown);
+    f.id = profile::idOf(f.path);
+    const std::string exe = narrow(exeName);
+    const std::wstring games = dataFolder() + L"\\games\\", logs = dataFolder() + L"\\logs\\";
+    const std::wstring plain = widen(profile::plainStem(exe)), own = widen(profile::ownStem(exe, f.path));
+    profile::Found found;
+    found.ownThere = GetFileAttributesW((games + own + L".ini").c_str()) != INVALID_FILE_ATTRIBUTES;
+    found.plainThere = GetFileAttributesW((games + plain + L".ini").c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (found.plainThere && !found.ownThere) {
+        std::string text;
+        if (readFile(games + plain + L".ini", text, 64 * 1024)) found.plainGame = settings_file::parse(text).gamePath;
+        found.plainGameThere = found.plainGame.empty() || programStillThere(found.plainGame);
+    }
+    const profile::Choice c = profile::choose(f.path, found);
+    f.own = c.own;
+    f.claim = c.claim;
+    f.keepFor = c.keepFor;
+    if (!c.keepFor.empty()) f.keepAs = games + widen(profile::ownStem(exe, c.keepFor)) + L".ini";
+    f.settings = games + (c.own ? own : plain) + L".ini";
+    f.log = logs + (c.own ? own : plain) + L".log";
+    f.readFrom = f.settings;
+    if (c.own && !found.ownThere) {
+        // No file of its own yet, and the plain one is another game's. Was this game moved? Then one game of
+        // the same file name is gone from its place, and its settings are this game's start.
+        std::vector<profile::Other> others;
+        WIN32_FIND_DATAW d{};
+        HANDLE h = FindFirstFileW((games + plain + L".????????.ini").c_str(), &d);
+        if (h != INVALID_HANDLE_VALUE) {
+            int looked = 0;
+            do {
+                const std::wstring name = d.cFileName;
+                if (name.size() != plain.size() + 13 || name.compare(name.size() - 4, 4, L".ini") != 0 || ++looked > 64) continue;
+                std::string text;
+                if (!readFile(games + name, text, 64 * 1024)) continue;
+                profile::Other o;
+                o.file = narrow(name);
+                o.game = settings_file::parse(text).gamePath;
+                o.gameThere = o.game.empty() || programStillThere(o.game);
+                others.push_back(o);
+            } while (FindNextFileW(h, &d));
+            FindClose(h);
+        }
+        const std::string from = profile::startFrom(f.path, others);
+        if (!from.empty()) f.readFrom = games + widen(from);
+    }
+    return f;
+}
+
+Settings loadGameSettings(const GameFiles& f) {
+    std::string text;
+    readFile(f.readFrom, text, 64 * 1024);
+    return settings_file::parse(text);
+}
+
+namespace {
+// One lock for everything that reads a settings file, changes it and writes it back: the game's menu and
+// the app. Where the lock cannot even be opened (another account made it), the write goes ahead as it did
+// before there was a lock: a file is still replaced whole or not at all.
+struct GamesLock {
+    HANDLE h = nullptr;
+    bool free = true;
+    explicit GamesLock(DWORD waitMs) {
+        h = CreateMutexW(nullptr, FALSE, L"Local\\PushFPSNative.games");
+        if (!h) return;
+        const DWORD w = WaitForSingleObject(h, waitMs);
+        free = w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
+        if (!free) {
+            CloseHandle(h);
+            h = nullptr;
+        }
+    }
+    ~GamesLock() {
+        if (!h) return;
+        ReleaseMutex(h);
+        CloseHandle(h);
+    }
+};
+}  // namespace
+
+std::wstring saveGameSettings(const std::wstring& exePath, const Settings& in, unsigned waitMs) {
+    GamesLock lock(waitMs);
+    if (!lock.free) return {};
+    const GameFiles f = gameFiles(exePath);
+    if (!f.keepAs.empty() && GetFileAttributesW(f.keepAs.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        // The plain file's former game is gone from its place. Its settings are kept under that game's own
+        // name before this game's take their place; nothing is taken over that could not be kept.
+        std::string was;
+        if (!readFile(f.settings, was, 64 * 1024) || !writeFileAtomically(f.keepAs, was)) return {};
+    }
+    Settings s = in;
+    s.gamePath = f.path;
+    return writeFileAtomically(f.settings, settings_file::write(s)) ? f.settings : std::wstring();
+}
+
+const GameFiles& ownGameFiles() {
+    static const GameFiles files = gameFiles(gameExePath());
+    return files;
+}
+
+std::wstring logFile() { return ownGameFiles().log; }
 
 bool readFile(const std::wstring& path, std::string& out, size_t maxBytes) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);

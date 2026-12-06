@@ -28,3 +28,14 @@ function Install-Native([string]$exe, [string]$as = "") {
 function Get-NativeCheck([string]$exe, [string[]]$more = @()) {
   (& $script:NativeApp --check $exe --json @more | Out-String | ConvertFrom-Json)
 }
+
+# The log and the settings file of a program. PushFPS Native names both after the program's file name, and
+# a second game with the same file name gets names of its own (the build installs the same test game in
+# many folders). The app says which; PushFPS Native inside the program decides the same way, so ask after
+# installing and before the program runs.
+function Get-NativeLog([string]$exe) {
+  "$env:LOCALAPPDATA\PushFPS Native\logs\$((Get-NativeCheck $exe).logFile)"
+}
+function Get-NativeSettings([string]$exe) {
+  "$env:LOCALAPPDATA\PushFPS Native\games\$((Get-NativeCheck $exe).settingsFile)"
+}

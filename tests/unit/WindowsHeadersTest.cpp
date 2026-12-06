@@ -16,6 +16,7 @@
 #include "../../src/core/TrustedGames.h"
 #include "../../src/core/UpdateRules.h"
 #include "../../src/record/AudioTimeline.h"
+#include "../../src/core/GameProfile.h"
 #include "../../src/record/RecordFinish.h"
 #include "../../src/record/RecordPlan.h"
 #include "../../src/core/Pacing.h"

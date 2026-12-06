@@ -508,9 +508,12 @@ bool allowed() {
         session::unchecked.store(true);
         PFN_LOG("on your word that it is a single-player game without anti-cheat: the start-up notice says so every time");
     }
-    std::string text;
-    paths::readFile(paths::settingsFile(paths::gameExeName()), text, 64 * 1024);
-    const Settings s = settings_file::parse(text);
+    // This game's own settings: another game whose program has the same file name does not share them.
+    const paths::GameFiles& files = paths::ownGameFiles();
+    const size_t nameAt = files.settings.find_last_of(L'\\');
+    PFN_LOG("settings: %s%s", paths::narrow(nameAt == std::wstring::npos ? files.settings : files.settings.substr(nameAt + 1)).c_str(),
+            files.own ? " (a name of its own: another game with the same file name has the plain one)" : "");
+    const Settings s = paths::loadGameSettings(files);
     if (!s.enabled) { PFN_LOG("off: switched off for this game in its settings"); return false; }
     if (MH_Initialize() != MH_OK) { PFN_LOG("off: MinHook did not start"); return false; }
     return true;

@@ -85,10 +85,11 @@ std::string jsonText(const std::string& v) {
 // What --check finds, for a program to read: every field the app's own window shows.
 // The game's own settings file, and the app's log of what it changed (both defined further down).
 Settings loadSettings(const std::wstring& exe);
+bool saveSettings(const std::wstring& exe, const Settings& s);
 bool setEnabled(const std::wstring& exe, bool on, std::wstring& message);
 void appLog(const wchar_t* action, const std::wstring& exe, int code, const std::wstring& message);
 
-std::string checkJson(const Scan& s, int code, bool keepOther, bool enabled) {
+std::string checkJson(const Scan& s, int code, bool keepOther, bool enabled, const paths::GameFiles& files) {
     const char* dxgi = s.dxgi == Scan::Dxgi::None ? "none" : s.dxgi == Scan::Dxgi::Ours ? "ours" : "other";
     std::string j = "{\"schema\":1";
     j += ",\"code\":" + std::to_string(code);
@@ -131,6 +132,11 @@ std::string checkJson(const Scan& s, int code, bool keepOther, bool enabled) {
     // Added with revision 3: whether PushFPS Native is switched on for this game (--disable, --enable, the
     // app's switch). Off: it stays beside the game and does nothing in it.
     j += std::string(",\"enabled\":") + (enabled ? "true" : "false");
+    // This game's own files in %LOCALAPPDATA%\PushFPS Native (games\ and logs\): a second game whose program
+    // has the same file name gets names of its own. gameId: sixteen hex digits made from the program's path.
+    j += ",\"gameId\":" + jsonText(files.id);
+    j += ",\"settingsFile\":" + jsonText(paths::narrow(fileOf(files.settings)));
+    j += ",\"logFile\":" + jsonText(paths::narrow(fileOf(files.log)));
     j += ",\"plan\":[";
     bool first = true;
     for (const std::string& line : s.plan(keepOther)) {
@@ -240,7 +246,8 @@ int commandLine(int argc, wchar_t** argv) {
     if (cmd == L"--check" && json) {
         const Scan s = scan(exe, as);
         const int code = checkCode(s);
-        out(paths::widen(checkJson(s, code, keep, loadSettings(exe).enabled)));
+        const paths::GameFiles files = paths::gameFiles(exe);
+        out(paths::widen(checkJson(s, code, keep, paths::loadGameSettings(files).enabled, files)));
         return code;
     }
     if (cmd == L"--check") {
@@ -278,6 +285,9 @@ int commandLine(int argc, wchar_t** argv) {
     if (cmd == L"--install") {
         out(L"PushFPS Native is only for single-player games without anti-cheat: anti-cheat software cannot tell it from a cheat.");
         r = install(exe, dll64(), dll86(), keep, offline, single, as, message);
+        // The game's settings file carries its name from now on (a second game with the same file name
+        // then gets a file of its own, and the first keeps this one).
+        if (r == Result::Ok) saveSettings(exe, loadSettings(exe));
     } else if (cmd == L"--remove") {
         r = remove(exe, message);
     } else if (cmd == L"--repair") {
@@ -328,40 +338,56 @@ void saveData(const AppData& d) {
     paths::writeFileAtomically(dataFile(), text);
 }
 
-Settings loadSettings(const std::wstring& exe) {
-    std::string text;
-    paths::readFile(paths::settingsFile(fileOf(exe)), text, 64 * 1024);
-    return settings_file::parse(text);
-}
+// A game's settings: its own file (two games whose programs have the same file name do not share one; the
+// rules are GameProfile.h's), written under the lock the game takes too.
+Settings loadSettings(const std::wstring& exe) { return paths::loadGameSettings(paths::gameFiles(exe)); }
 
-void saveSettings(const std::wstring& exe, const Settings& s) { paths::writeFileAtomically(paths::settingsFile(fileOf(exe)), settings_file::write(s)); }
+bool saveSettings(const std::wstring& exe, const Settings& s) { return !paths::saveGameSettings(exe, s, 2000).empty(); }
+
+// The plain settings file "<exe>.ini" is the game's that claims it first. The games in the app's list
+// claim theirs in the list's order (once: a file that names its game is left alone), so a game that was
+// here before keeps the settings it had when a second game with the same file name is added.
+void claimSettings(const std::vector<std::wstring>& games) {
+    for (const std::wstring& exe : games) {
+        const paths::GameFiles f = paths::gameFiles(exe);
+        if (f.own || !f.claim || !f.keepFor.empty()) continue;
+        if (GetFileAttributesW(f.settings.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        saveSettings(exe, paths::loadGameSettings(f));
+    }
+}
 
 // PushFPS Native switched off or on for one game, in the game's settings file (which the DLL reads before it
 // does anything). Works whatever state that file is in: one that cannot be made sense of is read as the
-// defaults and written anew, with the old one kept beside it. Read back afterwards: the answer is what the
-// file says, not what was meant to be written.
+// defaults and written anew, with a copy of the old one kept beside it. Read back afterwards: the answer is
+// what the file says, not what was meant to be written.
 bool setEnabled(const std::wstring& exe, bool on, std::wstring& message) {
-    const std::wstring file = paths::settingsFile(fileOf(exe));
+    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        message = L"There is no such program: " + exe;
+        return false;
+    }
+    const paths::GameFiles f = paths::gameFiles(exe);
+    const std::wstring file = f.settings;
     std::string before;
-    const bool had = paths::readFile(file, before, 1024 * 1024);
+    const bool had = paths::readFile(file, before, 64 * 1024);
     Settings s = settings_file::parse(before);
     // Not a settings file as PushFPS Native writes one (damaged, cut off, something else's, or too large to
-    // be one): moved aside under a name of its own, not thrown away, and a clean file takes its place.
+    // be one): a copy is kept beside it, and a clean file takes its place.
     const bool there = GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES;
     const bool damaged = there && (!had || (!before.empty() && !settings_file::looksWritten(before)));
-    const bool kept = damaged && MoveFileExW(file.c_str(), (file + L".damaged").c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+    const bool kept = damaged && CopyFileW(file.c_str(), (file + L".damaged").c_str(), FALSE) != 0;
     s.enabled = on;
-    const bool written = paths::writeFileAtomically(file, settings_file::write(s));
+    const std::wstring written = paths::saveGameSettings(exe, s, 2000);
     std::string after;
-    const bool reads = paths::readFile(file, after, 1024 * 1024) && settings_file::looksWritten(after) && settings_file::parse(after).enabled == on;
-    if (!written || !reads) {
+    const bool reads = !written.empty() && paths::readFile(written, after, 64 * 1024) && settings_file::looksWritten(after) && settings_file::parse(after).enabled == on;
+    if (!reads) {
+        if (kept) DeleteFileW((file + L".damaged").c_str());          // nothing changed: nothing to keep a copy of
         message = L"The settings of this game could not be written (" + file +
                   L"): nothing was switched. To take PushFPS Native out of the game without them, use Remove.";
         return false;
     }
     message = on ? L"Switched on for this game."
                  : L"Switched off for this game: PushFPS Native stays beside it and does nothing in it, and Windows shows the game by itself, until you switch it on again.";
-    message += L" The game reads this when it starts: close it first if it is still running.";
+    message += L" It holds from the game's next start; a game that is running now takes it within a few seconds.";
     if (damaged)
         message += kept ? L" The game's settings file could not be made sense of: it was kept as " + fileOf(file) + L".damaged, and a new one with the standard settings was written."
                         : L" The game's settings file could not be made sense of: a new one with the standard settings was written.";
@@ -567,6 +593,36 @@ struct Ui {
     bool updateAsked = false;     // the user pressed Check now: a failure is shown
     Updater updater;
     HWND hwnd = nullptr;
+    // The selected game's settings file as it was when it was last read or written here, and when that was
+    // last looked at: the game's own menu writes the same file while the game runs.
+    std::wstring settingsFile;
+    unsigned long long settingsStamp = 0, settingsLooked = 0;
+
+    static unsigned long long stampOf(const std::wstring& file) {
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (file.empty() || !GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &a)) return 0;
+        return ((static_cast<unsigned long long>(a.ftLastWriteTime.dwHighDateTime) << 32) | a.ftLastWriteTime.dwLowDateTime) ^ (static_cast<unsigned long long>(a.nFileSizeLow) << 40);
+    }
+    void readSettings() {
+        const paths::GameFiles f = paths::gameFiles(data.games[size_t(selected)]);
+        settings = paths::loadGameSettings(f);
+        settingsFile = f.settings;
+        settingsStamp = stampOf(settingsFile);
+    }
+    void writeSettings() {
+        const std::wstring written = paths::saveGameSettings(data.games[size_t(selected)], settings, 2000);
+        if (written.empty()) return;
+        settingsFile = written;
+        settingsStamp = stampOf(settingsFile);
+    }
+    // Once a second: what the game's menu changed since is shown here too, and is not written over by the
+    // next change made here.
+    void followSettings() {
+        const unsigned long long now = GetTickCount64();
+        if (selected < 0 || selected >= int(data.games.size()) || now - settingsLooked < 1000) return;
+        settingsLooked = now;
+        if (stampOf(settingsFile) != settingsStamp) readSettings();
+    }
 
     void select(int i) {
         selected = i;
@@ -577,7 +633,7 @@ struct Ui {
         installAs = 0;
         if (i >= 0 && i < int(data.games.size())) {
             scan = launcher::scan(data.games[size_t(i)]);
-            settings = loadSettings(data.games[size_t(i)]);
+            readSettings();
         }
     }
 
@@ -637,6 +693,11 @@ struct Ui {
             rescan();
         }
         messageBad = r != Result::Ok;
+        // The game's settings file carries its name from an installation on.
+        if (installing && r == Result::Ok) {
+            readSettings();
+            writeSettings();
+        }
         appLog(a == Action::Install ? L"install" : a == Action::Remove ? L"remove" : L"repair", exe, resultCode(r), message);
     }
 
@@ -645,7 +706,7 @@ struct Ui {
         const std::wstring exe = data.games[size_t(selected)];
         const bool ok = setEnabled(exe, on, message);
         messageBad = !ok;
-        settings = loadSettings(exe);
+        readSettings();
         appLog(on ? L"switch on" : L"switch off", exe, ok ? 0 : 1, message);
     }
 };
@@ -787,8 +848,9 @@ void drawSettings(Ui& ui) {
         else if (st == Updater::State::Checking) ImGui::TextColored(kMuted, "Checking...");
         wrapped(kMuted, "Updates come only from PushFPS Native's own releases on GitHub, and are installed only when their signature matches the key in the app.");
     }
-    if (changed) saveSettings(ui.data.games[size_t(ui.selected)], s);
-    wrapped(kMuted, "Saved at once. The in-game menu (Ctrl+Shift+N) has all of these and more, and changes them while you play.");
+    if (changed) ui.writeSettings();
+    else ui.followSettings();
+    wrapped(kMuted, "Saved at once, and a game that is running takes them within a second or two. The in-game menu (Ctrl+Shift+N) has all of these and more.");
 }
 
 void drawGame(Ui& ui) {
@@ -924,6 +986,8 @@ void drawGame(Ui& ui) {
                              keptName + " is there, rename it to " + s.installAs + ".")
                                 .c_str());
             wrapped(kMuted, "What the app changed, and how each change ended, is in logs\\app.log in PushFPS Native's data folder; what happened inside the game is in the game's own log there.");
+            if (ImGui::SmallButton("Open this game's log")) ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + paths::gameFiles(exe).log + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+            ImGui::SameLine();
             if (ImGui::SmallButton("Open the logs folder")) ShellExecuteW(nullptr, L"open", (paths::dataFolder() + L"\\logs").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             ImGui::TreePop();
         }
@@ -1001,7 +1065,12 @@ void frame(Ui& ui) {
         const std::wstring exe = pickExe(ui.hwnd);
         if (!exe.empty()) {
             auto it = std::find(ui.data.games.begin(), ui.data.games.end(), exe);
-            if (it == ui.data.games.end()) { ui.data.games.push_back(exe); saveData(ui.data); it = ui.data.games.end() - 1; }
+            if (it == ui.data.games.end()) {
+                ui.data.games.push_back(exe);
+                saveData(ui.data);
+                claimSettings(ui.data.games);
+                it = ui.data.games.end() - 1;
+            }
             ui.select(int(it - ui.data.games.begin()));
         }
     }
@@ -1134,6 +1203,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     Ui ui;
     ui.hwnd = hwnd;
     ui.data = loadData();
+    claimSettings(ui.data.games);
     // An installed app: what the update before left is removed, the games get this version's DLL (only
     // ever newer), and it looks for an update once a day.
     if (runningInstalled() && !managedByPushFps()) {

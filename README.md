@@ -169,7 +169,9 @@ Native then loads it after itself.
 | About | Version, what the game uses, the safety notice, turning PushFPS Native off for this game |
 
 Esc closes the menu. While it is open, the game gets no mouse or keyboard input. Settings are stored per
-game in `%LOCALAPPDATA%\PushFPS Native\games\` and can also be changed in the app.
+game in `%LOCALAPPDATA%\PushFPS Native\games\` and can also be changed in the app, also while the game runs.
+Every game has its own settings and its own log, also when two games' programs have the same file name
+([which file is which game's](docs/GAME_FILES.md)).
 
 ## Recording
 
