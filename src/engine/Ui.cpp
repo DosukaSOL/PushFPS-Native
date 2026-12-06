@@ -8,6 +8,8 @@
 
 #include <imgui.h>
 
+#include <cstdarg>
+
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -18,6 +20,16 @@ namespace {
 const ImVec4 kGreen(0.553f, 0.949f, 0.216f, 1.0f);       // PushFPS green, #8df237
 const ImVec4 kMuted(0.62f, 0.65f, 0.68f, 1.0f);
 const ImVec4 kWarn(1.0f, 0.74f, 0.33f, 1.0f);
+
+// A coloured line that wraps at the window's edge (a long one was cut off).
+void wrapColored(const ImVec4& colour, const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    ImGui::PushStyleColor(ImGuiCol_Text, colour);
+    ImGui::TextWrappedV(format, args);
+    ImGui::PopStyleColor();
+    va_end(args);
+}
 
 void hint(const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
@@ -68,7 +80,7 @@ void tabFrameGeneration(const OverlayInfo& info, Settings& s, bool& changed) {
     else if (info.fgRunning)
         ImGui::Text("Game %.0f FPS, shown %.0f FPS", info.gameFps, info.shownFps);
     else if (s.fgMultiplier > 1 && info.fgWhyNot[0])
-        ImGui::TextColored(kWarn, "%s", info.fgWhyNot);
+        wrapColored(kWarn, "%s", info.fgWhyNot);
     hint("PushFPS Native works out how everything on screen moves between two of the game's frames and "
          "draws the frames in between. The game feels a little later than without it (about one of its own "
          "frames), so it suits games that already run at 40 FPS or more.");
@@ -90,8 +102,8 @@ void tabFrameGeneration(const OverlayInfo& info, Settings& s, bool& changed) {
          "what is nearer stays in front, and an edge uncovered between two frames is filled from the frame that saw "
          "it. Only for Direct3D 11 games that draw their scene at the screen's size.");
     if (s.useDepth && info.fgRunning) {
-        if (info.depth) ImGui::TextColored(kMuted, "The game's depth is in use.");
-        else ImGui::TextColored(kMuted, "No depth buffer found for this game (frames are made without it).");
+        if (info.depth) wrapColored(kMuted, "The game's depth is in use.");
+        else wrapColored(kMuted, "No depth buffer found for this game (frames are made without it).");
     }
     const char* fast[] = {"Make frames anyway", "Repeat the nearest real frame", "Blend the two frames"};
     int fm = s.fastMotion;
@@ -116,13 +128,13 @@ void tabFrameGeneration(const OverlayInfo& info, Settings& s, bool& changed) {
     if (ImGui::RadioButton("VRR or tearing (G-SYNC, FreeSync)", p == 1)) { s.pacing = 1; changed = true; }
     help("Frames are shown as soon as they are ready, spread evenly over the game's frame time. Use it with a "
          "variable refresh rate screen; without one, tearing lines can show.");
-    if (s.pacing == 1 && !info.tearing) ImGui::TextColored(kWarn, "This PC or screen mode does not allow tearing; frames wait for the refresh.");
+    if (s.pacing == 1 && !info.tearing) wrapColored(kWarn, "This PC or screen mode does not allow tearing; frames wait for the refresh.");
     {
         std::string quick;
         if (s.menuCtrl) quick += "Ctrl+";
         if (s.menuShift) quick += "Shift+";
         if (s.menuAlt) quick += "Alt+";
-        if (!quick.empty()) ImGui::TextColored(kMuted, "%sG switches frame generation off and back on, to compare.", quick.c_str());
+        if (!quick.empty()) wrapColored(kMuted, "%sG switches frame generation off and back on, to compare.", quick.c_str());
     }
 
     heading("HUD and still pixels");
@@ -157,7 +169,7 @@ void tabRecording(const OverlayInfo& info, Settings& s, bool& changed, UiState& 
     const rec::Status& r = info.record;
     heading("Record");
     if (!r.available) {
-        ImGui::TextColored(kWarn, "Recording is not available: %s", r.unavailable.c_str());
+        wrapColored(kWarn, "Recording is not available: %s", r.unavailable.c_str());
         return;
     }
     const std::string combo = comboText(s);
@@ -183,13 +195,13 @@ void tabRecording(const OverlayInfo& info, Settings& s, bool& changed, UiState& 
         if (ImGui::Button("Save the replay")) state.action = int(rec::Recorder::Action::SaveReplay);
     }
     if (mods.empty())
-        ImGui::TextColored(kMuted, "The recording keys use the menu key's Ctrl, Shift or Alt: give it one in the Overlay tab.");
+        wrapColored(kMuted, "The recording keys use the menu key's Ctrl, Shift or Alt: give it one in the Overlay tab.");
     else
-        ImGui::TextColored(kMuted, "%sR records, %sS saves the replay, %sC makes a comparison clip, %sM sets a marker.", mods.c_str(), mods.c_str(), mods.c_str(),
+        wrapColored(kMuted, "%sR records, %sS saves the replay, %sC makes a comparison clip, %sM sets a marker.", mods.c_str(), mods.c_str(), mods.c_str(),
                            mods.c_str());
-    if (!r.lastSaved.empty()) ImGui::TextColored(kGreen, "Saved: %s", r.lastSaved.c_str());
-    if (!r.note.empty()) ImGui::TextColored(kWarn, "%s", r.note.c_str());
-    if (r.dropped > 0) ImGui::TextColored(kWarn, "%u frames were left out: the encoder could not keep up (a smaller size or frame rate helps).", r.dropped);
+    if (!r.lastSaved.empty()) wrapColored(kGreen, "Saved: %s", r.lastSaved.c_str());
+    if (!r.note.empty()) wrapColored(kWarn, "%s", r.note.c_str());
+    if (r.dropped > 0) wrapColored(kWarn, "%u frames were left out: the encoder could not keep up (a smaller size or frame rate helps).", r.dropped);
     hint("Videos go to your Videos folder, in PushFPS Native (the app can choose another). They show the game as you see it, "
          "made frames, sharpening and colour included, without this menu.");
 
@@ -274,7 +286,7 @@ void tabHdr(const OverlayInfo& info, Settings& s, bool& changed) {
     if (info.gameHdr)
         hint("The game itself already sends HDR; PushFPS Native shows it as it is.");
     else if (!info.displayHdr)
-        ImGui::TextColored(kWarn, "Turn on \"Use HDR\" in Windows' display settings for this screen first.");
+        wrapColored(kWarn, "Turn on \"Use HDR\" in Windows' display settings for this screen first.");
     else
         hint("PushFPS Native's own SDR to HDR conversion: mid tones stay where the game put them, highlights get "
              "brighter, up to your screen's peak.");
@@ -332,7 +344,7 @@ void tabOverlay(Settings& s, bool& changed, UiState& state) {
     heading("Menu");
     ImGui::Text("Opens with %s", comboText(s).c_str());
     ImGui::SameLine();
-    if (state.capturingKey) ImGui::TextColored(kGreen, "Press the new key (with Ctrl, Shift or Alt if you like). Esc keeps the old one.");
+    if (state.capturingKey) wrapColored(kGreen, "Press the new key (with Ctrl, Shift or Alt if you like). Esc keeps the old one.");
     else if (ImGui::Button("Change")) state.capturingKey = true;
     ImGui::SetNextItemWidth(160);
     if (ImGui::SliderFloat("Menu size", &s.menuScale, 0.75f, 2.0f, "%.2f")) changed = true;
@@ -364,11 +376,11 @@ void tabAbout(const OverlayInfo& info, Settings& s, bool& changed) {
         s.enabled = false;
         changed = true;
     }
-    if (!s.enabled) ImGui::TextColored(kWarn, "Off: the game is shown untouched now, and PushFPS Native stays out from the next start.");
+    if (!s.enabled) wrapColored(kWarn, "Off: the game is shown untouched now, and PushFPS Native stays out from the next start.");
     else hint("Or remove it with the PushFPS Native app; nothing else in the game is changed.");
     heading("Licences");
     hint("PushFPS Native is free software under the GNU GPL 3.0, by DosukaSOL. It uses Dear ImGui (MIT) and "
-         "MinHook (BSD 2-clause). It sends nothing anywhere and needs no account.");
+         "MinHook (BSD 2-clause). Nothing in the game goes online and it needs no account; only the app looks for its own updates.");
 }
 
 }  // namespace
@@ -450,9 +462,9 @@ void drawNotice(const Settings& s, float seconds) {
     ImGui::TextColored(kGreen, "PushFPS Native is on");
     ImGui::Text("%s opens its settings.", comboText(s).c_str());
     if (session::onlineToo.load())
-        ImGui::TextColored(kWarn, "This game can be played online too: play it offline while PushFPS Native is on.");
+        wrapColored(kWarn, "This game can be played online too: play it offline while PushFPS Native is on.");
     else
-        ImGui::TextColored(kMuted, "Single-player games without anti-cheat only.");
+        wrapColored(kMuted, "Single-player games without anti-cheat only.");
     ImGui::End();
     ImGui::PopStyleVar();
 }
@@ -533,7 +545,7 @@ void drawMenu(const OverlayInfo& info, Settings& s, bool& changed, UiState& stat
         ImGui::EndTabBar();
     }
     ImGui::Separator();
-    ImGui::TextColored(kMuted, "Changes apply at once and are kept for this game. Esc closes.");
+    wrapColored(kMuted, "Changes apply at once and are kept for this game. Esc closes.");
     ImGui::End();
 }
 

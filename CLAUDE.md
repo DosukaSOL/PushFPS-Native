@@ -102,6 +102,12 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
   clips were black on every other frame.
 - Direct3D 9 (not 9Ex) resets only once every default-pool object is gone, PushFPS Native's own event query
   included: release it before Reset, make it again after.
+- Direct3D 10 opens no keyed-mutex texture made by Direct3D 11 on Windows' software renderer (E_INVALIDARG; the
+  probe `tests/games/ShareProbe10.cpp` prints every kind in CI): the game side then asks the engine for plain
+  shared textures handed over on the processor (`Engine::fallBackToProcessorSync`). CI runs only that path;
+  the keyed-mutex path, used on cards that open them, has run on no machine yet.
+- In command-line mode the app has not started COM: anything that needs it (the Start menu shortcut) starts
+  it itself.
 - A 32-bit test game computes its scene with the 32-bit runtime's float functions, a step off the 64-bit
   checker's in a few pixels: CheckFrames matches frames within 3/255.
 - Gather returns (x0,y1), (x1,y1), (x1,y0), (x0,y0) in x, y, z, w; it is taken at the four texels' shared
