@@ -528,6 +528,19 @@ jobs:
             if (-not (Plays "$d\$ours" "record")) { Fail "taken: the recording does not play" }
           }
 
+          # The drive is nearly full a second into a recording: the recording stops by itself while there is
+          # still room to finish its file, is saved, and plays; the game is told why.
+          $d = Record "full" "R3" 90 0
+          $n = @(Names $d)
+          if ($n.Count -ne 1 -or $n[0] -notmatch "TestGame11\.mp4$") { Fail "full: the folder holds: $($n -join ', ')" }
+          elseif (-not (Plays "$d\$($n[0])" "record")) { Fail "full: the recording that was stopped does not play" }
+          if (-not (Said "drive is nearly full: the recording was stopped and is being saved")) { Fail "full: the log does not say why the recording stopped" }
+          if (-not (Said "recording: saved ")) { Fail "full: the recording that was stopped was not saved" }
+          # The same for the instant replay: it is switched off, and what it held is freed.
+          $d = Record "full" "S85" 90 1
+          if (-not (Said "drive is nearly full: the instant replay is off")) { Fail "full: the log does not say that the instant replay went off" }
+          if (Test-Path "$env:LOCALAPPDATA\PushFPS Native\replay\*\piece-*.mp4") { Fail "full: the replay's pieces were left on the full drive" }
+
           # A comparison clip goes the same way.
           $d = Record "standard" "C3" 40 0
           $n = @(Names $d)

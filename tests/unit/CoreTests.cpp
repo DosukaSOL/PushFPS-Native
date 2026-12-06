@@ -283,6 +283,11 @@ int main() {
             check(low.quality == 50 && low.keyframeSeconds == 0 && low.audioKbps == 192, "and from below");
             check(compareQualityLevel(0) == 0 && compareQualityLevel(1) == kLevelHigh && compareQualityLevel(2) == kLevelNearLossless, "a comparison clip's picture quality on the same scale");
         }
+        // Room on the drive.
+        check(roomLeft(500000000000ull, 40) == Room::Fine && roomLeft(1999999999ull, 10) == Room::Low && roomLeft(299999999ull, 10) == Room::Full, "2 GB left is low, 300 MB is full");
+        check(roomLeft(11000000000ull, 160) == Room::Low && roomLeft(12100000000ull, 160) == Room::Fine, "at a high bit rate, less than ten minutes' worth is low");
+        check(roomLeft(590000000ull, 160) == Room::Full && roomLeft(610000000ull, 160) == Room::Low, "and less than half a minute's worth is full");
+        check(roomLeft(0, 0) == Room::Full && roomLeft(UINT64_MAX, 100000) == Room::Fine, "nothing left, and a drive that does not say");
         // A recording in parts.
         check(!partEnds(600, 5000000000ull, 0, 0), "one file unless asked otherwise");
         check(!partEnds(599.9, 0, 600, 0) && partEnds(600.0, 0, 600, 0), "a new file every ten minutes");

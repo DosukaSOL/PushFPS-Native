@@ -92,6 +92,7 @@ struct Faults {
     bool close = false;         // the encoder reports that it could not finish the file
     bool taken = false;         // another program's file appears under the recording's name while it records
     bool piece = false;         // the replay's first piece is damaged before the save
+    bool full = false;          // the drive is taken for full once a file has been written for a second
 };
 
 void cutShort(const std::wstring& path, unsigned long long keep) {
@@ -164,6 +165,8 @@ public:
         // The recording's (the clip's) first file could not be started: the recorder stops showing it as
         // running, the note says why.
         std::atomic<bool> recordFailed{false}, compareFailed{false};
+        // The instant replay was switched off by the recorder itself (its drive is full).
+        std::atomic<bool> replayEnded{false};
     };
 
     Writer(ComPtr<ID3D11DeviceContext> ctx, const Faults& faults) : ctx_(std::move(ctx)), faults_(faults) {
@@ -351,6 +354,7 @@ public:
             if (cur && !due(*cur, time)) { ++k; continue; }      // ready before its moment
             if (cur) cur->end = time;
             auto o = std::make_unique<Output>();
+            if (!firstOutput_) firstOutput_ = time;
             o->id = ++outputIds_;
             o->kind = p.kind;
             o->target = p.target;
@@ -541,6 +545,57 @@ public:
             if (o->target == t && time >= o->start && time < o->end && o->enc) o->enc->video(nv12_.data(), time - o->start);
     }
 
+    // Room on the drives the open files are written to, looked at every few seconds (RecordPlan.h roomLeft).
+    // A recording or a clip is stopped, and saved, while there is still room to finish its file; the
+    // instant replay is switched off, which frees what its pieces take.
+    void watchRoom() {
+        const int64_t now = now100ns();
+        if (now - roomLooked_ < (faults_.full ? kSecond / 5 : 3 * kSecond)) return;
+        roomLooked_ = now;
+        bool any = false, piece = false, low = false, fullRecord = false, fullCompare = false, fullReplay = false;
+        uint64_t least = UINT64_MAX;
+        for (auto& o : outputs_) {
+            if (o->end != INT64_MAX || !o->enc) continue;
+            any = true;
+            piece = piece || o->kind == kPiece;
+            const size_t cut = o->file.find_last_of(L"\\/");
+            const std::wstring folder = cut == std::wstring::npos ? std::wstring(L".") : o->file.substr(0, cut);
+            ULARGE_INTEGER free{};
+            uint64_t bytes = GetDiskFreeSpaceExW(folder.c_str(), &free, nullptr, nullptr) ? uint64_t(free.QuadPart) : UINT64_MAX;
+            if (faults_.full && firstOutput_ && now - firstOutput_ > kSecond) bytes = 1000;
+            least = std::min(least, bytes);
+            const Room room = roomLeft(bytes, o->target->video.mbps);
+            if (room == Room::Full) (o->kind == kPiece ? fullReplay : o->kind == kCompare ? fullCompare : fullRecord) = true;
+            else if (room == Room::Low) low = true;
+        }
+        if (!any) toldLow_ = false;
+        if (fullRecord) {
+            note("the drive is nearly full: the recording was stopped and is being saved");
+            stopOutput(kRecord, now);
+            shared_->recordFailed = true;
+        }
+        if (fullCompare) {
+            note("the drive is nearly full: the comparison clip was stopped and is being saved");
+            stopOutput(kCompare, now);
+            shared_->compareFailed = true;
+        }
+        if (fullReplay && replay_.on) {
+            // Said once: the replay is tried again every minute, and a drive that stays full is no news.
+            if (!toldReplayFull_) note("the drive is nearly full: the instant replay is off (what it held is freed); it comes back by itself once there is room");
+            toldReplayFull_ = true;
+            replayOff();
+            shared_->replayEnded = true;
+        } else if (piece) {
+            toldReplayFull_ = false;      // a piece is being written and its drive has room again
+        }
+        if (low && !toldLow_ && !fullRecord && !fullCompare && !fullReplay) {
+            toldLow_ = true;
+            char b[160];
+            std::snprintf(b, sizeof b, "the drive this is recorded to has %.1f GB left; a recording stops by itself, and is saved, before the drive is full", double(least) / 1e9);
+            note(b);
+        }
+    }
+
     // The thread.
     void main() {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -554,6 +609,7 @@ public:
                 quit = quit_;
             }
             for (auto& j : jobs) j();
+            watchRoom();
             pump(now100ns() - kSoundMargin);
             if (quit && quitting_) break;
         }
@@ -585,7 +641,8 @@ private:
         bool on() const { return seconds > 0 || limit > 0; }
     };
     Parts parts_;
-    bool toldUntuned_ = false;
+    bool toldUntuned_ = false, toldLow_ = false, toldReplayFull_ = false;
+    int64_t roomLooked_ = 0, firstOutput_ = 0;
     std::vector<std::shared_ptr<Opening>> opening_;
     int outputIds_ = 0;
     int64_t pieceRetryAt_ = 0;
@@ -1096,7 +1153,13 @@ void Recorder::update(const Settings& s, UINT gameW, UINT gameH, float gameFps, 
     char cfg[160];
     std::snprintf(cfg, sizeof cfg, "%u %u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", gameW_, gameH_, s.recordSize, s.recordTall, s.recordFill, s.recordQuality, s.recordFps,
                   s.recordHevc, s.recordGameSound, s.recordMic, s.replaySeconds, s.recordRate, s.recordMbps, s.recordLevel, s.recordKeyframe, s.recordSpeed, s.recordAudioKbps);
-    const bool want = s.enabled && s.replay;
+    // (A replay the recorder switched off itself, its drive being full, is tried again after a minute.)
+    if (writer_ && writer_->shared()->replayEnded.exchange(false) && replay_) {
+        replay_ = false;
+        if (!recording_) main_.reset();
+        replayRetryAt_ = now100ns() + 60 * kSecond;
+    }
+    const bool want = s.enabled && s.replay && now100ns() >= replayRetryAt_;
     if (want && (!replay_ || replayConfig_ != cfg) && !recording_) {
         if (replay_) stopReplay();
         replayConfig_ = cfg;
@@ -1145,6 +1208,7 @@ std::string Recorder::startOf() {
         faults.close = has("close");
         faults.taken = has("taken");
         faults.piece = has("piece");
+        faults.full = has("full");
         if (!testFaults_.empty()) PFN_LOG("recording: test faults: %s", testFaults_.c_str());
         writer_ = std::make_unique<Writer>(ctx_, faults);
     }

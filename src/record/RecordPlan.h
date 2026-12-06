@@ -101,6 +101,18 @@ inline Encoding recordEncoding(int w, int h, int fps, bool hevc, int quality, in
     return e;
 }
 
+// ---- Room on the drive
+// How much is left on the drive a file is written to, against what the file writes. Low: less than ten
+// minutes' worth, or 2 GB: said once. Full: less than half a minute's worth, or 300 MB: the recording is
+// stopped and saved while there is still room to finish its file; the instant replay is switched off.
+enum class Room { Fine, Low, Full };
+inline Room roomLeft(uint64_t freeBytes, int mbps) {
+    const uint64_t second = uint64_t(std::clamp(mbps, 1, 400)) * 125000ull;
+    if (freeBytes < std::max<uint64_t>(300000000ull, second * 30)) return Room::Full;
+    if (freeBytes < std::max<uint64_t>(2000000000ull, second * 600)) return Room::Low;
+    return Room::Fine;
+}
+
 // ---- A recording in parts: a new file every so many minutes, or megabytes
 // Whether the part being written ends here: it has run for the time asked (seconds; 0 not by time), or
 // holds the bytes asked (0 no limit; within a second's worth: the size is looked at as frames come).

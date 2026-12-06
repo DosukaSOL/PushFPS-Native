@@ -110,6 +110,7 @@ private:
     std::wstring testFolder_;
     std::string testFaults_;         // test mode: what is to go wrong while files are finished
     double pieceSeconds_ = 10.0;
+    int64_t replayRetryAt_ = 0;   // the replay is not started again before this (its drive was full)
     double partSeconds_ = 0;      // test mode: a recording in parts of so many seconds,
     uint64_t partBytes_ = 0;      // or of so many bytes
 };

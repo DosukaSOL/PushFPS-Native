@@ -79,6 +79,23 @@ their own sizes and lengths, and a switch for the two labels.
 
 Not there: MKV files, a vertical copy made beside a wide recording, and HDR video (videos are SDR).
 
+## Room on the drive
+
+Every few seconds the recorder asks how much is left on the drive each open file is written to.
+
+- Less than ten minutes' worth at the recording's bit rate, or less than 2 GB: a note says how much is
+  left, once.
+- Less than half a minute's worth, or less than 300 MB: a recording or a comparison clip is stopped and
+  saved, while there is still room to finish its file, and a note says why. The instant replay is switched
+  off, which frees what its pieces take; it comes back by itself once there is room (it is tried again
+  after a minute).
+
+Making the standard MP4 at the end needs room for the file a second time for a moment. When there is not
+that much, the recording is kept as it was written (the table below).
+
+The instant replay cannot grow without end: it keeps the pieces that hold the length you set and one more,
+at the recording's bit rate.
+
 ## When a recording stops
 
 1. The encoder closes the fragmented file.
@@ -122,7 +139,9 @@ asked for again.
   the standard file cut to a thousand bytes and reported fine (found by opening it); renames refused; the
   encoder reported as failed; another program's file planted under the recording's name; a comparison
   clip; a replay with its first piece cut to 64 bytes; a replay whose join fails; a replay whose name is
-  taken. Each file that is kept is decoded and compared with the test scene.
+  taken; the drive taken for nearly full a second into a recording (it stops by itself, is saved and
+  plays) and under the instant replay (it goes off and its pieces are gone). Each file that is kept is
+  decoded and compared with the test scene.
 - The same step records near lossless, at a constant bit rate with keyframes two seconds apart and the
   faster encoder setting, and at a quality level of its own, and reads in the game's log what the encoder
   was asked for (and whether this machine's encoder took it); makes a comparison clip without labels and
