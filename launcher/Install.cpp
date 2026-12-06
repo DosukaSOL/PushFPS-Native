@@ -164,17 +164,21 @@ std::string Scan::apiSummary() const {
     auto has = [&](const char* n) { return std::find(graphics.begin(), graphics.end(), n) != graphics.end(); };
     if (has("d3d12.dll") || agilitySdk) return has("d3d11.dll") ? "Direct3D 11 and 12" : "Direct3D 12";
     if (has("d3d11.dll")) return "Direct3D 11";
-    if (has("vulkan-1.dll") || has("opengl32.dll")) return has("dxgi.dll") ? "Vulkan or OpenGL, perhaps Direct3D too" : "Vulkan or OpenGL";
-    if (has("d3d9.dll") || has("d3d8.dll") || has("d3d10.dll") || has("d3d10_1.dll")) return "an older Direct3D (9 or 10)";
+    if (has("d3d10.dll") || has("d3d10_1.dll")) return "Direct3D 10";
+    if (has("d3d9.dll")) return "Direct3D 9";
+    if (has("d3d8.dll")) return "Direct3D 8";
+    const bool vk = has("vulkan-1.dll"), gl = has("opengl32.dll");
+    if (vk || gl) {
+        if (has("dxgi.dll")) return "Vulkan or OpenGL, perhaps Direct3D too";
+        return vk && gl ? "Vulkan or OpenGL" : vk ? "Vulkan" : "OpenGL";
+    }
     if (has("dxgi.dll")) return "Direct3D (loaded later)";
     return "not shown in the program itself (loaded later)";
 }
 
-bool Scan::likelySupported() const {
-    auto has = [&](const char* n) { return std::find(graphics.begin(), graphics.end(), n) != graphics.end(); };
-    if (has("d3d11.dll") || has("d3d12.dll") || has("dxgi.dll") || agilitySdk) return true;
-    return !(has("vulkan-1.dll") || has("opengl32.dll") || has("d3d9.dll") || has("d3d8.dll"));
-}
+// Every graphics library PushFPS Native stands in for is supported since 1.1; what is left is the program
+// itself (a 64-bit or 32-bit Windows program).
+bool Scan::likelySupported() const { return !readable || x64 || x86; }
 
 Scan scan(const std::wstring& exe, const std::string& as) {
     Scan s = readProgram(exe);
