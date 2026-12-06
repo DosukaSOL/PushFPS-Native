@@ -31,6 +31,9 @@ public:
     // over with its keyed mutex (Direct3D 10) returns Keyed; Failed gives the slot back.
     // Returns false when no texture was free (doNotWait, or one second passed).
     enum class Copied { Gpu, Cpu, Keyed, Failed };
+    // Set by a copy that also copied the game's depth into the slot's depth twin: its convention
+    // (Engine::submit's `depth`). Cleared after every frame.
+    int depth = 0;
     template <class CopyFn>
     bool deliver(Engine& engine, UINT sync, UINT flags, bool doNotWait, CopyFn&& copy) {
         engine.maintain();
@@ -54,7 +57,7 @@ public:
         const UINT64 ready = engine.nextReadyValue();
         switch (copy(slot, freeValue, ready)) {
         case Copied::Gpu:
-            engine.submit(slot, ready, sync, flags);
+            engine.submit(slot, ready, sync, flags, depth);
             // Lower delay: the game's next frame starts only once its graphics card has finished the
             // previous one, so at most one of its frames is ever on the way.
             if (s.enabled && s.lowLatency && lastReady_) engine.waitReady(lastReady_, 250);
@@ -69,6 +72,7 @@ public:
             engine.giveBack(slot);
             break;
         }
+        depth = 0;
         return true;
     }
 

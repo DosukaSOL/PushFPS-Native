@@ -13,7 +13,7 @@ endforeach()
 # The test games load dxgi.dll from their own folder, as a game does: PushFPS Native's when it is
 # copied there, Windows' own otherwise.
 add_executable(TestGame11 games/TestGame11.cpp)
-target_link_libraries(TestGame11 PRIVATE d3d11 dxgi user32)
+target_link_libraries(TestGame11 PRIVATE d3d11 dxgi user32 d3dcompiler)
 add_executable(TestGame12 games/TestGame12.cpp)
 target_link_libraries(TestGame12 PRIVATE d3d12 dxgi user32)
 add_executable(TestGame10 games/TestGame10.cpp)

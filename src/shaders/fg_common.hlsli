@@ -18,6 +18,9 @@ static const uint kStillPairs = 5;
 static const float kCutShare = 0.5f;
 static const float kCutFloor = 0.02f;
 static const float kCutContrast = 0.25f;
+static const float kDepthSame = 0.1f;
+static const float kDepthTie = 1.5f;
+static const float kDepthCovered = 0.25f;
 
 // The statistics buffer the analysis writes and the interpolation reads (floats).
 static const uint kStatGainF = 0;      // B onto A: g
@@ -32,6 +35,7 @@ static const uint kStatContrast = 8;
 static const uint kStatVariation = 9;
 static const uint kStatResidual = 10;
 static const uint kStatCut = 11;       // 1 when the pair is a cut
+static const uint kStatFast = 12;      // 1 when the cut was found by the residual (the fast-motion response applies)
 static const uint kStatCount = 16;
 
 // Same rounding as roundi() in the reference.

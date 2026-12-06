@@ -19,18 +19,22 @@ namespace pfn {
 
 class TestDump {
 public:
+    // The settings test mode uses (PUSHFPS_NATIVE_TEST_*), for the game side too; false outside test mode.
+    static bool environmentSettings(Settings& s);
     static std::unique_ptr<TestDump> fromEnvironment(ID3D11Device* device);
     void override(Settings& s) const;
     bool menu() const { return menu_; }
     int tab() const { return tab_; }
     void onGenerated(ID3D11DeviceContext* ctx, Microsoft::WRL::ComPtr<ID3D11Texture2D>* frames, int count, ID3D11Buffer* stats,
-                     ID3D11Texture2D* realA, ID3D11Texture2D* realB);
+                     ID3D11Texture2D* realA, ID3D11Texture2D* realB,
+                     ID3D11Texture2D* depthA = nullptr, ID3D11Texture2D* depthB = nullptr, int depthMode = 0);
     void onRealShown();
     void beforePresent(ID3D11DeviceContext* ctx, IDXGISwapChain* swap);
 
 private:
     void write(const std::wstring& name, const void* data, size_t bytes);
     void dumpTexture(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const wchar_t* prefix, int index);
+    void dumpDepth(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const wchar_t* prefix, int index, int mode);
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::wstring dir_;
     Settings settings_;

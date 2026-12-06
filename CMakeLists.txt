@@ -92,6 +92,7 @@ set(PFN_DLL_SOURCES
     src/core/Paths.cpp
     src/core/SteamLookup.cpp
     src/proxy/Proxy.cpp
+    src/hooks/VtableCheck.c
     src/front/Dxgi.cpp
     src/front/D3D9.cpp
     src/front/D3D8.cpp

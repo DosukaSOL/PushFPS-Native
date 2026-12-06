@@ -32,6 +32,9 @@ public:
     virtual bool copy(Engine& engine, UINT buffer, int slot, UINT64 waitFree, UINT64 signalReady) = 0;
     // The copy hands the texture over with its keyed mutex rather than the shared fences (Direct3D 10).
     virtual bool keyed() const { return false; }
+    // The last copy also copied the game's depth buffer into the slot's depth twin: its convention
+    // (1 standard, 2 reversed), or 0.
+    virtual int depthCopied() const { return 0; }
     virtual const char* api() const = 0;
 };
 

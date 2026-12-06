@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "../../src/core/AntiCheat.h"
+#include "../../src/core/DepthChooser.h"
 #include "../../src/core/Pacing.h"
 #include "../../src/core/Session.h"
 #include "../../src/core/Settings.h"

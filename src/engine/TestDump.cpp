@@ -28,6 +28,20 @@ float envFloat(const wchar_t* name, float fallback) {
 
 }  // namespace
 
+bool TestDump::environmentSettings(Settings& s) {
+    if (env(L"PUSHFPS_NATIVE_TEST_DIR").empty()) return false;
+    s = Settings{};
+    s.fgMultiplier = int(envFloat(L"PUSHFPS_NATIVE_TEST_FG", 2));
+    s.pacing = 0;
+    s.holdStill = envFloat(L"PUSHFPS_NATIVE_TEST_HOLD", 1) != 0;
+    s.useDepth = envFloat(L"PUSHFPS_NATIVE_TEST_DEPTH", 1) != 0;
+    s.startupNotice = envFloat(L"PUSHFPS_NATIVE_TEST_NOTICE", 0) != 0;
+    s.perfOverlay = envFloat(L"PUSHFPS_NATIVE_TEST_PERF", 0) != 0;
+    s.sharpen = envFloat(L"PUSHFPS_NATIVE_TEST_SHARPEN", 0);
+    s.clamp();
+    return true;
+}
+
 std::unique_ptr<TestDump> TestDump::fromEnvironment(ID3D11Device* device) {
     const std::wstring dir = env(L"PUSHFPS_NATIVE_TEST_DIR");
     if (dir.empty()) return nullptr;
@@ -36,13 +50,7 @@ std::unique_ptr<TestDump> TestDump::fromEnvironment(ID3D11Device* device) {
     t->dir_ = dir;
     CreateDirectoryW(dir.c_str(), nullptr);
     Settings s;
-    s.fgMultiplier = int(envFloat(L"PUSHFPS_NATIVE_TEST_FG", 2));
-    s.pacing = 0;
-    s.holdStill = envFloat(L"PUSHFPS_NATIVE_TEST_HOLD", 1) != 0;
-    s.startupNotice = envFloat(L"PUSHFPS_NATIVE_TEST_NOTICE", 0) != 0;
-    s.perfOverlay = envFloat(L"PUSHFPS_NATIVE_TEST_PERF", 0) != 0;
-    s.sharpen = envFloat(L"PUSHFPS_NATIVE_TEST_SHARPEN", 0);
-    s.clamp();
+    environmentSettings(s);
     t->settings_ = s;
     t->menu_ = envFloat(L"PUSHFPS_NATIVE_TEST_MENU", 0) != 0;
     t->tab_ = int(envFloat(L"PUSHFPS_NATIVE_TEST_TAB", -1));
@@ -83,11 +91,15 @@ void TestDump::dumpTexture(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const
 }
 
 void TestDump::onGenerated(ID3D11DeviceContext* ctx, ComPtr<ID3D11Texture2D>* frames, int count, ID3D11Buffer* stats,
-                           ID3D11Texture2D* realA, ID3D11Texture2D* realB) {
+                           ID3D11Texture2D* realA, ID3D11Texture2D* realB, ID3D11Texture2D* depthA, ID3D11Texture2D* depthB, int depthMode) {
     ++pairs_;
     if (pairs_ > 64) return;
     dumpTexture(ctx, realA, L"realA", pairs_);
     dumpTexture(ctx, realB, L"realB", pairs_);
+    if (depthMode && depthA && depthB) {
+        dumpDepth(ctx, depthA, L"depthA", pairs_, depthMode);
+        dumpDepth(ctx, depthB, L"depthB", pairs_, depthMode);
+    }
     for (int j = 0; j < count; ++j) {
         D3D11_TEXTURE2D_DESC d{};
         frames[j]->GetDesc(&d);
@@ -127,6 +139,47 @@ void TestDump::onGenerated(ID3D11DeviceContext* ctx, ComPtr<ID3D11Texture2D>* fr
             }
         }
     }
+}
+
+// A depth twin as 32-bit floats (the values the shaders read), named with its convention.
+void TestDump::dumpDepth(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const wchar_t* prefix, int index, int mode) {
+    D3D11_TEXTURE2D_DESC d{};
+    tex->GetDesc(&d);
+    const DXGI_FORMAT format = d.Format;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    d.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(device_->CreateTexture2D(&d, nullptr, &staging))) return;
+    ctx->CopyResource(staging.Get(), tex);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return;
+    std::vector<float> v(size_t(d.Width) * d.Height);
+    for (UINT y = 0; y < d.Height; ++y) {
+        const unsigned char* row = static_cast<const unsigned char*>(m.pData) + size_t(y) * m.RowPitch;
+        for (UINT x = 0; x < d.Width; ++x) {
+            float f = 0;
+            if (format == DXGI_FORMAT_R24G8_TYPELESS) {
+                uint32_t u;
+                memcpy(&u, row + x * 4, 4);
+                f = float(u & 0xFFFFFFu) / 16777215.0f;
+            } else if (format == DXGI_FORMAT_R16_TYPELESS) {
+                uint16_t u;
+                memcpy(&u, row + x * 2, 2);
+                f = float(u) / 65535.0f;
+            } else if (format == DXGI_FORMAT_R32G8X24_TYPELESS) {
+                memcpy(&f, row + x * 8, 4);
+            } else {
+                memcpy(&f, row + x * 4, 4);
+            }
+            v[size_t(y) * d.Width + x] = f;
+        }
+    }
+    ctx->Unmap(staging.Get(), 0);
+    wchar_t name[64];
+    swprintf(name, 64, L"%ls_%04d_m%d_%ux%u.f32", prefix, index, mode, d.Width, d.Height);
+    write(name, v.data(), v.size() * sizeof(float));
 }
 
 void TestDump::onRealShown() { ++real_; }

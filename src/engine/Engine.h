@@ -36,6 +36,7 @@ class TestDump;
 class Engine {
 public:
     static constexpr int kSlots = 3;
+    static constexpr int kMaxGenerated = 4;   // made frames between two real ones (adaptive mode at 4X: up to four)
     struct Init {
         LUID luid{};
         HWND hwnd = nullptr;
@@ -60,13 +61,21 @@ public:
     HANDLE readyFenceHandle() const { return readyShared_; }
     HANDLE freeFenceHandle() const { return freeShared_; }
     unsigned generation() const { return generation_; }
+    // The game's depth buffer (when the game side found one): each shared texture gets a twin of this
+    // typeless depth format (R24G8, R32, R16 or R32G8X24), which the game copies its depth into beside
+    // the colour. Returns false when the card cannot share such a texture (frames then go without depth).
+    // The game's thread; changes generation() when it makes new ones.
+    bool enableDepth(DXGI_FORMAT typeless);
+    HANDLE depthHandle(int i) const { return slots_[i].depthShared; }
+    DXGI_FORMAT depthFormat() const { return depthFormat_; }
 
     // The game's thread. acquire() gives a texture no longer in use (and the `free` value its copy must
     // wait for), or -1 after `timeoutMs`; submit() hands it over with the `ready` value signalled after the copy.
     int acquire(DWORD timeoutMs, UINT64& freeValue);
     void giveBack(int slot);
     UINT64 nextReadyValue() { return ++readyCounter_; }
-    void submit(int slot, UINT64 readyValue, UINT syncInterval, UINT flags);
+    // `depth`: the depth twin holds this frame's depth: 1 standard (near 0, far 1), 2 reversed (near 1); 0 none.
+    void submit(int slot, UINT64 readyValue, UINT syncInterval, UINT flags, int depth = 0);
     // A frame copied through the processor (OpenGL and Vulkan without sharing between the two
     // libraries): the presenter uploads `pixels` (rows `pitch` bytes apart, the storage format) into
     // the texture before it is used.
@@ -101,6 +110,9 @@ private:
         Com<ID3D11ShaderResourceView> srv;
         HANDLE shared = nullptr;           // an NT handle (closed with the slot), or a legacy one (never closed)
         Com<IDXGIKeyedMutex> mutex;        // with Init::keyedMutex
+        Com<ID3D11Texture2D> depth;        // the depth twin (enableDepth)
+        Com<ID3D11ShaderResourceView> depthSrv;
+        HANDLE depthShared = nullptr;
         UINT64 freeValue = 0;
         enum State { Free, Writing, Queued, Held } state = Free;
     };
@@ -111,10 +123,12 @@ private:
         double time = 0;
         std::shared_ptr<std::vector<unsigned char>> pixels;   // a frame copied through the processor
         UINT pitch = 0;
+        int depth = 0;                     // as submit()
     };
     Engine() = default;
     bool start(const Init& init, std::string& why);
     bool makeSlots(std::string& why);
+    bool makeDepth(std::string& why);
     void dropSlots();
     bool makeSwapChain(const Init& init, std::string& why);
     bool makeBackBufferView();
@@ -142,9 +156,9 @@ private:
     Com<ID3D11Fence> readyFence_, freeFence_;
     HANDLE readyShared_ = nullptr, freeShared_ = nullptr;
     Slot slots_[kSlots];
-    Com<ID3D11Texture2D> generated_[3];
-    Com<ID3D11ShaderResourceView> generatedSrv_[3];
-    Com<ID3D11UnorderedAccessView> generatedUav_[3];
+    Com<ID3D11Texture2D> generated_[kMaxGenerated];
+    Com<ID3D11ShaderResourceView> generatedSrv_[kMaxGenerated];
+    Com<ID3D11UnorderedAccessView> generatedUav_[kMaxGenerated];
     int generatedCount_ = 0;          // made on demand: only as many as the multiplier needs (memory at 4K)
     FgPipeline fg_;
     PresentPass present_;
@@ -157,6 +171,8 @@ private:
     UINT width_ = 0, height_ = 0;
     DXGI_FORMAT storage_ = DXGI_FORMAT_UNKNOWN;
     DXGI_FORMAT output_ = DXGI_FORMAT_UNKNOWN;
+    DXGI_FORMAT depthFormat_ = DXGI_FORMAT_UNKNOWN;
+    DXGI_FORMAT depthRefused_ = DXGI_FORMAT_UNKNOWN;
     DXGI_COLOR_SPACE_TYPE gameColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     DXGI_COLOR_SPACE_TYPE outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     UINT encoding_ = 0;
@@ -184,6 +200,9 @@ private:
     std::thread thread_;
     int held_ = -1;                      // the last real frame, kept as A for the next pair
     double heldTime_ = 0;
+    int heldDepth_ = 0;                  // the held frame's depth (Frame::depth)
+    OutputClock clock_;                  // adaptive mode: the moments frames are shown at
+    float ratio_ = 0;                    // adaptive mode: frames shown per game frame
     FramePacer pacer_;
     LARGE_INTEGER freq_{};
     // Display and readout

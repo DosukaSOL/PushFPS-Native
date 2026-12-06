@@ -2,10 +2,13 @@
 // Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 // The settings file, the anti-cheat lists and the pacing: pure parts, checked without Windows.
 #include "../../src/core/AntiCheat.h"
+#include "../../src/core/DepthChooser.h"
 #include "../../src/core/Pacing.h"
 #include "../../src/core/Settings.h"
 
+#include <cmath>
 #include <cstdio>
+#include <tuple>
 #include <string>
 
 static int failures = 0;
@@ -90,6 +93,69 @@ int main() {
         for (int k = 0; k < 10; ++k) { m.wait(u, 50); u += 0.05; }   // a slow game: 20 FPS
         check(m.wait(u, 50) == 0.0, "a slow game is never held back further");
         check(m.wait(u, 0) == 0.0, "no limit, no wait");
+    }
+    {
+        // Adaptive frame generation: 45 FPS on a 120 Hz screen shows 8 frames every 3 game frames, one
+        // output interval apart across pairs; 30 FPS at 120 Hz shows A and three made frames at quarters.
+        pfn::OutputClock c;
+        double t[4];
+        int shown = 0;
+        bool even = true;
+        double last = -1;
+        for (int pairIndex = 0; pairIndex < 30; ++pairIndex) {
+            const int n = c.ticks(120.0 / 45.0, 4, t);
+            for (int k = 0; k < n; ++k) {
+                const double at = pairIndex + t[k];
+                if (last >= 0 && std::fabs((at - last) - 45.0 / 120.0) > 1e-6 && !(t[k] == 0 && std::fabs(at - last - 45.0 / 120.0) < 0.03)) even = false;
+                last = at;
+            }
+            shown += n;
+            c.next();
+        }
+        check(shown == 80 && even, "adaptive: 45 FPS at 120 Hz shows 80 frames for 30, one refresh apart");
+        pfn::OutputClock q;
+        const int n = q.ticks(4.0, 4, t);
+        check(n == 4 && t[0] == 0 && std::fabs(t[1] - 0.25) < 1e-9 && std::fabs(t[3] - 0.75) < 1e-9, "adaptive: 30 FPS at 120 Hz is frame A and three quarters");
+        check(q.ticks(1.0, 4, t) == 0, "adaptive: a game at the target rate gets no frames made");
+    }
+    {
+        // The scene's depth buffer among a shadow map (another size) and the interface's.
+        using C = pfn::DepthChooser;
+        C c;
+        const C::Key shadow = 0x1000, scene = 0x2000;
+        auto frame = [&](float clearTo, bool uiClear, int weaponDraws) {
+            c.bind(shadow, false);
+            c.clear(shadow, 1.0f);
+            for (int k = 0; k < 500; ++k) c.draw();
+            c.bind(scene, true);
+            bool before = c.clear(scene, clearTo);
+            for (int k = 0; k < 300; ++k) c.draw();
+            if (uiClear) before = c.clear(scene, clearTo) || before;
+            for (int k = 0; k < weaponDraws; ++k) c.draw();
+            const bool present = c.atPresent();
+            const int conv = c.convention();
+            c.endFrame();
+            return std::make_tuple(before, present, conv);
+        };
+        frame(1.0f, false, 0);
+        check(c.chosen() == scene, "depth: the scene's buffer is chosen, not the shadow map with more draws");
+        auto [b1, p1, c1] = frame(1.0f, false, 0);
+        check(!b1 && p1 && c1 == C::kStandard, "depth: copied at Present, near 0");
+        auto [b2, p2, c2] = frame(0.0f, false, 0);
+        check(p2 && c2 == C::kReversed, "depth: cleared to 0 is reversed (near 1)");
+        auto [b3, p3, c3] = frame(1.0f, true, 20);
+        check(b3 && !p3 && c3 == C::kStandard, "depth: cleared after the scene for a weapon: copied before that clear");
+        C n;
+        n.bind(scene, true);
+        for (int k = 0; k < 10; ++k) n.draw();
+        n.endFrame();
+        n.bind(scene, true);
+        for (int k = 0; k < 10; ++k) n.draw();
+        check(n.atPresent() && n.convention() == C::kUnknown, "depth: a buffer never seen cleared is not used");
+        C none;
+        none.bind(shadow, false);
+        for (int k = 0; k < 10; ++k) none.draw();
+        check(none.endFrame() == 0 && !none.atPresent(), "depth: no buffer of the back buffer's size, no depth");
     }
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

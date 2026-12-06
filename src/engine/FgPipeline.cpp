@@ -139,10 +139,10 @@ void FgPipeline::constants(ID3D11DeviceContext* ctx, const void* data, UINT byte
 
 void FgPipeline::run(ID3D11DeviceContext* ctx, ID3D11ComputeShader* cs, std::initializer_list<ID3D11ShaderResourceView*> srvs,
                      std::initializer_list<ID3D11UnorderedAccessView*> uavs, UINT gx, UINT gy) {
-    ID3D11ShaderResourceView* s[8] = {};
+    ID3D11ShaderResourceView* s[kInputs] = {};
     ID3D11UnorderedAccessView* u[4] = {};
     UINT k = 0;
-    for (auto* v : srvs) if (k < 8) s[k++] = v;
+    for (auto* v : srvs) if (k < kInputs) s[k++] = v;
     const UINT ns = k;
     k = 0;
     for (auto* v : uavs) if (k < 4) u[k++] = v;
@@ -152,12 +152,12 @@ void FgPipeline::run(ID3D11DeviceContext* ctx, ID3D11ComputeShader* cs, std::ini
     ctx->CSSetConstantBuffers(0, 1, &cb);
     ID3D11SamplerState* smp = clamp_.Get();
     ctx->CSSetSamplers(0, 1, &smp);
-    ctx->CSSetShaderResources(0, 8, s);
+    ctx->CSSetShaderResources(0, kInputs, s);
     ctx->CSSetUnorderedAccessViews(0, 4, u, nullptr);
     ctx->Dispatch(std::max(gx, 1u), std::max(gy, 1u), 1);
-    ID3D11ShaderResourceView* ns8[8] = {};
+    ID3D11ShaderResourceView* none[kInputs] = {};
     ID3D11UnorderedAccessView* nu4[4] = {};
-    ctx->CSSetShaderResources(0, ns ? 8 : 0, ns8);
+    ctx->CSSetShaderResources(0, ns ? kInputs : 0, none);
     ctx->CSSetUnorderedAccessViews(0, nu ? 4 : 0, nu4, nullptr);
 }
 
@@ -212,12 +212,16 @@ void FgPipeline::analyze(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* col
 }
 
 void FgPipeline::interpolate(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* colourA, ID3D11ShaderResourceView* colourB, float t,
-                             bool holdStill, ID3D11UnorderedAccessView* out) {
+                             bool holdStill, int fastMode, ID3D11ShaderResourceView* depthA, ID3D11ShaderResourceView* depthB, int depthMode,
+                             ID3D11UnorderedAccessView* out) {
     const int b = cur_, a = 1 - cur_;
-    struct { INT w, h, fw, fh; float t; UINT useStill, p0, p1; } ic{INT(width_), INT(height_), INT(median_[0].w), INT(median_[0].h), t, holdStill ? 1u : 0u, 0, 0};
+    if (!depthA || !depthB) depthMode = 0;
+    struct { INT w, h, fw, fh; float t; UINT useStill, fastMode, depthMode; } ic{INT(width_), INT(height_), INT(median_[0].w), INT(median_[0].h), t,
+                                                                               holdStill ? 1u : 0u, UINT(fastMode), UINT(depthMode)};
     constants(ctx, &ic, sizeof ic);
     run(ctx, interp_.Get(),
-        {colourA, colourB, full_[a].srv.Get(), full_[b].srv.Get(), median_[0].srv.Get(), median_[1].srv.Get(), still_tex_.srv.Get(), statsSrv_.Get()},
+        {colourA, colourB, full_[a].srv.Get(), full_[b].srv.Get(), median_[0].srv.Get(), median_[1].srv.Get(), still_tex_.srv.Get(), statsSrv_.Get(),
+         depthMode ? depthA : nullptr, depthMode ? depthB : nullptr},
         {out}, groups(width_, 8), groups(height_, 8));
 }
 

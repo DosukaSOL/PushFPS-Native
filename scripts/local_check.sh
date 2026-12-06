@@ -37,16 +37,22 @@ for arch in $archs; do
            third_party/minhook/src/hde/hde32.c; do
     o="$out/$(echo "$s" | tr '/' '_').o"; "$CC" -O1 -w -c "$here/$s" -o "$o"; objs+=("$o")
   done
+  "$CC" -c "$here/src/hooks/VtableCheck.c" -o "$out/vtable.o"; objs+=("$out/vtable.o")
   thunks=thunks_x64.S; [ "$arch" = i686 ] && thunks=thunks_x86.S
   "$CC" -c "$here/src/proxy/$thunks" -o "$out/thunks.o"; objs+=("$out/thunks.o")
   "$CXX" -shared -o "$out/pushfps-native.dll" "${objs[@]}" "$here/src/proxy/exports.def" -static -ld3d11 -ld3dcompiler_47 -luser32 -lshell32 -lole32 \
          -lgdi32 -ladvapi32 -Wl,--kill-at
   "$CXX" -std=c++20 -fsyntax-only "$here/tests/unit/WindowsHeadersTest.cpp"
   if [ "$arch" = x86_64 ]; then
-    # The app: compiled, not linked (its window needs the Dear ImGui Win32 backend).
-    for s in launcher/Install.cpp launcher/Main.cpp; do
-      "$CXX" "${flags[@]}" -DPFN_VERSION_COMMA=1,0,0,0 -fsyntax-only "$here/$s"
+    # The app, compiled and linked (a declared function nobody wrote is a link error, not a compile one).
+    app=()
+    for s in launcher/Install.cpp launcher/Main.cpp third_party/imgui/backends/imgui_impl_win32.cpp; do
+      o="$out/app_$(echo "$s" | tr '/' '_').o"; extra=(); case "$s" in third_party/*) extra=(-w);; esac
+      "$CXX" "${flags[@]}" "${extra[@]}" -DPFN_VERSION_COMMA=1,0,0,0 -c "$here/$s" -o "$o"; app+=("$o")
     done
+    for o in "${objs[@]}"; do case "$o" in *third_party_imgui_imgui*|*imgui_impl_dx11*|*_core_Paths.cpp.o|*_core_SteamLookup.cpp.o|*_core_Log.cpp.o) app+=("$o");; esac; done
+    "$CXX" -mwindows -municode -o "$out/app.exe" "${app[@]}" -static -ld3d11 -ld3dcompiler_47 -ldxgi -luser32 -lshell32 -lcomdlg32 -lversion -ldwmapi -ladvapi32 \
+           -lole32 -lgdi32 -limm32
   fi
   echo "linked $out/pushfps-native.dll"
 done

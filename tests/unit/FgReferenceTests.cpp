@@ -116,6 +116,49 @@ int main() {
         std::printf("%-28s generated %6.2f dB  blend %6.2f dB\n", "pan through a fade", pg, pb);
         check(!g.cut && pg > pb + 6, "a pan through a fade is followed, not cut");
     }
+    {
+        // Motion too fast to follow: marked, and then a real frame repeated or the two blended on request.
+        scene::Spec slow, fast;
+        slow.panX = 9; slow.panY = 3.3f;
+        fast.panX = 260; fast.panY = 40;
+        const auto sa = scene::draw(480, 272, slow, 0), sb = scene::draw(480, 272, slow, 1);
+        const auto fa = scene::draw(480, 272, fast, 0), fb = scene::draw(480, 272, fast, 1);
+        const auto gs = pfn::fg::generate(sa, sb, 0.5f, 0, nullptr, pfn::fg::kFastRepeat);
+        const auto gf = pfn::fg::generate(fa, fb, 0.5f, 0, nullptr, pfn::fg::kFastGenerate);
+        check(!gs.fast && !gs.cut, "a pan the search follows is not too fast");
+        check(gf.fast && gf.cut && gf.image.rgb == fb.rgb, "a pan of 260 pixels a frame cannot be followed: the newer frame, as always");
+        const auto rep = pfn::fg::generate(fa, fb, 0.25f, 0, nullptr, pfn::fg::kFastRepeat);
+        const auto rep2 = pfn::fg::generate(fa, fb, 0.75f, 0, nullptr, pfn::fg::kFastRepeat);
+        const auto bl = pfn::fg::generate(fa, fb, 0.5f, 0, nullptr, pfn::fg::kFastBlend);
+        check(rep.image.rgb == fa.rgb && rep2.image.rgb == fb.rgb, "repeat: the nearer real frame");
+        check(pfn::fg::psnr(bl.image, scene::blend(fa, fb, 0.5f)) >= 99.0, "blend: the two frames blended");
+        check(pfn::fg::generate(sa, sb, 0.5f, 0, nullptr, pfn::fg::kFastBlend).image.rgb == gs.image.rgb, "a pair that is not too fast is made as always");
+    }
+    {
+        // Depth: a box moving against the world's pan, so each side uncovers what the other hides.
+        scene::Spec s;
+        s.panX = -8; s.panY = 2; s.object = true; s.objX = 150; s.objY = 80; s.objVx = 10; s.objVy = 3; s.objW = 110; s.objH = 80;
+        const int w = 480, h = 272;
+        double withDepth = 0, without = 0;
+        bool never = true;
+        for (float t : {0.25f, 0.5f, 0.75f}) {
+            const auto a = scene::draw(w, h, s, 0), b = scene::draw(w, h, s, 1), truth = scene::draw(w, h, s, t);
+            const auto da = scene::depth(w, h, s, 0), db = scene::depth(w, h, s, 1);
+            const double g0 = pfn::fg::psnr(pfn::fg::generate(a, b, t).image, truth);
+            const double g1 = pfn::fg::psnr(pfn::fg::generate(a, b, t, 0, nullptr, pfn::fg::kFastGenerate, &da, &db).image, truth);
+            std::printf("depth t = %.2f                generated %6.2f dB  with depth %6.2f dB\n", t, g0, g1);
+            without += g0;
+            withDepth += g1;
+            never = never && g1 >= g0 - 0.02;
+        }
+        check(never && withDepth > without + 0.2, "with the game's depth every frame is at least as close to the truth, and together closer");
+        const auto a = scene::draw(w, h, s, 0), b = scene::draw(w, h, s, 1);
+        pfn::fg::Plane flat = scene::depth(w, h, scene::Spec{}, 0);
+        for (float& v : flat.v) v = 0.05f;
+        // One surface everywhere (a flat floor): no motion lands on two depths, so depth decides nothing.
+        check(pfn::fg::psnr(pfn::fg::generate(a, b, 0.5f, 0, nullptr, 0, &flat, &flat).image, pfn::fg::generate(a, b, 0.5f).image) > 60.0,
+              "a depth of one surface changes nothing");
+    }
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -209,6 +209,7 @@ private:
         const bool doNotWait = (flags & DXGI_PRESENT_DO_NOT_WAIT) != 0;
         const bool handed = deliverer_.deliver(*engine_, sync, flags, doNotWait, [&](int slot, UINT64 waitFree, UINT64 signalReady) {
             if (!side_->copy(*engine_, index_, slot, waitFree, signalReady)) return Deliverer::Copied::Failed;
+            deliverer_.depth = side_->depthCopied();
             return side_->keyed() ? Deliverer::Copied::Keyed : Deliverer::Copied::Gpu;
         });
         if (!handed && doNotWait) return DXGI_ERROR_WAS_STILL_DRAWING;

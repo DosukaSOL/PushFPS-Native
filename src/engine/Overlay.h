@@ -20,6 +20,9 @@ struct OverlayInfo {
     float gameFps = 0, shownFps = 0, fgMs = 0;
     int multiplier = 1;              // in use now
     bool fgRunning = false;
+    bool adaptive = false;           // adaptive mode in use: `ratio` frames shown per game frame
+    float ratio = 0;
+    bool depth = false;              // the game's depth buffer is used for this pair
     const char* fgWhyNot = "";
     bool displayHdr = false;
     float displayPeak = 0;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
-// coarseResidual() and isCut() of the reference: one group of 256 over the coarsest level, with the
+// coarseResidual(), isCut() and isFast() of the reference: one group of 256 over the coarsest level, with the
 // coarsest forward field. B is read in A's brightness.
 #include "fg_common.hlsli"
 
@@ -45,6 +45,9 @@ void main(uint3 gtid : SV_GroupThreadID) {
     if (variation < kCutFloor * 0.5f) cut = false;
     else if (contrast < kCutContrast) cut = true;
     else cut = residual > kCutFloor * 0.5f && residual > kCutShare * variation;
+    // isFast(): a cut not from the contrast of a flat picture.
+    const bool fast = cut && !(variation >= kCutFloor * 0.5f && contrast < kCutContrast);
     Stats[kStatResidual] = residual;
     Stats[kStatCut] = cut ? 1.0f : 0.0f;
+    Stats[kStatFast] = fast ? 1.0f : 0.0f;
 }

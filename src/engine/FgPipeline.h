@@ -14,6 +14,7 @@ namespace pfn {
 
 class FgPipeline {
 public:
+    static constexpr UINT kInputs = 10;   // shader inputs a pass may bind (the interpolation's: colours, levels, fields, still, stats, depths)
     bool init(ID3D11Device* device, std::string& why);
     // Sizes of the frames; everything that depends on them is made again, and the history forgotten.
     bool resize(UINT width, UINT height, std::string& why);
@@ -22,8 +23,12 @@ public:
     // from real pairs.
     void analyze(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* colourB, UINT encoding, bool pairWithLast);
     // The frame at time t between the last two real frames, into `out` (an RGBA16F UAV of the frames' size).
+    // `fastMode`: Settings::fastMotion for a pair that cannot be followed. `depthA` / `depthB`: the game's
+    // depth buffers of the two frames, read as single floats, with `depthMode` 1 (standard) or 2 (reversed);
+    // null and 0 for none.
     void interpolate(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* colourA, ID3D11ShaderResourceView* colourB, float t,
-                     bool holdStill, ID3D11UnorderedAccessView* out);
+                     bool holdStill, int fastMode, ID3D11ShaderResourceView* depthA, ID3D11ShaderResourceView* depthB, int depthMode,
+                     ID3D11UnorderedAccessView* out);
     void forget() { haveLast_ = false; }
     bool ready() const { return haveLast_; }
     int levels() const { return levels_; }

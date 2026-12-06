@@ -135,6 +135,8 @@ jobs:
           $runs = @(
             @{ game = "TestGame11"; args = @("--frames", "40"); fg = 2; extra = @() },
             @{ game = "TestGame11"; args = @("--frames", "40", "--bgra", "--waitable"); fg = 3; extra = @("--bgra") },
+            @{ game = "TestGame11"; args = @("--frames", "40", "--depth"); fg = 2; extra = @("--depth"); log = "depth: the game's depth buffer is used" },
+            @{ game = "TestGame11"; args = @("--frames", "40", "--depth-reversed", "--bgra"); fg = 3; extra = @("--bgra", "--depth"); log = "depth: the game's depth buffer is used" },
             @{ game = "TestGame12"; args = @("--frames", "40"); fg = 2; extra = @() },
             @{ game = "TestGame12"; args = @("--frames", "40", "--bgra", "--waitable"); fg = 4; extra = @("--bgra") }
           )
@@ -149,8 +151,11 @@ jobs:
             $code = $LASTEXITCODE
             Get-Content "$logs\$($r.game).exe.log" -ErrorAction SilentlyContinue
             if ($code -ne 0) { Write-Host "::error::$($r.game) failed through PushFPS Native"; $failed++; continue }
+            if ($r.log -and -not (Select-String -Path "$logs\$($r.game).exe.log" -Pattern $r.log -SimpleMatch -Quiet)) {
+              Write-Host "::error::$($r.game) $($r.args): the log does not say '$($r.log)'"; $failed++
+            }
             & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
-            if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $($r.game) at $($r.fg)X"; $failed++ }
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $($r.game) $($r.args) at $($r.fg)X"; $failed++ }
           }
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           if ($failed) { throw "$failed runs failed" }

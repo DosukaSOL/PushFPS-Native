@@ -62,4 +62,28 @@ private:
     double next_ = 0.0;
 };
 
+// Adaptive frame generation: the moments of one pair (shares of the game's frame, 0 = frame A itself)
+// at which frames are shown, for `ratio` frames shown per game frame (at most `maxTicks`). `carry` is
+// where the first moment falls (from the pair before); next() gives where it falls in the next pair, so
+// the moments stay one output interval apart across pairs.
+class OutputClock {
+public:
+    static constexpr double kSnap = 0.02;      // a moment this close to A shows A itself
+    int ticks(double ratio, int maxTicks, double* out) {
+        ratio_ = ratio;
+        if (ratio < 1.05) { carry_ = 0; return 0; }
+        if (carry_ < 0 || carry_ >= 1.0 / ratio) carry_ = 0;
+        int n = 0;
+        for (double p = carry_; p < 1.0 - 1e-6 && n < maxTicks; p += 1.0 / ratio) out[n++] = p < kSnap ? 0.0 : p;
+        last_ = n ? out[n - 1] : 0.0;
+        return n;
+    }
+    // After the pair's moments were shown.
+    void next() { carry_ = ratio_ >= 1.05 ? std::max(last_ + 1.0 / ratio_ - 1.0, 0.0) : 0.0; }
+    void reset() { carry_ = 0; }
+
+private:
+    double carry_ = 0, ratio_ = 0, last_ = 0;
+};
+
 }  // namespace pfn

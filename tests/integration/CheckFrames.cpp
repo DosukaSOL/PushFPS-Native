@@ -7,6 +7,7 @@
 //     must do what the reference does),
 //   - and against the true in-between frame of the scene, compared with a plain blend of the two.
 // Usage: CheckFrames <folder> <width> <height> <multiplier> [--bgra]
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -80,13 +81,17 @@ static double maxDiff(const Image& a, const Image& b) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 5) { std::printf("usage: CheckFrames <folder> <width> <height> <multiplier> [--bgra]\n"); return 2; }
+    if (argc < 5) { std::printf("usage: CheckFrames <folder> <width> <height> <multiplier> [--bgra] [--depth]\n"); return 2; }
     const fs::path dir = argv[1];
     testgame::Args a;
     a.width = std::atoi(argv[2]);
     a.height = std::atoi(argv[3]);
     const int m = std::atoi(argv[4]);
-    a.bgra = argc > 5 && std::string(argv[5]) == "--bgra";
+    bool wantDepth = false;
+    for (int i = 5; i < argc; ++i) {
+        if (std::string(argv[i]) == "--bgra") a.bgra = true;
+        if (std::string(argv[i]) == "--depth") wantDepth = true;
+    }
     const int w = a.width, h = a.height;
 
     // The test game's frames, as it stored them (8-bit), to find which ones each pair holds.
@@ -108,7 +113,7 @@ int main(int argc, char** argv) {
 
     pfn::fg::Still still;
     double sumRef = 0, minRef = 99, sumGain = 0;
-    int count = 0, lastB = -1, gaps = 0, sinceGap = 0;
+    int count = 0, lastB = -1, gaps = 0, sinceGap = 0, depthPairs = 0, depthRight = 0;
     double hudWorst = 0;
     for (const auto& [p, nameB] : pairs) {
         char nameA[128];
@@ -136,6 +141,35 @@ int main(int argc, char** argv) {
         lastB = kb;
         pfn::fg::updateStill(still, pfn::fg::fullLuma(A2, 0), pfn::fg::fullLuma(B2, 0));
         const auto an = pfn::fg::analyze(A2, B2, 0);
+        // The game's depth, when PushFPS Native used it for this pair: the reference uses it too (as
+        // nearness, larger is nearer), and it must be the test game's depth of the two frames.
+        pfn::fg::Plane depthA, depthB;
+        bool haveDepth = false;
+        for (int mode = 1; mode <= 2 && !haveDepth; ++mode) {
+            char dA[128], dB[128];
+            std::snprintf(dA, sizeof dA, "depthA_%04d_m%d_%dx%d.f32", p, mode, w, h);
+            std::snprintf(dB, sizeof dB, "depthB_%04d_m%d_%dx%d.f32", p, mode, w, h);
+            std::vector<unsigned char> da, db;
+            if (!readAll(dir / dA, da) || !readAll(dir / dB, db) || da.size() != size_t(w) * h * 4 || db.size() != da.size()) continue;
+            depthA.w = depthB.w = w;
+            depthA.h = depthB.h = h;
+            depthA.v.resize(size_t(w) * h);
+            depthB.v.resize(size_t(w) * h);
+            for (size_t q = 0; q < size_t(w) * h; ++q) {
+                float va, vb;
+                std::memcpy(&va, &da[q * 4], 4);
+                std::memcpy(&vb, &db[q * 4], 4);
+                depthA.v[q] = mode == 2 ? va : 1.0f - va;
+                depthB.v[q] = mode == 2 ? vb : 1.0f - vb;
+            }
+            haveDepth = true;
+            ++depthPairs;
+            const pfn::fg::Plane trueA = scene::depth(w, h, testgame::spec(), float(ka)), trueB = scene::depth(w, h, testgame::spec(), float(kb));
+            double worst = 0;
+            for (size_t q = 0; q < size_t(w) * h; ++q)
+                worst = std::max({worst, double(std::fabs(depthA.v[q] - trueA.v[q])), double(std::fabs(depthB.v[q] - trueB.v[q]))});
+            if (worst < 1e-4) ++depthRight;
+        }
         for (int j = 1; j < m; ++j) {
             char nameG[128];
             std::snprintf(nameG, sizeof nameG, "gen_%04d_%d_%dx%d.f16", p, j, w, h);
@@ -143,7 +177,7 @@ int main(int argc, char** argv) {
             if (!readAll(dir / nameG, rg) || rg.size() != size_t(w) * h * 8) { check(false, std::string("readable: ") + nameG); continue; }
             Image G = fromHalf(rg, w, h);
             const float t = float(j) / float(m);
-            const Image ref = pfn::fg::interpolate(an, A2, B2, t, &still);
+            const Image ref = haveDepth ? pfn::fg::interpolate(an, A2, B2, t, &still, 0, &depthA, &depthB) : pfn::fg::interpolate(an, A2, B2, t, &still);
             const Image truth = quantised(scene::draw(w, h, testgame::spec(), float(ka) + t));
             const Image blend = scene::blend(A2, B2, t);
             const double pRef = pfn::fg::psnr(G, ref), pTruth = pfn::fg::psnr(G, truth), pBlend = pfn::fg::psnr(blend, truth);
@@ -164,6 +198,11 @@ int main(int argc, char** argv) {
         check(sumGain / count > 5.0, "made frames are much closer to the truth than a blend (more than 5 dB on average)");
         check(hudWorst < 0.02, "the HUD stays put once it has stood still for a few frames");
         check(gaps <= 1, "no real frame was skipped between pairs, apart from the one resize (" + std::to_string(gaps) + " gaps)");
+    }
+    if (wantDepth) {
+        std::printf("depth: %d pairs used the game's depth, %d of them exactly the test game's\n", depthPairs, depthRight);
+        check(depthPairs >= 10, "the game's depth buffer was found and used (at least 10 pairs)");
+        check(depthRight == depthPairs, "the depth used is the game's own depth of the two frames, in the right convention");
     }
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

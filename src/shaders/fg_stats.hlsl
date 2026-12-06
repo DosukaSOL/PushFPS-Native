@@ -64,4 +64,5 @@ void main(uint3 gtid : SV_GroupThreadID) {
     Stats[kStatVariation] = 0.5f * (devA + devB);
     Stats[kStatResidual] = 0;
     Stats[kStatCut] = 0;
+    Stats[kStatFast] = 0;
 }

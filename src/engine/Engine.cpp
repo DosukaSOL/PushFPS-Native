@@ -229,25 +229,108 @@ bool Engine::makeSlots(std::string& why) {
         s.state = Slot::Free;
         s.freeValue = freeCounter_;
     }
+    if (depthFormat_ != DXGI_FORMAT_UNKNOWN) {
+        std::string depthWhy;
+        if (!makeDepth(depthWhy)) {          // frames go on without depth
+            PFN_LOG("depth: %s", depthWhy.c_str());
+            depthFormat_ = DXGI_FORMAT_UNKNOWN;
+        }
+    }
     ++generation_;
     return true;
+}
+
+namespace {
+DXGI_FORMAT depthViewFormat(DXGI_FORMAT typeless) {
+    switch (typeless) {
+    case DXGI_FORMAT_R24G8_TYPELESS: return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    case DXGI_FORMAT_R32_TYPELESS: return DXGI_FORMAT_R32_FLOAT;
+    case DXGI_FORMAT_R16_TYPELESS: return DXGI_FORMAT_R16_UNORM;
+    case DXGI_FORMAT_R32G8X24_TYPELESS: return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+    default: return DXGI_FORMAT_UNKNOWN;
+    }
+}
+}  // namespace
+
+// The depth twins: the depth format's typeless form, read as one float. Not every card shares such a
+// texture; then there is no depth, and nothing else changes.
+bool Engine::makeDepth(std::string& why) {
+    const DXGI_FORMAT view = depthViewFormat(depthFormat_);
+    if (view == DXGI_FORMAT_UNKNOWN || keyed_) { why = "not for this depth format or library"; return false; }
+    for (Slot& s : slots_) {
+        if (s.depthShared) CloseHandle(s.depthShared);
+        s.depthShared = nullptr;
+        s.depth.Reset();
+        s.depthSrv.Reset();
+    }
+    for (Slot& s : slots_) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = width_;
+        d.Height = height_;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = depthFormat_;
+        d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        d.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
+        D3D11_SHADER_RESOURCE_VIEW_DESC v{};
+        v.Format = view;
+        v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        v.Texture2D.MipLevels = 1;
+        Com<IDXGIResource1> r;
+        if (FAILED(device_->CreateTexture2D(&d, nullptr, &s.depth)) || FAILED(device_->CreateShaderResourceView(s.depth.Get(), &v, &s.depthSrv)) ||
+            FAILED(s.depth.As(&r)) || FAILED(r->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &s.depthShared))) {
+            for (Slot& t : slots_) {
+                if (t.depthShared) CloseHandle(t.depthShared);
+                t.depthShared = nullptr;
+                t.depth.Reset();
+                t.depthSrv.Reset();
+            }
+            why = std::string("the card does not share depth textures of format ") + std::to_string(int(depthFormat_));
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Engine::enableDepth(DXGI_FORMAT typeless) {
+    if (typeless == depthFormat_ && slots_[0].depth) return true;
+    if (depthViewFormat(typeless) == DXGI_FORMAT_UNKNOWN || keyed_ || typeless == depthRefused_) return false;
+    pause();
+    held_ = -1;
+    heldDepth_ = 0;
+    fg_.forget();
+    depthFormat_ = typeless;
+    std::string why;
+    const bool ok = makeDepth(why);
+    if (!ok) {
+        PFN_LOG("depth: %s", why.c_str());
+        depthFormat_ = DXGI_FORMAT_UNKNOWN;
+        depthRefused_ = typeless;          // not asked again every frame
+    } else {
+        PFN_LOG("depth: the game's depth buffer is used (format %d)", int(typeless));
+    }
+    ++generation_;
+    resume();
+    return ok;
 }
 
 void Engine::dropSlots() {
     for (Slot& s : slots_) {
         if (s.shared && !keyed_) CloseHandle(s.shared);
+        if (s.depthShared) CloseHandle(s.depthShared);
         s = Slot{};
     }
 }
 
 bool Engine::makeGenerated(int count, std::string& why) {
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < kMaxGenerated; ++k) {
         generated_[k].Reset();
         generatedSrv_[k].Reset();
         generatedUav_[k].Reset();
     }
     generatedCount_ = 0;
-    for (int k = 0; k < count && k < 3; ++k) {
+    for (int k = 0; k < count && k < kMaxGenerated; ++k) {
         D3D11_TEXTURE2D_DESC d{};
         d.Width = width_;
         d.Height = height_;
@@ -292,13 +375,14 @@ void Engine::giveBack(int slot) {
     cv_.notify_all();
 }
 
-void Engine::submit(int slot, UINT64 readyValue, UINT syncInterval, UINT flags) {
+void Engine::submit(int slot, UINT64 readyValue, UINT syncInterval, UINT flags, int depth) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         slots_[slot].state = Slot::Queued;
         Frame f;
         f.slot = slot;
         f.ready = readyValue;
+        f.depth = slots_[slot].depth ? depth : 0;
         f.sync = syncInterval;
         f.flags = flags;
         f.time = now();
@@ -364,6 +448,7 @@ void Engine::resume() {
 HRESULT Engine::resize(UINT width, UINT height, DXGI_FORMAT storage) {
     pause();
     held_ = -1;
+    heldDepth_ = 0;
     fg_.forget();
     pacer_.reset();
     backRtv_.Reset();
@@ -574,18 +659,44 @@ void Engine::process(const Frame& f, const Settings& sIn) {
 
     const int wanted = s.enabled ? s.fgMultiplier : 1;
     if (wanted > 1) pacer_.realFrame(f.time);
-    // As many frames as the screen can show in one of the game's frames, up to the multiplier chosen:
-    // a game at 40 FPS on a 120 Hz screen gets three frames per frame even at 4X, and one running at
-    // the screen's own rate gets none made (each would only replace the next real one).
+    // Adaptive (fgMode 1): frames at a steady output rate (the target, or the screen's refresh), each
+    // made for the moment it is shown, so a game at 45 FPS on a 120 Hz screen gets 2.67 frames per frame
+    // with every one on a refresh. The schedule is a list of moments within the pair (0: frame A itself).
+    const double interval = pacer_.interval();
+    double target = s.fgTarget > 0 ? double(s.fgTarget) : double(refreshHz_);
+    if (refreshHz_ > 0) target = std::min(target, double(refreshHz_));
+    const bool adaptive = wanted > 1 && s.fgMode == 1 && !test_ && target > 0 && interval > 0;
+    double ticks[kMaxGenerated];
+    int tickCount = 0;
     int m = wanted;
-    if (wanted > 1 && !test_ && refreshHz_ > 0 && pacer_.interval() > 0)
-        m = std::clamp(int(std::lround(pacer_.interval() * double(refreshHz_))), 1, wanted);
+    if (adaptive) {
+        const double r = std::min(interval * target, double(wanted));
+        ratio_ = float(r);
+        tickCount = clock_.ticks(r, kMaxGenerated, ticks);
+        m = tickCount ? tickCount + 1 : 1;     // frames needed: up to tickCount made ones
+    } else {
+        ratio_ = 0;
+        clock_.reset();
+        // As many frames as the screen can show in one of the game's frames, up to the multiplier chosen:
+        // a game at 40 FPS on a 120 Hz screen gets three frames per frame even at 4X, and one running at
+        // the screen's own rate gets none made (each would only replace the next real one).
+        if (wanted > 1 && !test_ && refreshHz_ > 0 && interval > 0) m = std::clamp(int(std::lround(interval * double(refreshHz_))), 1, wanted);
+    }
     // A long gap (loading, alt-tab) is not bridged; tests on the software renderer are slow, not paused.
     if (m - 1 > generatedCount_) {
         std::string why;
-        if (!makeGenerated(m - 1, why)) { PFN_LOG("frame generation: %s", why.c_str()); m = generatedCount_ + 1; }
+        if (!makeGenerated(m - 1, why)) {
+            PFN_LOG("frame generation: %s", why.c_str());
+            m = generatedCount_ + 1;
+            tickCount = std::min(tickCount, generatedCount_);
+        }
     }
     const bool pair = m > 1 && held_ >= 0 && (f.time - heldTime_ < FramePacer::kGap || test_);
+    if (!pair) clock_.reset();
+    // The game's depth, when both frames of the pair have it in the same convention.
+    const int depthMode = s.useDepth && heldDepth_ != 0 && f.depth == heldDepth_ ? f.depth : 0;
+    ID3D11ShaderResourceView* depthA = depthMode && held_ >= 0 ? slots_[held_].depthSrv.Get() : nullptr;
+    ID3D11ShaderResourceView* depthB = depthMode ? slots_[f.slot].depthSrv.Get() : nullptr;
     if (wanted > 1) {
         const int q = tsIndex_;
         if (!tsPending_[q]) {
@@ -593,9 +704,16 @@ void Engine::process(const Frame& f, const Settings& sIn) {
             ctx_->End(tsStart_[q].Get());
         }
         fg_.analyze(ctx_.Get(), slots_[f.slot].srv.Get(), encoding_, pair);
-        if (pair)
+        if (pair && adaptive) {
+            for (int k = 0; k < tickCount; ++k)
+                if (ticks[k] > 0)
+                    fg_.interpolate(ctx_.Get(), slots_[held_].srv.Get(), slots_[f.slot].srv.Get(), float(ticks[k]), s.holdStill, s.fastMotion, depthA, depthB,
+                                    depthMode, generatedUav_[k].Get());
+        } else if (pair) {
             for (int k = 1; k < m; ++k)
-                fg_.interpolate(ctx_.Get(), slots_[held_].srv.Get(), slots_[f.slot].srv.Get(), float(k) / float(m), s.holdStill, generatedUav_[k - 1].Get());
+                fg_.interpolate(ctx_.Get(), slots_[held_].srv.Get(), slots_[f.slot].srv.Get(), float(k) / float(m), s.holdStill, s.fastMotion, depthA, depthB,
+                                depthMode, generatedUav_[k - 1].Get());
+        }
         if (!tsPending_[q]) {
             ctx_->End(tsEnd_[q].Get());
             ctx_->End(tsDisjoint_[q].Get());
@@ -613,7 +731,8 @@ void Engine::process(const Frame& f, const Settings& sIn) {
                 tsPending_[k] = false;
             }
         }
-        if (test_ && pair) test_->onGenerated(ctx_.Get(), generated_, m - 1, fg_.statsBuffer(), slots_[held_].tex.Get(), slots_[f.slot].tex.Get());
+        if (test_ && pair) test_->onGenerated(ctx_.Get(), generated_, m - 1, fg_.statsBuffer(), slots_[held_].tex.Get(), slots_[f.slot].tex.Get(),
+                                         depthMode ? slots_[held_].depth.Get() : nullptr, depthMode ? slots_[f.slot].depth.Get() : nullptr, depthMode);
     } else {
         fg_.forget();
         pacer_.reset();
@@ -626,8 +745,11 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         info.gameFps = gameFps_;
         info.shownFps = shownFps_;
         info.fgMs = fgMs_;
-        info.multiplier = pair ? m : 1;
+        info.multiplier = pair ? (adaptive ? tickCount : m) : 1;
         info.fgRunning = pair;
+        info.adaptive = adaptive;
+        info.ratio = ratio_;
+        info.depth = depthMode != 0;
         info.fgWhyNot = wanted > 1 && m == 1 && held_ >= 0 ? "The game already runs as fast as the screen refreshes: no frames are needed in between."
                         : wanted > 1 && !pair ? "Starting: frames are made from the next pair on." : "";
         info.displayHdr = displayHdr_;
@@ -655,7 +777,15 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     const bool vrr = s.pacing == 1;
     const UINT tear = tearing_ && !fullscreen_.load() ? DXGI_PRESENT_ALLOW_TEARING : 0;
     const double base = now();
-    if (pair) {
+    if (pair && adaptive) {
+        // Every tick waits for its moment; with vertical sync the present then lands on the next refresh.
+        const double first = ticks[0];
+        for (int k = 0; k < tickCount; ++k) {
+            waitUntil(base + (ticks[k] - first) * interval);
+            show(ticks[k] > 0 ? generatedSrv_[k].Get() : slots_[held_].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0);
+        }
+        clock_.next();
+    } else if (pair) {
         for (int k = 1; k < m; ++k) {
             if (vrr) waitUntil(base + pacer_.dueAfter(k, m));
             show(generatedSrv_[k - 1].Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0);
@@ -673,10 +803,12 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     if (wanted > 1) {
         held_ = f.slot;
         heldTime_ = f.time;
+        heldDepth_ = f.depth;
         std::lock_guard<std::mutex> lock(mutex_);
         slots_[f.slot].state = Slot::Held;
     } else {
         held_ = -1;
+        heldDepth_ = 0;
         releaseSlot(f.slot);
     }
     if (latencySemaphore_) ReleaseSemaphore(latencySemaphore_, 1, nullptr);

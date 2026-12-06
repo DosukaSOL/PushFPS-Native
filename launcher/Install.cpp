@@ -113,6 +113,25 @@ bool exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INV
 
 }  // namespace
 
+const std::vector<std::string>& libraryNames() {
+    static const std::vector<std::string> names = {"dxgi.dll", "d3d9.dll", "d3d8.dll", "opengl32.dll", "vulkan-1.dll"};
+    return names;
+}
+
+// Direct3D 10 to 12 first (a game that also links an older API for a menu or a fallback renders with the
+// newer one), then Vulkan, Direct3D 9, Direct3D 8, OpenGL. A program that links none of them (it loads its
+// graphics library at run time) gets dxgi.dll, the commonest; the app's "Installed as" choice overrides it.
+std::string libraryFor(const std::vector<std::string>& graphics, bool agilitySdk) {
+    if (agilitySdk || has(graphics, "d3d12.dll") || has(graphics, "d3d11.dll") || has(graphics, "dxgi.dll") || has(graphics, "d3d10.dll") ||
+        has(graphics, "d3d10_1.dll"))
+        return "dxgi.dll";
+    if (has(graphics, "vulkan-1.dll")) return "vulkan-1.dll";
+    if (has(graphics, "d3d9.dll")) return "d3d9.dll";
+    if (has(graphics, "d3d8.dll")) return "d3d8.dll";
+    if (has(graphics, "opengl32.dll")) return "opengl32.dll";
+    return "dxgi.dll";
+}
+
 std::wstring folderOf(const std::wstring& path) {
     const size_t s = path.find_last_of(L"\\/");
     return s == std::wstring::npos ? L"." : path.substr(0, s);

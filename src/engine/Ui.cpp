@@ -54,17 +54,59 @@ std::string comboText(const Settings& s) {
 
 void tabFrameGeneration(const OverlayInfo& info, Settings& s, bool& changed) {
     heading("Frame generation");
-    const char* modes[] = {"Off", "2X  (one made frame between two of the game's)", "3X", "4X"};
-    int m = s.fgMultiplier - 1;
+    const char* modes[] = {"Off", "2X  (one made frame between two of the game's)", "3X", "4X", "Adaptive  (a steady frame rate)"};
+    int m = s.fgMultiplier <= 1 ? 0 : (s.fgMode == 1 ? 4 : s.fgMultiplier - 1);
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##fg", &m, modes, 4)) { s.fgMultiplier = m + 1; changed = true; }
-    if (info.fgRunning)
+    if (ImGui::Combo("##fg", &m, modes, 5)) {
+        if (m == 4) { s.fgMode = 1; s.fgMultiplier = 4; }
+        else if (m == 0) s.fgMultiplier = 1;
+        else { s.fgMode = 0; s.fgMultiplier = m + 1; }
+        changed = true;
+    }
+    if (info.fgRunning && info.adaptive)
+        ImGui::Text("Game %.0f FPS, shown %.0f FPS (%.1f frames per game frame)", info.gameFps, info.shownFps, info.ratio);
+    else if (info.fgRunning)
         ImGui::Text("Game %.0f FPS, shown %.0f FPS", info.gameFps, info.shownFps);
     else if (s.fgMultiplier > 1 && info.fgWhyNot[0])
         ImGui::TextColored(kWarn, "%s", info.fgWhyNot);
     hint("PushFPS Native works out how everything on screen moves between two of the game's frames and "
          "draws the frames in between. The game feels a little later than without it (about one of its own "
          "frames), so it suits games that already run at 40 FPS or more.");
+    if (s.fgMultiplier > 1 && s.fgMode == 1) {
+        int target = s.fgTarget;
+        ImGui::SetNextItemWidth(-90);
+        if (ImGui::SliderInt("##target", &target, 0, 360, target < 30 ? "Screen's refresh" : "%d FPS")) {
+            s.fgTarget = target < 30 ? 0 : target;
+            changed = true;
+        }
+        help("Adaptive: every frame shown is made for the moment it is shown, so a game at 45 FPS on a 120 Hz screen "
+             "shows 120 even frames a second (2.7 per game frame) instead of 90 or uneven ones. Up to four frames per "
+             "game frame; none when the game already reaches the target.");
+    }
+
+    heading("Quality");
+    if (ImGui::Checkbox("Use the game's depth (Direct3D 11)", &s.useDepth)) changed = true;
+    help("PushFPS Native finds the game's depth buffer and uses it where two motions explain a place equally well: "
+         "what is nearer stays in front, and an edge uncovered between two frames is filled from the frame that saw "
+         "it. Only for Direct3D 11 games that draw their scene at the screen's size.");
+    if (s.useDepth && info.fgRunning) {
+        if (info.depth) ImGui::TextColored(kMuted, "The game's depth is in use.");
+        else ImGui::TextColored(kMuted, "No depth buffer found for this game (frames are made without it).");
+    }
+    const char* fast[] = {"Make frames anyway", "Repeat the nearest real frame", "Blend the two frames"};
+    int fm = s.fastMotion;
+    ImGui::SetNextItemWidth(-1);
+    ImGui::TextUnformatted("Motion too fast to follow");
+    if (ImGui::Combo("##fast", &fm, fast, 3)) { s.fastMotion = fm; changed = true; }
+    help("A turn so fast that nothing matches between two frames (or a cut to another scene). \"Make frames anyway\" "
+         "shows the newer frame in between, as before; repeating keeps every frame sharp, blending looks softer but "
+         "steadier.");
+
+    heading("Delay");
+    if (ImGui::Checkbox("Lower delay", &s.lowLatency)) changed = true;
+    help("The game starts its next frame only once the graphics card has finished the one before, so frames never "
+         "queue up inside the game. Less delay between your input and the picture; the game's own frame rate can "
+         "drop a little when the card is the bottleneck.");
 
     heading("Pacing");
     int p = s.pacing;

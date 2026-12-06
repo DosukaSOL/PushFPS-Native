@@ -18,6 +18,13 @@
 //      none wins only when clearly better (a HUD standing still over a moving world); the chosen
 //      motion samples A and B and weighs each side by how well the other field agrees with it there,
 //      so a place one frame cannot see is taken from the frame that can.
+//   5. With the game's depth buffer (nearness planes: larger is nearer), two motions that explain a
+//      place about as well are told apart by depth: the one that lands on one surface in both frames,
+//      and of two such the nearer, is in front; a side whose sample is nearer than the other's is
+//      covered there and left out. Without depth, nothing of this applies.
+//   6. A pair that cannot be followed (the coarse residual of a cut, from motion beyond the search or a
+//      change between two textured pictures) shows the newer frame, or on request the nearer real
+//      frame or a blend of the two. A cut out of a flat picture (a scene from black) shows the newer frame.
 // Pure: no Windows, no graphics API.
 #pragma once
 #include <algorithm>
@@ -368,6 +375,14 @@ inline void updateStill(Still& s, const Plane& la, const Plane& lb) {
         s.n[k] = std::fabs(la.v[k] - lb.v[k]) < kStillEps ? uint8_t(std::min(int(s.n[k]) + 1, 255)) : uint8_t(0);
 }
 
+constexpr float kDepthSame = 0.1f;         // nearness within this share of the nearer of two: one surface
+constexpr float kDepthTie = 1.5f;          // patch errors within this factor: depth decides between two motions
+constexpr float kDepthCovered = 0.25f;     // the weight left to a side whose sample is covered (nearer than the other's)
+
+// The nearness of a depth plane at a continuous position: the texel there (no blending across edges).
+inline float nearnessAt(const Plane& d, float x, float y) { return d.clamped(int(std::floor(x)), int(std::floor(y))); }
+inline bool sameSurface(float a, float b) { return std::fabs(a - b) <= kDepthSame * std::max(std::max(a, b), 1e-6f); }
+
 struct PixelResult { float rgb[3]; int choice; };   // 0 forward, 1 backward, 2 none, 3 held (stood still)
 
 inline bool inside(const Image& im, float x, float y) {
@@ -376,7 +391,7 @@ inline bool inside(const Image& im, float x, float y) {
 
 inline PixelResult interpolatePixel(const Image& A, const Image& B, const Plane& la, const Plane& lb,
                                     const Field& F, const Field& G, int px, int py, float t,
-                                    const Still* still = nullptr) {
+                                    const Still* still = nullptr, const Plane* depthA = nullptr, const Plane* depthB = nullptr) {
     PixelResult r{};
     if (still && still->held(px, py)) {
         // Stood still for kStillPairs pairs: the real pixel, whatever the motion around it says.
@@ -396,6 +411,16 @@ inline PixelResult interpolatePixel(const Image& A, const Image& B, const Plane&
     const float ef = patchError(la, lb, x, y, vf, t);
     const float eb = same(vf, vb) ? ef : patchError(la, lb, x, y, vb, t);
     int choice = ef <= eb ? 0 : 1;
+    const bool depth = depthA && depthB;
+    if (depth && !same(vf, vb) && std::max(ef, eb) <= kDepthTie * std::min(ef, eb) + 1e-4f) {
+        // Both motions explain the place about as well: the one that lands on one surface in both
+        // frames is the one seen here, and of two such the nearer is in front.
+        const float fa = nearnessAt(*depthA, x - t * vf.x, y - t * vf.y), fb = nearnessAt(*depthB, x + (1 - t) * vf.x, y + (1 - t) * vf.y);
+        const float ba = nearnessAt(*depthA, x - t * vb.x, y - t * vb.y), bb = nearnessAt(*depthB, x + (1 - t) * vb.x, y + (1 - t) * vb.y);
+        const bool sf = sameSurface(fa, fb), sb = sameSurface(ba, bb);
+        if (sf != sb) choice = sf ? 0 : 1;
+        else if (sf && !sameSurface(fa + fb, ba + bb)) choice = (fa + fb) > (ba + bb) ? 0 : 1;
+    }
     Vec2 v = choice == 0 ? vf : vb;
     const float em = std::min(ef, eb);
     if (!same(v, Vec2{0, 0})) {
@@ -421,6 +446,16 @@ inline PixelResult interpolatePixel(const Image& A, const Image& B, const Plane&
         const bool bOut = !inside(B, bxp, byp) || (still && still->held(int(std::floor(bxp)), int(std::floor(byp))));
         if (aOut && !bOut) wa = 0;
         if (bOut && !aOut) wb = 0;
+        // With depth: a side whose sample is nearer than the other's has something in front of the
+        // surface the motion carries there (it is covered in that frame): it counts for a quarter.
+        // (Not nothing: at an edge a motion half a pixel off lands on the wrong side.)
+        if (depth && !aOut && !bOut) {
+            const float na = nearnessAt(*depthA, axp, ayp), nb = nearnessAt(*depthB, bxp, byp);
+            if (!sameSurface(na, nb)) {
+                if (na > nb) wa *= kDepthCovered;
+                else wb *= kDepthCovered;
+            }
+        }
         const float sum = wa + wb;
         if (sum < 1e-4f) { wa = 1 - t; wb = t; }
     }
@@ -471,6 +506,14 @@ inline bool isCut(const CutMeasure& m) {
     return m.residual > kCutFloor * 0.5f && m.residual > kCutShare * m.variation;
 }
 
+// A cut found by the residual rather than by the pictures' contrast: the motion is beyond the search
+// (a fast turn) or the scene changed between two textured pictures. Either way nothing can be made
+// in between, and Settings::fastMotion says what is shown instead.
+inline bool isFast(const CutMeasure& m) { return isCut(m) && !(m.variation >= kCutFloor * 0.5f && m.contrast < kCutContrast); }
+
+// What is shown for a pair whose motion is too fast to follow (Settings::fastMotion).
+enum FastResponse { kFastGenerate = 0, kFastRepeat = 1, kFastBlend = 2 };   // generate: the newer frame, as before
+
 // Brightness: a fade or an exposure change between the two frames would mislead every comparison, so
 // the newer frame's luma is mapped onto the older one's (same mean, same mean deviation, measured at
 // the coarsest level) before anything is compared. The colours that are blended are never changed.
@@ -509,6 +552,7 @@ inline Pyramid mapped(const Pyramid& p, Gain k) {
 // Everything that is worked out once a real pair, whatever the number of frames made between them.
 struct Analysis {
     bool cut = false;
+    bool fast = false;                     // a cut by the residual (isFast): the fast-motion response applies
     CutMeasure measure;
     Pyramid pa, pbA;                       // A's luma, and B's luma in A's brightness
     Field forward, backward;               // F (A to B) and G (B to A), median filtered
@@ -537,6 +581,7 @@ inline Analysis analyze(const Image& A, const Image& B, int encoding = 0) {
         an.measure.contrast = float(std::max(da, db) > 1e-6 ? std::min(da, db) / std::max(da, db) : 1.0);
     }
     an.cut = isCut(an.measure);
+    an.fast = isFast(an.measure);
     if (an.cut) return an;
     an.forward = median(forward);
     an.backward = median(estimate(pb, paB));
@@ -545,28 +590,42 @@ inline Analysis analyze(const Image& A, const Image& B, int encoding = 0) {
 
 // One frame at time t (0 < t < 1) between A and B. `still` is the history after this pair
 // (updateStill(still, A's luma, B's luma) already called), or null for none.
-inline Image interpolate(const Analysis& an, const Image& A, const Image& B, float t, const Still* still = nullptr) {
+// `fast`: what a pair too fast to follow gets (FastResponse). `depthA` / `depthB`: the two frames'
+// nearness planes (larger is nearer), or null for none.
+inline Image interpolate(const Analysis& an, const Image& A, const Image& B, float t, const Still* still = nullptr, int fast = kFastGenerate,
+                         const Plane* depthA = nullptr, const Plane* depthB = nullptr) {
     Image out;
     out.w = A.w;
     out.h = A.h;
-    if (an.cut) { out.rgb = B.rgb; return out; }
+    if (an.cut) {
+        if (an.fast && fast == kFastRepeat) out.rgb = t < 0.5f ? A.rgb : B.rgb;
+        else if (an.fast && fast == kFastBlend) {
+            out.rgb.resize(A.rgb.size());
+            for (size_t k = 0; k < out.rgb.size(); ++k) out.rgb[k] = A.rgb[k] * (1 - t) + B.rgb[k] * t;
+        } else out.rgb = B.rgb;
+        return out;
+    }
     out.rgb.resize(A.rgb.size());
+    const bool depth = depthA && depthB && depthA->w == A.w && depthA->h == A.h && depthB->w == A.w && depthB->h == A.h;
     for (int y = 0; y < A.h; ++y)
         for (int x = 0; x < A.w; ++x) {
-            const PixelResult r = interpolatePixel(A, B, an.pa.full, an.pbA.full, an.forward, an.backward, x, y, t, still);
+            const PixelResult r = interpolatePixel(A, B, an.pa.full, an.pbA.full, an.forward, an.backward, x, y, t, still, depth ? depthA : nullptr,
+                                                   depth ? depthB : nullptr);
             float* o = out.at(x, y);
             o[0] = r.rgb[0]; o[1] = r.rgb[1]; o[2] = r.rgb[2];
         }
     return out;
 }
 
-struct Generated { Image image; bool cut = false; CutMeasure measure; Field forward, backward; };
+struct Generated { Image image; bool cut = false; bool fast = false; CutMeasure measure; Field forward, backward; };
 
-inline Generated generate(const Image& A, const Image& B, float t, int encoding = 0, const Still* still = nullptr) {
+inline Generated generate(const Image& A, const Image& B, float t, int encoding = 0, const Still* still = nullptr, int fast = kFastGenerate,
+                          const Plane* depthA = nullptr, const Plane* depthB = nullptr) {
     const Analysis an = analyze(A, B, encoding);
     Generated g;
-    g.image = interpolate(an, A, B, t, still);
+    g.image = interpolate(an, A, B, t, still, fast, depthA, depthB);
     g.cut = an.cut;
+    g.fast = an.fast;
     g.measure = an.measure;
     g.forward = an.forward;
     g.backward = an.backward;

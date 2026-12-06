@@ -5,6 +5,7 @@
 // sRGB views of the back buffer, GetDesc, ResizeBuffers). With PushFPS Native's dxgi.dll beside it,
 // everything goes through PushFPS Native; without it, through Windows' own.
 #include <d3d11_4.h>
+#include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
@@ -62,6 +63,50 @@ int main(int argc, char** argv) {
     };
     if (checkBuffer()) return 1;
 
+    // --depth: the scene's depth drawn into a depth buffer of the back buffer's size (one full-screen
+    // triangle writing SV_Depth from a texture), cleared every frame, as a game's scene pass would.
+    ComPtr<ID3D11Texture2D> depthTex, depthValues;
+    ComPtr<ID3D11DepthStencilView> dsv;
+    ComPtr<ID3D11ShaderResourceView> depthSrv;
+    ComPtr<ID3D11VertexShader> vs;
+    ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11DepthStencilState> dss;
+    if (a.depth) {
+        static const char kHlsl[] =
+            "Texture2D<float> D : register(t0);\n"
+            "float4 vs(uint id : SV_VertexID) : SV_Position { float2 p = float2((id << 1) & 2, id & 2); return float4(p * float2(2, -2) + float2(-1, 1), 0, 1); }\n"
+            "float ps(float4 p : SV_Position) : SV_Depth { return D.Load(int3(p.xy, 0)); }\n";
+        ComPtr<ID3DBlob> vb, pb, err;
+        if (FAILED(D3DCompile(kHlsl, sizeof kHlsl - 1, "depth", nullptr, nullptr, "vs", "vs_4_0", 0, 0, &vb, &err)) ||
+            FAILED(D3DCompile(kHlsl, sizeof kHlsl - 1, "depth", nullptr, nullptr, "ps", "ps_4_0", 0, 0, &pb, &err)))
+            return testgame::fail("D3DCompile", E_FAIL);
+        device->CreateVertexShader(vb->GetBufferPointer(), vb->GetBufferSize(), nullptr, &vs);
+        device->CreatePixelShader(pb->GetBufferPointer(), pb->GetBufferSize(), nullptr, &ps);
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = UINT(a.width);
+        td.Height = UINT(a.height);
+        td.MipLevels = td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R24G8_TYPELESS;
+        td.SampleDesc.Count = 1;
+        td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        hr = device->CreateTexture2D(&td, nullptr, &depthTex);
+        if (FAILED(hr)) return testgame::fail("a depth buffer", hr);
+        D3D11_DEPTH_STENCIL_VIEW_DESC dd{};
+        dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        dd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        hr = device->CreateDepthStencilView(depthTex.Get(), &dd, &dsv);
+        if (FAILED(hr)) return testgame::fail("a depth view", hr);
+        td.Format = DXGI_FORMAT_R32_FLOAT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        hr = device->CreateTexture2D(&td, nullptr, &depthValues);
+        if (FAILED(hr) || FAILED(device->CreateShaderResourceView(depthValues.Get(), nullptr, &depthSrv))) return testgame::fail("depth values", hr);
+        D3D11_DEPTH_STENCIL_DESC sd{};
+        sd.DepthEnable = TRUE;
+        sd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+        sd.DepthFunc = D3D11_COMPARISON_ALWAYS;
+        device->CreateDepthStencilState(&sd, &dss);
+    }
+
     for (int k = 0; k < a.frames; ++k) {
         testgame::pump();
         if (waitable) WaitForSingleObjectEx(waitable, 1000, TRUE);
@@ -88,6 +133,22 @@ int main(int argc, char** argv) {
         const std::vector<unsigned char> px = testgame::frame(a, k);
         ctx->UpdateSubresource(back.Get(), 0, nullptr, px.data(), UINT(a.width) * 4, 0);
         back.Reset();
+        if (a.depth) {
+            const std::vector<float> dv = testgame::depthValues(a, k);
+            ctx->UpdateSubresource(depthValues.Get(), 0, nullptr, dv.data(), UINT(a.width) * 4, 0);
+            ctx->OMSetRenderTargets(0, nullptr, dsv.Get());
+            ctx->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, a.depth == 2 ? 0.0f : 1.0f, 0);
+            D3D11_VIEWPORT vp{0, 0, float(a.width), float(a.height), 0, 1};
+            ctx->RSSetViewports(1, &vp);
+            ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ctx->IASetInputLayout(nullptr);
+            ctx->VSSetShader(vs.Get(), nullptr, 0);
+            ctx->PSSetShader(ps.Get(), nullptr, 0);
+            ctx->PSSetShaderResources(0, 1, depthSrv.GetAddressOf());
+            ctx->OMSetDepthStencilState(dss.Get(), 0);
+            ctx->Draw(3, 0);
+            ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        }
         hr = swap->Present(UINT(a.sync), 0);
         if (FAILED(hr)) return testgame::fail("Present", hr);
     }

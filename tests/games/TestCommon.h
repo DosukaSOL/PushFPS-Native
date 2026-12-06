@@ -26,6 +26,7 @@ struct Args {
     int sync = 1;
     bool resize = true;          // ResizeBuffers half way, to the window's size, as a game does after alt-tab
     bool pretty = false;         // a calm landscape for screenshots instead of the test scene
+    int depth = 0;               // Direct3D 11: also a depth buffer with the scene's depth, 1 standard (near 0), 2 reversed (near 1)
 };
 
 inline Args parse(int argc, char** argv) {
@@ -40,6 +41,8 @@ inline Args parse(int argc, char** argv) {
         else if (s == "--sync" && i + 1 < argc) a.sync = std::atoi(argv[++i]);
         else if (s == "--no-resize") a.resize = false;
         else if (s == "--pretty") a.pretty = true;
+        else if (s == "--depth") a.depth = 1;
+        else if (s == "--depth-reversed") a.depth = 2;
     }
     return a;
 }
@@ -95,6 +98,15 @@ inline pfn::fg::Image landscape(int w, int h, float t) {
             for (int k = 0; k < 3; ++k) im.rgb[(size_t(y) * w + x) * 3 + k] = std::min(std::max(c[k], 0.0f), 1.0f);
         }
     return im;
+}
+
+// Frame k's depth as the test game writes it into its depth buffer: the scene's nearness turned into
+// the convention asked for (standard: near 0, far 1; reversed: near 1).
+inline std::vector<float> depthValues(const Args& a, int k) {
+    const pfn::fg::Plane n = scene::depth(a.width, a.height, spec(), float(k));
+    std::vector<float> d(n.v.size());
+    for (size_t p = 0; p < d.size(); ++p) d[p] = a.depth == 2 ? n.v[p] : 1.0f - n.v[p];
+    return d;
 }
 
 inline std::vector<unsigned char> frame(const Args& a, int k) {

@@ -85,6 +85,26 @@ inline pfn::fg::Image draw(int w, int h, const Spec& s, float t) {
     return im;
 }
 
+// The scene's depth as nearness (larger is nearer, as PushFPS Native reads a game's depth buffer):
+// the world far away (a little nearer towards the bottom, like a floor), the box near; the HUD is
+// drawn after the scene and has no depth, as in a game.
+inline pfn::fg::Plane depth(int w, int h, const Spec& s, float t) {
+    pfn::fg::Plane d;
+    d.w = w; d.h = h;
+    d.v.resize(size_t(w) * size_t(h));
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const float px = float(x) + 0.5f, py = float(y) + 0.5f;
+            float n = 0.05f + 0.02f * py / float(h);
+            if (s.object) {
+                const float ox = s.objX + s.objVx * t, oy = s.objY + s.objVy * t;
+                if (px >= ox && px < ox + s.objW && py >= oy && py < oy + s.objH) n = 0.5f;
+            }
+            d.v[size_t(y) * size_t(w) + size_t(x)] = n;
+        }
+    return d;
+}
+
 inline pfn::fg::Image blend(const pfn::fg::Image& a, const pfn::fg::Image& b, float t) {
     pfn::fg::Image o = a;
     for (size_t k = 0; k < o.rgb.size(); ++k) o.rgb[k] = a.rgb[k] * (1 - t) + b.rgb[k] * t;

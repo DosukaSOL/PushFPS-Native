@@ -388,10 +388,25 @@ void drawSettings(Ui& ui) {
     Settings& s = ui.settings;
     bool changed = false;
     ImGui::SeparatorText("Frame generation");
-    const char* modes[] = {"Off", "2X", "3X", "4X"};
-    int m = s.fgMultiplier - 1;
+    const char* modes[] = {"Off", "2X", "3X", "4X", "Adaptive"};
+    int m = s.fgMultiplier <= 1 ? 0 : (s.fgMode == 1 ? 4 : s.fgMultiplier - 1);
     ImGui::SetNextItemWidth(180);
-    if (ImGui::Combo("Frame generation", &m, modes, 4)) { s.fgMultiplier = m + 1; changed = true; }
+    if (ImGui::Combo("Frame generation", &m, modes, 5)) {
+        if (m == 4) { s.fgMode = 1; s.fgMultiplier = 4; }
+        else if (m == 0) s.fgMultiplier = 1;
+        else { s.fgMode = 0; s.fgMultiplier = m + 1; }
+        changed = true;
+    }
+    if (s.fgMultiplier > 1 && s.fgMode == 1) {
+        int target = s.fgTarget;
+        ImGui::SetNextItemWidth(260);
+        if (ImGui::SliderInt("Adaptive target", &target, 0, 360, target < 30 ? "The screen's refresh" : "%d FPS")) { s.fgTarget = target < 30 ? 0 : target; changed = true; }
+    }
+    changed |= ImGui::Checkbox("Use the game's depth (Direct3D 11)", &s.useDepth);
+    const char* fast[] = {"Make frames anyway", "Repeat the nearest real frame", "Blend the two frames"};
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::Combo("Motion too fast to follow", &s.fastMotion, fast, 3)) changed = true;
+    changed |= ImGui::Checkbox("Lower delay", &s.lowLatency);
     const char* pacing[] = {"V-Sync, no tearing", "VRR or tearing (G-SYNC, FreeSync)"};
     ImGui::SetNextItemWidth(300);
     if (ImGui::Combo("Pacing", &s.pacing, pacing, 2)) changed = true;
