@@ -117,7 +117,11 @@ maker is needed or included; the frame generation and the HDR conversion are Pus
    it anywhere.
 2. Start **PushFPS Native.exe** and read the notice. Choose **Install** to put it on this PC (a Start menu
    entry, removal in Windows' settings, and one-click updates), or keep using it from the folder.
-3. **Add a game** and choose the program that starts it (its `.exe`), then **Install**. The app puts one
+3. Pick your game from **Steam games** (the Steam games on this PC, read from Steam's own files), or **Add a
+   game** and choose its program (its `.exe`) yourself. Many games are started by a small program in their
+   top folder that only starts the real one deeper down (every Unreal Engine game:
+   `<name>\Binaries\Win64\<game>.exe`); beside the starter PushFPS Native would never be loaded, so the app
+   takes the game's own program when you choose a starter, and says so. Then **Install**. The app puts one
    file beside the game's program, named after the graphics library the game uses: `dxgi.dll`,
    `d3d9.dll`, `d3d8.dll`, `opengl32.dll` or `vulkan-1.dll`. For a game that loads its library itself
    the app guesses; **Installed as** lets you choose. If the game's folder needs administrator rights,

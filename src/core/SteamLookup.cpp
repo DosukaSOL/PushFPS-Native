@@ -105,6 +105,19 @@ bool fileExists(const std::wstring& p) {
 
 }  // namespace
 
+std::vector<std::wstring> installFolders() {
+    std::vector<std::wstring> roots;
+    for (const std::wstring& r : {registryString(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath"),
+                                  registryString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Valve\\Steam", L"InstallPath"),
+                                  registryString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Valve\\Steam", L"InstallPath")}) {
+        if (r.empty()) continue;
+        bool have = false;
+        for (const std::wstring& o : roots) have = have || lowerAscii(paths::narrow(o)) == lowerAscii(paths::narrow(r));
+        if (!have) roots.push_back(r);
+    }
+    return roots;
+}
+
 Lookup lookUp(const std::wstring& exe) {
     Lookup l;
     const GamePath g = gamePathOf(exe);

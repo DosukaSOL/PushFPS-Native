@@ -22,4 +22,7 @@ struct Lookup {
 
 Lookup lookUp(const std::wstring& exe);
 
+// Steam's own folders as the registry names them (none when Steam is not installed).
+std::vector<std::wstring> installFolders();
+
 }  // namespace pfn::steam

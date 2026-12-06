@@ -205,7 +205,20 @@ int main() {
             {99002, app(99002, "Kernel Game", {2}, {str("anticheat_support", "Easy Anti-Cheat")})},
             {99003, app(99003, "Deck Game", {2}, {obj("steam_deck_compatibility", {obj("tests", {str("anticheat_note", "1")})})})},
             {99004, app(99004, "Zero Category", {2})},
+            {99005, obj("appinfo", {num("appid", 99005), obj("common", {str("name", "Unreal Game"), obj("category", {str("category_2", "1")})}),
+                                    obj("config", {str("installdir", "Unreal Game"),
+                                                   obj("launch", {obj("1", {str("executable", "tools/Benchmark.exe"), obj("config", {str("oslist", "windows")})}),
+                                                                  obj("0", {str("executable", "Game.exe"), str("type", "default"), obj("config", {str("oslist", "windows"), str("osarch", "64")})}),
+                                                                  obj("2", {str("executable", "Game.sh"), obj("config", {str("oslist", "linux")})}),
+                                                                  obj("x", {str("executable", "Odd.exe")})})})})},
         });
+        {
+            // What Steam starts for a game (config/launch): read in the record, given in its order.
+            const Facts ue = read(b, 99005);
+            const std::vector<std::string> programs = windowsPrograms(ue);
+            check(ue.found && ue.launch.size() == 3 && programs.size() == 2 && programs[0] == "Game.exe" && programs[1] == "tools\\Benchmark.exe", v + ": the programs Steam starts are read");
+            check(windowsPrograms(read(b, 10)).empty(), v + ": a record without them gives none");
+        }
         const Facts vac = read(b, 10);
         check(vac.found && vac.name == "Old Shooter" && vac.has(8), v + ": categories read");
         check(judge(vac).verdict == Verdict::Blocked, v + ": Valve Anti-Cheat is refused");
@@ -221,7 +234,7 @@ int main() {
         // Every cut-off length: never a crash, and never a wrong "found" for the last app.
         bool safe = true;
         for (size_t cut = 0; cut < b.size(); ++cut) {
-            const Facts f = fromAppinfo(b.data(), cut, 99004);
+            const Facts f = fromAppinfo(b.data(), cut, 99005);
             if (f.found && magic != kMagic41 && cut < b.size() - 4) safe = false;   // v41 needs the table at the end
         }
         check(safe, v + ": every cut-off file reads safely");

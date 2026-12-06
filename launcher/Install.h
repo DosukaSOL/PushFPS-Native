@@ -97,6 +97,10 @@ bool refresh(const std::wstring& exe, const std::wstring& dll64, const std::wstr
 // of the app that does not update games itself (one that is not installed, or PushFPS's own).
 void settleInterrupted(const std::wstring& exe);
 
+// A program's headers alone: whether it can be read, its architecture and the graphics libraries it links.
+// Nothing else of Scan is filled in.
+Scan peek(const std::wstring& exe);
+
 std::wstring folderOf(const std::wstring& path);
 std::wstring fileOf(const std::wstring& path);
 std::string versionOf(const std::wstring& dll, std::string* product);

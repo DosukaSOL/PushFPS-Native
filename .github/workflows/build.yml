@@ -73,7 +73,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -1408,6 +1408,39 @@ jobs:
             $apps = "$lib\steamapps\common"
             $vac = "`"$apps\VacGame\TestGame11.exe`""; $multi = "`"$apps\MultiOnly\TestGame11.exe`""
             $online = "`"$apps\OnlineToo\TestGame11.exe`""; $single = "`"$apps\SinglePlayer\TestGame11.exe`""
+            # Finding the games and their own programs. Steam's list (the pretend library stands in for the
+            # folder the registry names on a PC with Steam):
+            $env:PUSHFPS_NATIVE_TEST_STEAM = $lib
+            $list = (& $script:NativeApp --steam-games --json | Out-String | ConvertFrom-Json)
+            Remove-Item Env:PUSHFPS_NATIVE_TEST_STEAM
+            $names = @($list.games | ForEach-Object name)
+            Write-Host "Steam games ($v): $($names -join ', ')"
+            foreach ($want in "A VAC Game", "Single-player with online", "Single-player only", "Multiplayer only", "An Unreal Style Game") {
+              if ($names -notcontains $want) { throw "Steam's games ($v): '$want' is not in the list" }
+            }
+            $listed = $list.games | Where-Object name -eq "An Unreal Style Game"
+            if ($listed.appid -ne 730005 -or $listed.folder -ne "$apps\UnrealStyle") { throw "Steam's games ($v): $($listed | ConvertTo-Json -Compress)" }
+            # A game laid out as Unreal Engine does: the program in its top folder only starts it (here: a
+            # small program that draws nothing), and the game itself is below. Beside the starter PushFPS
+            # Native would never be loaded: the app names the game itself.
+            $ue = "$apps\UnrealStyle"
+            $real = "$ue\Project\Binaries\Win64\UnrealStyle.exe"
+            $j = Get-NativeCheck "$ue\UnrealStyle.exe"
+            if ($j.starterFor -ne $real) { throw "a starter ($v): starterFor is '$($j.starterFor)'" }
+            if ((Get-NativeCheck $real).starterFor -ne "") { throw "the game itself was taken for a starter ($v)" }
+            if ((Get-NativeCheck "$apps\SinglePlayer\TestGame11.exe").starterFor -ne "") { throw "an ordinary game was taken for a starter ($v)" }
+            # What Steam starts for a game, taken through the same rule.
+            $found = (& $script:NativeApp --find-program $ue --json | Out-String | ConvertFrom-Json)
+            if (@($found.programs).Count -ne 1 -or $found.programs[0] -ne $real) { throw "the Unreal-style game's program ($v): $($found | ConvertTo-Json -Compress)" }
+            $found = (& $script:NativeApp --find-program "$apps\SinglePlayer" --json | Out-String | ConvertFrom-Json)
+            if (@($found.programs).Count -ne 1 -or $found.programs[0] -ne "$apps\SinglePlayer\TestGame11.exe") { throw "an ordinary game's program ($v): $($found | ConvertTo-Json -Compress)" }
+            # Installed for the game itself, it works there.
+            Run 0 @("--install", "`"$real`"")
+            $ueLog = Get-NativeLog $real
+            & $real --frames 12
+            if ($LASTEXITCODE -ne 0) { throw "the Unreal-style game did not run ($v)" }
+            if (-not (Select-String -Path $ueLog -Pattern "^\[.*\] swapchain:" -Quiet)) { Get-Content $ueLog | Write-Host; throw "PushFPS Native did not work in the game it was installed for ($v)" }
+            Run 0 @("--remove", "`"$real`"")
             # Blocked: no word lifts it.
             Run 3 @("--check", $vac)
             Run 3 @("--install", $vac)

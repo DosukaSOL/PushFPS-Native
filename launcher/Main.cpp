@@ -34,6 +34,7 @@
 
 #include "../src/core/Paths.h"
 #include "../src/core/Settings.h"
+#include "Discover.h"
 #include "Install.h"
 #include "Update.h"
 
@@ -89,7 +90,7 @@ bool saveSettings(const std::wstring& exe, const Settings& s);
 bool setEnabled(const std::wstring& exe, bool on, std::wstring& message);
 void appLog(const wchar_t* action, const std::wstring& exe, int code, const std::wstring& message);
 
-std::string checkJson(const Scan& s, int code, bool keepOther, bool enabled, const paths::GameFiles& files) {
+std::string checkJson(const Scan& s, int code, bool keepOther, bool enabled, const paths::GameFiles& files, const std::wstring& starterFor) {
     const char* dxgi = s.dxgi == Scan::Dxgi::None ? "none" : s.dxgi == Scan::Dxgi::Ours ? "ours" : "other";
     std::string j = "{\"schema\":1";
     j += ",\"code\":" + std::to_string(code);
@@ -137,6 +138,9 @@ std::string checkJson(const Scan& s, int code, bool keepOther, bool enabled, con
     j += ",\"gameId\":" + jsonText(files.id);
     j += ",\"settingsFile\":" + jsonText(paths::narrow(fileOf(files.settings)));
     j += ",\"logFile\":" + jsonText(paths::narrow(fileOf(files.log)));
+    // The game's own program when this one only starts it (a starter in the game's top folder): PushFPS
+    // Native has to be installed for that one, beside this one it is never loaded. Empty: this is the game.
+    j += ",\"starterFor\":" + jsonText(paths::narrow(starterFor));
     j += ",\"plan\":[";
     bool first = true;
     for (const std::string& line : s.plan(keepOther)) {
@@ -226,8 +230,43 @@ int commandLine(int argc, wchar_t** argv) {
         out(why.empty() ? L"removed" : why);
         return 0;
     }
+    if (cmd == L"--steam-games") {
+        // The Steam games installed on this PC, from Steam's own files: one line each (app ID, name, folder),
+        // or JSON. Nothing is sent anywhere.
+        bool json = false;
+        for (int i = 2; i < argc; ++i) json = json || std::wstring(argv[i]) == L"--json";
+        const std::vector<SteamGame> games = steamGames();
+        if (json) {
+            std::string j = "{\"schema\":1,\"games\":[";
+            for (size_t k = 0; k < games.size(); ++k)
+                j += std::string(k ? "," : "") + "{\"appid\":" + std::to_string(games[k].appid) + ",\"name\":" + jsonText(paths::narrow(games[k].name)) + ",\"folder\":" +
+                     jsonText(paths::narrow(games[k].folder)) + "}";
+            out(paths::widen(j + "]}"));
+        } else {
+            for (const SteamGame& g : games) out(std::to_wstring(g.appid) + L"\t" + g.name + L"\t" + g.folder);
+        }
+        return 0;
+    }
+    if (cmd == L"--find-program" && argc >= 3) {
+        // The programs in a game's folder that can be the game, the likeliest first (what Steam starts for it,
+        // and the game's own program where that is only a starter). Exit code 1 when nothing can be told.
+        bool json = false;
+        for (int i = 3; i < argc; ++i) json = json || std::wstring(argv[i]) == L"--json";
+        std::wstring folder = argv[2];
+        while (!folder.empty() && (folder.back() == L'\\' || folder.back() == L'/')) folder.pop_back();
+        const std::vector<std::wstring> programs = programsOf(folder);
+        if (json) {
+            std::string j = "{\"schema\":1,\"programs\":[";
+            for (size_t k = 0; k < programs.size(); ++k) j += std::string(k ? "," : "") + jsonText(paths::narrow(programs[k]));
+            out(paths::widen(j + "]}"));
+        } else {
+            for (const std::wstring& p : programs) out(p);
+        }
+        return programs.empty() ? 1 : 0;
+    }
     if (argc < 3) {
         out(L"usage: --check|--install|--remove|--repair|--disable|--enable <game.exe> [--keep-other] [--offline] [--confirm-single-player] [--as <library>] [--json]");
+        out(L"       --steam-games [--json]     --find-program <game folder> [--json]");
         return 2;
     }
     const std::wstring exe = argv[2];
@@ -247,7 +286,7 @@ int commandLine(int argc, wchar_t** argv) {
         const Scan s = scan(exe, as);
         const int code = checkCode(s);
         const paths::GameFiles files = paths::gameFiles(exe);
-        out(paths::widen(checkJson(s, code, keep, paths::loadGameSettings(files).enabled, files)));
+        out(paths::widen(checkJson(s, code, keep, paths::loadGameSettings(files).enabled, files, realProgram(exe))));
         return code;
     }
     if (cmd == L"--check") {
@@ -265,6 +304,8 @@ int commandLine(int argc, wchar_t** argv) {
             (s.needs() == "offline" ? L"; needs --offline (your word that you play it offline)"
              : s.needs() == "single-player" ? L"; needs --confirm-single-player (your word that it is a single-player game without anti-cheat, played offline)" : L""));
         if (!s.folderProblem.empty()) out(L"PushFPS Native does not write into this folder: " + s.folderProblem);
+        const std::wstring real = realProgram(exe);
+        if (!real.empty()) out(L"this program only starts the game: the game itself is " + real + L" (install for that one)");
         if (s.interrupted) out(L"a change to this folder was interrupted: --repair finishes or undoes it");
         if (s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty())
             out(std::wstring(L"the app's record of the installation: ") +
@@ -434,7 +475,7 @@ int elevated(const std::wstring& args) {
     return int(code);
 }
 
-std::wstring pickExe(HWND owner) {
+std::wstring pickExe(HWND owner, const std::wstring& startIn = {}) {
     wchar_t file[32768] = {};
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof ofn;
@@ -443,6 +484,7 @@ std::wstring pickExe(HWND owner) {
     ofn.lpstrFile = file;
     ofn.nMaxFile = 32768;
     ofn.lpstrTitle = L"Choose the game's program (the .exe that starts it)";
+    if (!startIn.empty()) ofn.lpstrInitialDir = startIn.c_str();
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
     return GetOpenFileNameW(&ofn) ? std::wstring(file) : std::wstring();
 }
@@ -593,6 +635,46 @@ struct Ui {
     bool updateAsked = false;     // the user pressed Check now: a failure is shown
     Updater updater;
     HWND hwnd = nullptr;
+    std::wstring starterFor;      // the selected program only starts the game: this is the game itself
+    std::vector<SteamGame> steam; // Steam's games on this PC (read when the list is opened)
+    bool steamOpen = false;
+
+    // A program is added to the list and selected: the game's own program, when the one chosen only starts it.
+    void add(std::wstring exe) {
+        std::wstring note;
+        const std::wstring real = launcher::realProgram(exe);
+        if (!real.empty()) {
+            note = L"You chose " + fileOf(exe) + L" in the game's top folder, which only starts the game. The game itself is " + real.substr(folderOf(exe).size() + 1) +
+                   L": that is the one added here, because PushFPS Native has to sit beside the program that draws the game.";
+            exe = real;
+        }
+        size_t at = 0;
+        for (; at < data.games.size(); ++at)
+            if (CompareStringOrdinal(data.games[at].c_str(), -1, exe.c_str(), -1, TRUE) == CSTR_EQUAL) break;
+        if (at == data.games.size()) {
+            data.games.push_back(exe);
+            saveData(data);
+            claimSettings(data.games);
+        }
+        select(int(at));
+        message = note;
+        messageBad = false;
+    }
+    // The entry that only starts the game is replaced by the game itself (PushFPS Native is taken out from
+    // beside the starter first, where it is).
+    void switchToGame() {
+        if (starterFor.empty()) return;
+        const std::wstring real = starterFor;
+        if (scan.dxgi == Scan::Dxgi::Ours || !scan.oursElsewhere.empty()) {
+            act(Action::Remove);
+            if (messageBad) return;
+        }
+        data.games.erase(data.games.begin() + selected);
+        saveData(data);
+        add(real);
+        message = L"This entry is the game itself now (" + fileOf(real) + L" in " + folderOf(real) + L"). Press Install.";
+    }
+
     // The selected game's settings file as it was when it was last read or written here, and when that was
     // last looked at: the game's own menu writes the same file while the game runs.
     std::wstring settingsFile;
@@ -633,6 +715,7 @@ struct Ui {
         installAs = 0;
         if (i >= 0 && i < int(data.games.size())) {
             scan = launcher::scan(data.games[size_t(i)]);
+            starterFor = launcher::realProgram(data.games[size_t(i)]);
             readSettings();
         }
     }
@@ -861,6 +944,16 @@ void drawGame(Ui& ui) {
     ImGui::PopFont();
     ImGui::TextColored(kMuted, "%s", paths::narrow(folderOf(exe)).c_str());
     ImGui::Spacing();
+    if (!ui.starterFor.empty()) {
+        wrapped(kBad, ("This program only starts the game. The game itself is " + paths::narrow(ui.starterFor.substr(folderOf(exe).size() + 1)) +
+                       ". Beside this one, PushFPS Native is never loaded and nothing happens in the game.")
+                          .c_str());
+        if (primary("Switch to the game itself")) {
+            ui.switchToGame();
+            return;
+        }
+        ImGui::Spacing();
+    }
     ImGui::Text("Graphics: %s, %s", s.apiSummary().c_str(), s.x86 ? "32-bit" : s.x64 ? "64-bit" : "unknown architecture");
     {
         // Which library PushFPS Native goes in as: read from the game, or chosen (a game that picks one
@@ -1060,19 +1153,15 @@ void frame(Ui& ui) {
     ImGui::PopFont();
     ImGui::SameLine();
     ImGui::TextColored(kMuted, PFN_VERSION_STRING);
-    ImGui::SameLine(right - 330 * ImGui::GetStyle().FontScaleDpi);
+    ImGui::SameLine(right - 450 * ImGui::GetStyle().FontScaleDpi);
     if (primary("Add a game")) {
         const std::wstring exe = pickExe(ui.hwnd);
-        if (!exe.empty()) {
-            auto it = std::find(ui.data.games.begin(), ui.data.games.end(), exe);
-            if (it == ui.data.games.end()) {
-                ui.data.games.push_back(exe);
-                saveData(ui.data);
-                claimSettings(ui.data.games);
-                it = ui.data.games.end() - 1;
-            }
-            ui.select(int(it - ui.data.games.begin()));
-        }
+        if (!exe.empty()) ui.add(exe);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Steam games")) {
+        ui.steam = steamGames();
+        ui.steamOpen = true;
     }
     ImGui::SameLine();
     if (ImGui::Button("Website")) openUrl(kWebsite);
@@ -1083,10 +1172,19 @@ void frame(Ui& ui) {
 
     const float listW = 300 * ImGui::GetStyle().FontScaleDpi;
     ImGui::BeginChild("games", ImVec2(listW, 0), ImGuiChildFlags_Borders);
-    if (ui.data.games.empty()) wrapped(kMuted, "No games yet. \"Add a game\" and choose the program that starts it.");
+    if (ui.data.games.empty()) wrapped(kMuted, "No games yet. Pick one from \"Steam games\", or \"Add a game\" and choose the game's program yourself.");
     for (int i = 0; i < int(ui.data.games.size()); ++i) {
         ImGui::PushID(i);
-        if (ImGui::Selectable(paths::narrow(fileOf(ui.data.games[size_t(i)])).c_str(), ui.selected == i)) ui.select(i);
+        // By the program's file name; two of the same name are told apart by the folder they are in.
+        const std::wstring& entry = ui.data.games[size_t(i)];
+        std::wstring label = fileOf(entry);
+        for (int o = 0; o < int(ui.data.games.size()); ++o) {
+            if (o == i || CompareStringOrdinal(fileOf(ui.data.games[size_t(o)]).c_str(), -1, fileOf(entry).c_str(), -1, TRUE) != CSTR_EQUAL) continue;
+            label += L"  (" + fileOf(folderOf(entry)) + L")";
+            break;
+        }
+        if (ImGui::Selectable(paths::narrow(label).c_str(), ui.selected == i)) ui.select(i);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", paths::narrow(entry).c_str());
         ImGui::PopID();
     }
     ImGui::EndChild();
@@ -1108,6 +1206,33 @@ void frame(Ui& ui) {
         if (!ui.safetyAck) ImGui::BeginDisabled();
         if (primary("Continue")) { ui.data.accepted = true; saveData(ui.data); ImGui::CloseCurrentPopup(); }
         if (!ui.safetyAck) ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+    if (ui.steamOpen) { ImGui::OpenPopup("Steam games on this PC"); ui.steamOpen = false; }
+    ImGui::SetNextWindowSize(ImVec2(520 * ImGui::GetStyle().FontScaleDpi, 560 * ImGui::GetStyle().FontScaleDpi), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Steam games on this PC", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
+        wrapped(kMuted, "Read from Steam's own files on this PC. Choose a game: its own program is added to your list (for a game that is started by a small starter, the program it starts).");
+        wrapped(kMuted, "Only single-player games without anti-cheat: PushFPS Native checks each one before it installs.");
+        ImGui::Separator();
+        ImGui::BeginChild("steamlist", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() - 6));
+        if (ui.steam.empty()) wrapped(kMuted, "No Steam games were found. Use \"Add a game\" and choose the game's program yourself.");
+        std::wstring chosen;
+        for (size_t k = 0; k < ui.steam.size(); ++k) {
+            ImGui::PushID(int(k));
+            if (ImGui::Selectable(paths::narrow(ui.steam[k].name).c_str())) chosen = ui.steam[k].folder;
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+        if (!chosen.empty()) {
+            // The game's program: what Steam starts for it, or the person's choice in the game's folder.
+            const std::vector<std::wstring> programs = programsOf(chosen);
+            const std::wstring exe = programs.empty() ? pickExe(ui.hwnd, chosen) : programs[0];
+            if (!exe.empty()) {
+                ui.add(exe);
+                ImGui::CloseCurrentPopup();
+            }
+        }
         ImGui::EndPopup();
     }
     if (ui.aboutOpen) { ImGui::OpenPopup("About PushFPS Native"); ui.aboutOpen = false; }

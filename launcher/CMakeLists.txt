@@ -2,7 +2,7 @@
 # Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 add_library(pfn_imgui_win32 STATIC ${CMAKE_SOURCE_DIR}/third_party/imgui/backends/imgui_impl_win32.cpp)
 target_link_libraries(pfn_imgui_win32 PUBLIC pfn_imgui)
-add_executable(pushfps_native_app WIN32 Main.cpp Install.cpp InstallFs.cpp Update.cpp ${CMAKE_SOURCE_DIR}/src/core/Paths.cpp ${CMAKE_SOURCE_DIR}/src/core/SteamLookup.cpp app.rc)
+add_executable(pushfps_native_app WIN32 Main.cpp Install.cpp InstallFs.cpp Discover.cpp Update.cpp ${CMAKE_SOURCE_DIR}/src/core/Paths.cpp ${CMAKE_SOURCE_DIR}/src/core/SteamLookup.cpp app.rc)
 set_target_properties(pushfps_native_app PROPERTIES OUTPUT_NAME "PushFPS Native")
 target_include_directories(pushfps_native_app PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(pushfps_native_app PRIVATE PFN_VERSION_STRING="${PFN_VERSION_STRING}" UNICODE _UNICODE NOMINMAX

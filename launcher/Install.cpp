@@ -266,6 +266,8 @@ std::string libraryFor(const std::vector<std::string>& graphics, bool agilitySdk
     return "dxgi.dll";
 }
 
+Scan peek(const std::wstring& exe) { return readProgram(exe); }
+
 std::wstring folderOf(const std::wstring& path) {
     const size_t s = path.find_last_of(L"\\/");
     return s == std::wstring::npos ? L"." : path.substr(0, s);

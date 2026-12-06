@@ -25,6 +25,14 @@ GAMES = {
     "OnlineToo": (730002, "Single-player with online", [2, 1, 36, 38], {}),
     "SinglePlayer": (730003, "Single-player only", [2, 22], {}),
     "MultiOnly": (730004, "Multiplayer only", [1, 36, 27], {}),
+    # Laid out as Unreal Engine lays a game out: a small starter in the top folder, the game itself below.
+    "UnrealStyle": (730005, "An Unreal Style Game", [2, 22], {}),
+}
+
+# What Steam starts for a game (config/launch in its record): (program, operating systems). The others
+# start the copied game by its own file name.
+LAUNCH = {
+    "UnrealStyle": [("UnrealStyle.exe", "windows"), ("UnrealStyle.sh", "linux")],
 }
 
 
@@ -59,10 +67,11 @@ def kv(node, strings):
     return b"\x01" + k + value.encode() + b"\0"
 
 
-def record(appid, name, categories, extra):
+def record(appid, name, categories, extra, launch):
     common = [("name", name), ("type", "Game"), ("category", [("category_%d" % c, "1") for c in categories])]
     common += list(extra.items())
-    return ("appinfo", [("appid", appid), ("common", common)])
+    entries = [(str(n), [("executable", exe), ("config", [("oslist", oses)])]) for n, (exe, oses) in enumerate(launch)]
+    return ("appinfo", [("appid", appid), ("common", common), ("config", [("launch", entries)])])
 
 
 def write_v42(folder, apps):
@@ -115,12 +124,21 @@ def main():
         if not later:
             game_dir = os.path.join(steamapps, "common", folder)
             os.makedirs(game_dir, exist_ok=True)
-            shutil.copy2(game_exe, os.path.join(game_dir, os.path.basename(game_exe)))
+            if folder == "UnrealStyle":
+                # The starter is this Python (a small program that draws nothing); the game itself and a
+                # helper of the engine's are copies of the test game.
+                shutil.copy2(sys.executable, os.path.join(game_dir, "UnrealStyle.exe"))
+                for sub, program in (("Project", "UnrealStyle.exe"), ("Engine", "CrashReportClient.exe")):
+                    below = os.path.join(game_dir, sub, "Binaries", "Win64")
+                    os.makedirs(below, exist_ok=True)
+                    shutil.copy2(game_exe, os.path.join(below, program))
+            else:
+                shutil.copy2(game_exe, os.path.join(game_dir, os.path.basename(game_exe)))
             with open(os.path.join(steamapps, "appmanifest_%d.acf" % appid), "w", encoding="utf-8") as f:
                 f.write('"AppState"\n{\n\t"appid"\t\t"%d"\n\t"Universe"\t\t"1"\n\t"name"\t\t"%s"\n\t"installdir"\t\t"%s"\n}\n' % (appid, name, folder))
         if later == "turned":
             cats = TURNED.get(folder, cats)
-        apps.append((appid, record(appid, name, cats, extra)))
+        apps.append((appid, record(appid, name, cats, extra, LAUNCH.get(folder, [(os.path.basename(game_exe), "windows")]))))
     appcache = os.path.join(library, "appcache")
     if os.path.isdir(appcache):
         shutil.rmtree(appcache)

@@ -109,11 +109,19 @@ inline GamePath gamePathOf(const std::wstring& exe) {
 
 // ---- appinfo.vdf ----
 
+// One way Steam starts the game (the app's record, config/launch/<n>).
+struct Launch {
+    int index = 0;
+    std::string executable;        // relative to the game's folder, as Steam writes it
+    std::string oslist;            // "windows", "linux", "macos", several with commas, or empty (any)
+};
+
 struct Facts {
     bool found = false;
     std::string name;
     std::vector<int> categories;   // store category IDs with a value other than "0"
     std::string antiCheat;         // an anti-cheat named in the app's own record, if any
+    std::vector<Launch> launch;    // the programs Steam starts for it, as they stand in the record
     bool has(int category) const {
         for (int c : categories)
             if (c == category) return true;
@@ -197,8 +205,30 @@ inline void walk(Reader& r, const std::vector<std::string>* table, std::vector<s
         const bool inCategory = path.size() == 3 && path[0] == "appinfo" && path[1] == "common" && path[2] == "category";
         const bool antiCheatKey = k.find("anticheat") != std::string::npos || k.find("anti_cheat") != std::string::npos ||
                                   k.find("anti-cheat") != std::string::npos;
+        // config/launch/<n>/executable and config/launch/<n>/config/oslist: what Steam starts, and where.
+        const bool inLaunch = path.size() >= 4 && path[0] == "appinfo" && path[1] == "config" && path[2] == "launch";
         auto value = [&](const std::string& v) {
             if (inCommon && k == "name") f.name = v;
+            if (inLaunch && ((path.size() == 4 && k == "executable") || (path.size() == 5 && path[4] == "config" && k == "oslist"))) {
+                int index = 0;
+                bool digits = !path[3].empty() && path[3].size() < 6;
+                for (char c : path[3]) {
+                    if (c < '0' || c > '9') digits = false;
+                    else index = index * 10 + (c - '0');
+                }
+                if (digits && f.launch.size() < 64) {
+                    Launch* l = nullptr;
+                    for (Launch& have : f.launch)
+                        if (have.index == index) l = &have;
+                    if (!l) {
+                        f.launch.push_back(Launch{});
+                        l = &f.launch.back();
+                        l->index = index;
+                    }
+                    if (k == "executable") l->executable = v.size() <= 1024 ? v : std::string();
+                    else l->oslist = lowered(v);
+                }
+            }
             if (inCategory && k.compare(0, 9, "category_") == 0 && truthy(v)) {
                 int id = 0;
                 bool digits = k.size() > 9 && k.size() < 16;
@@ -345,6 +375,38 @@ inline Facts fromShard(const uint8_t* data, size_t size, uint32_t appid) {
 }
 
 // ---- What PushFPS Native does with it ----
+
+// The Windows programs Steam starts for a game, in the record's order (the first is what Play starts):
+// paths relative to the game's folder with backslashes. A path that leaves the folder (a drive, a share,
+// "..") is left out, and so is anything that is not an .exe.
+inline std::vector<std::string> windowsPrograms(const Facts& f) {
+    std::vector<Launch> order = f.launch;
+    for (size_t a = 1; a < order.size(); ++a)
+        for (size_t b = a; b > 0 && order[b].index < order[b - 1].index; --b) std::swap(order[b], order[b - 1]);
+    std::vector<std::string> out;
+    for (const Launch& l : order) {
+        if (!l.oslist.empty() && l.oslist.find("windows") == std::string::npos) continue;
+        std::string p = l.executable;
+        for (char& c : p)
+            if (c == '/') c = '\\';
+        while (p.size() > 2 && p[0] == '.' && p[1] == '\\') p.erase(0, 2);
+        if (p.size() < 5 || detail::lowered(p.substr(p.size() - 4)) != ".exe") continue;
+        if (p[0] == '\\' || p.find(':') != std::string::npos) continue;
+        bool leaves = false;
+        for (size_t at = 0; at < p.size();) {
+            size_t end = p.find('\\', at);
+            if (end == std::string::npos) end = p.size();
+            const std::string part = p.substr(at, end - at);
+            leaves = leaves || part == ".." || part.empty();
+            at = end + 1;
+        }
+        if (leaves) continue;
+        bool have = false;
+        for (const std::string& o : out) have = have || detail::lowered(o) == detail::lowered(p);
+        if (!have) out.push_back(p);
+    }
+    return out;
+}
 
 enum class Verdict { Fine, OfflineOnly, Blocked };
 
