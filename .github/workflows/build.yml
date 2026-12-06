@@ -73,7 +73,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "UpdateTxTests", "FamilyTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests", "SessionTests", "OptimizerTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "UpdateTxTests", "FamilyTests", "ReportTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests", "SessionTests", "OptimizerTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -2201,6 +2201,39 @@ jobs:
           $null = Check
           if ((Get-Content $list -Raw) -ne "; PushFPS Native app: the games you added.`nAcceptedSafetyNotice=1`nGame=$exe`n") { throw "a check rewrote the shared list" }
           if ($null -ne $had) { [IO.File]::WriteAllText($list, $had) } else { Remove-Item $list -Force }
+          exit 0
+
+      - name: A report about a game names nobody
+        shell: pwsh
+        run: |
+          # "Write a report": everything someone who helps would ask for, in one text file the person reads
+          # and sends themselves. It must hold what is useful and nothing that says who or where.
+          . .\tests\ci\Native.ps1
+          $dir = "$env:RUNNER_TEMP\A Folder With A Telling Name\Report Game"
+          Remove-Item "$env:RUNNER_TEMP\A Folder With A Telling Name" -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $exe = "$dir\TestGame11.exe"
+          Copy-Item "$env:TESTS\TestGame11.exe" $exe
+          Install-Native $exe
+          & $exe --frames 30 --no-resize | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "the game did not run" }
+          $file = (& $script:NativeApp --report $exe | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $file)) { throw "no report was written: $file" }
+          $text = Get-Content $file -Raw
+          Write-Host "$((Get-Item $file).Length) bytes; its first lines:"
+          ($text -split "`r?`n") | Select-Object -First 30 | ForEach-Object { Write-Host "  $_" }
+          foreach ($want in "PushFPS Native: a report about one game", "Nothing was sent to anyone", "== This PC", "The game: TestGame11.exe", "FrameGeneration=", '"dxgi":"ours"', "swapchain: Direct3D 11", "install") {
+            if (-not $text.Contains($want)) { throw "the report lacks '$want'" }
+          }
+          foreach ($no in $env:USERNAME, $env:COMPUTERNAME, "A Folder With A Telling Name", "GamePath=", "RecordFolder=", "$env:RUNNER_TEMP") {
+            if ($no -and $text.ToLower().Contains($no.ToLower())) { throw "the report holds '$no'" }
+          }
+          if ($text -match '[A-Za-z]:\\') { ($text -split "`r?`n") | Where-Object { $_ -match '[A-Za-z]:\\' } | Select-Object -First 5 | Write-Host; throw "the report holds a whole path" }
+          # It is in PushFPS Native's own data folder, and writing it changed nothing about the game.
+          if (-not $file.StartsWith("$env:LOCALAPPDATA\PushFPS Native\reports\")) { throw "the report was written to $file" }
+          if ((Get-NativeCheck $exe).dxgi -ne "ours") { throw "writing a report changed the game's installation" }
+          $null = Invoke-NativeApp @("--remove", "`"$exe`"")
+          Remove-Item "$env:LOCALAPPDATA\PushFPS Native\reports" -Recurse -Force -ErrorAction SilentlyContinue
           exit 0
 
       - name: The swapchain's answers, held against Windows' own

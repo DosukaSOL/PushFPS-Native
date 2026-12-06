@@ -165,3 +165,22 @@ delete them if you want them gone.
 
 Not tested: the power going off (a process that dies is the nearest the build can do), a virus scanner
 holding files open, a disk that fills up or fails, and network drives (refused).
+
+## A report to send to whoever helps you
+
+*If the game does not start, or does not look right* on a game's page has **Write a report** (from a
+command prompt: `"PushFPS Native.exe" --report <the game's program>`). It writes one text file into
+`%LOCALAPPDATA%\PushFPS Native\reports` and opens it in Notepad:
+
+- the app's version and this PC in a few words (graphics card, processor, memory, main screen),
+- what the app finds about the game (the same facts its page shows),
+- the game's PushFPS Native settings,
+- what the game last ran at, measured inside it,
+- the last 200 lines of the game's log and the last 60 of the app's.
+
+It does not hold your Windows user name or your PC's name, the folder a game is in (a path is written as
+its last folder and file, also one on another computer or in your own folder; only PushFPS Native's own
+files keep their place, which is the same on every PC), or the folder your recordings go to. The app sends it nowhere: you read it, and
+you send it yourself if you want to (`src/core/Report.h`, `tests/unit/ReportTests.cpp`; the build writes
+one for a game in a folder with a telling name and fails if that name, the build machine's user or its
+name, or any whole path is in it).

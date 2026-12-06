@@ -46,6 +46,7 @@
 #include "../src/core/GameSources.h"
 #include "../src/core/AppList.h"
 #include "../src/core/Optimizer.h"
+#include "../src/core/Report.h"
 #include "../src/core/Paths.h"
 #include "../src/core/SessionReport.h"
 #include "../src/core/Settings.h"
@@ -218,6 +219,86 @@ Result resultOf(int code) {
 
 std::vector<std::wstring> loadGames();
 
+// The end of a text file: its last `most` bytes, from the first whole line on (a log may be large, and
+// what a report wants is its end).
+std::string endOfFile(const std::wstring& path, size_t most) {
+    std::string out;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return out;
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(f, &size) && size.QuadPart > 0) {
+        const LONGLONG from = size.QuadPart > LONGLONG(most) ? size.QuadPart - LONGLONG(most) : 0;
+        LARGE_INTEGER at{};
+        at.QuadPart = from;
+        if (SetFilePointerEx(f, at, nullptr, FILE_BEGIN)) {
+            out.resize(size_t(size.QuadPart - from));
+            DWORD got = 0;
+            if (!ReadFile(f, out.data(), DWORD(out.size()), &got, nullptr)) got = 0;
+            out.resize(got);
+            if (from > 0) {
+                const size_t nl = out.find('\n');
+                out = nl == std::string::npos ? std::string() : out.substr(nl + 1);
+            }
+        }
+    }
+    CloseHandle(f);
+    return out;
+}
+
+// A report about one game (src/core/Report.h): written to a text file in PushFPS Native's data folder, for the
+// person to read and send themselves. The file's path, or empty with why. Nothing is sent anywhere.
+std::wstring writeReport(const std::wstring& exe, std::wstring& why) {
+    report::Parts p;
+    p.version = PFN_VERSION_STRING;
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char when[40];
+    std::snprintf(when, sizeof when, "%04u-%02u-%02u %02u:%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
+    p.when = when;
+    wchar_t text[512] = {};
+    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", text, 512);
+    if (n > 0 && n < 512) p.profile = paths::narrow(text);
+    n = 512;
+    if (GetUserNameW(text, &n) && n > 1) p.user = paths::narrow(text);
+    n = 512;
+    if (GetComputerNameW(text, &n) && n > 0) p.computer = paths::narrow(text);
+    const optimize::Pc pc = readPc();
+    p.pc = "Graphics card: " + (pc.card.empty() ? std::string("not known") : pc.card) + " (" + std::to_string(pc.memoryMb) + " MB)\nProcessor: " +
+           (pc.processor.empty() ? std::string("not known") : pc.processor) + " (" + std::to_string(pc.threads) + " threads), " + std::to_string(pc.ramMb) + " MB of memory\nMain screen: " +
+           std::to_string(pc.screenWidth) + " x " + std::to_string(pc.screenHeight) + " at " + std::to_string(int(pc.refreshHz + 0.5f)) + " Hz, " + (pc.hdrOn ? "in HDR" : "SDR");
+    const size_t slash = exe.find_last_of(L"\\/");
+    p.game = paths::narrow(slash == std::wstring::npos ? exe : exe.substr(slash + 1));
+    // What the app finds about the game: the check's fields, one a line.
+    const Scan s = scan(exe);
+    const paths::GameFiles files = paths::gameFiles(exe);
+    std::string found = checkJson(s, checkCode(s), false, paths::loadGameSettings(files).enabled, files, realProgram(exe));
+    if (found.size() >= 2 && found.front() == '{' && found.back() == '}') found = found.substr(1, found.size() - 2);
+    std::string lines;
+    for (size_t i = 0; i < found.size(); ++i) {
+        if (found[i] == '\\' && i + 1 < found.size()) { lines += found[++i]; continue; }       // the JSON's own escapes
+        if (found[i] == ',' && i + 1 < found.size() && found[i + 1] == '"') { lines += '\n'; continue; }
+        lines += found[i];
+    }
+    p.found = lines;
+    paths::readFile(files.readFrom.empty() ? files.settings : files.readFrom, p.settings, 256 * 1024);
+    paths::readFile(files.session, p.session, 64 * 1024);
+    p.gameLog = endOfFile(files.log, 256 * 1024);
+    p.appLog = endOfFile(paths::dataFolder() + L"\\logs\\app.log", 64 * 1024);
+    const std::wstring folder = paths::dataFolder() + L"\\reports";
+    CreateDirectoryW(folder.c_str(), nullptr);
+    wchar_t stamp[40];
+    swprintf(stamp, 40, L"%04u-%02u-%02u %02u-%02u-%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    std::wstring name = paths::widen(p.game);
+    for (wchar_t& c : name)
+        if (c == L'\\' || c == L'/' || c == L':' || c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|') c = L'_';
+    const std::wstring file = folder + L"\\PushFPS Native report " + name + L" " + stamp + L".txt";
+    if (!paths::writeFileAtomically(file, "\xef\xbb\xbf" + report::compose(p))) {
+        why = L"the report could not be written to " + folder;
+        return {};
+    }
+    return file;
+}
+
 int commandLine(int argc, wchar_t** argv) {
     const std::wstring cmd = argv[1];
     bool quiet = false, noStart = false;
@@ -318,6 +399,13 @@ int commandLine(int argc, wchar_t** argv) {
             for (const FoundGame& g : games) out(paths::widen(g.store) + L"\t" + g.name + L"\t" + g.program + L"\t" + g.folder);
         }
         return 0;
+    }
+    if (cmd == L"--report" && argc >= 3) {
+        // A report about one game, for the person to read and send themselves: the file it was written to.
+        std::wstring why;
+        const std::wstring file = writeReport(argv[2], why);
+        out(file.empty() ? L"No report: " + why : file);
+        return file.empty() ? 1 : 0;
     }
     if (cmd == L"--pc") {
         // This PC as "Optimise this game" reads it: the card, the processor, the memory, the main screen.
@@ -2098,6 +2186,23 @@ void drawGame(Ui& ui) {
                 ImGui::SameLine(0, px(8));
                 if (button("Open the logs folder")) ShellExecuteW(nullptr, L"open", (paths::dataFolder() + L"\\logs").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             });
+            // Everything someone who helps would ask for, in one text file, for the person to read first.
+            buttonsRow("A report to send to whoever helps you", buttonWidth("Write a report"), [&] {
+                if (button("Write a report")) {
+                    std::wstring why;
+                    const std::wstring file = writeReport(exe, why);
+                    if (file.empty()) {
+                        ui.message = L"No report: " + why + L".";
+                        ui.messageBad = true;
+                    } else {
+                        ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + file + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+                        ui.message = L"The report is open in Notepad. Nothing was sent: read it, and send it yourself.";
+                        ui.messageBad = false;
+                    }
+                }
+            });
+            noteRow(kMuted, "The report holds this PC in a few words, what the app finds about the game, the game's PushFPS Native settings, what it last ran at, and the "
+                            "end of both logs. It holds no user name and no PC name, and a folder is written as its last part only. The app sends nothing anywhere.");
         }
         endCard();
     }
