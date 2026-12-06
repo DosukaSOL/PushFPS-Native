@@ -6,6 +6,8 @@
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
 
+#include <cstdio>
+
 #include "../core/Log.h"
 
 using Microsoft::WRL::ComPtr;
@@ -169,7 +171,11 @@ void SoundCapture::main(Source source) {
             if (SUCCEEDED(hr)) hr = client->GetService(IID_PPV_ARGS(&capture));
             if (SUCCEEDED(hr)) hr = client->Start();
             started = SUCCEEDED(hr);
-            if (!started) w = "the sound could not be started (0x" + std::to_string(unsigned(hr)) + ")";
+            if (!started) {
+                char code[16];
+                std::snprintf(code, sizeof code, "%08lx", static_cast<unsigned long>(hr));
+                w = std::string(unsigned(hr) == 0x88890010u ? "Windows' audio service is not running" : "the sound could not be started") + " (0x" + code + ")";
+            }
         }
         if (!started) why_ = w;
         state_ = started ? 1 : 2;

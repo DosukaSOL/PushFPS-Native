@@ -55,6 +55,10 @@ enum class Result { Ok, Blocked, NotX64, AccessDenied, OtherMod, Failed, Folder3
 Result install(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, bool keepOther, bool playsOffline,
                const std::string& as, std::wstring& message);
 Result remove(const std::wstring& exe, std::wstring& message);
+// After the app was updated: PushFPS Native's file beside a game, when it is an older version than
+// `version`, is replaced by the app's own (the same name and architecture; nothing else changes). A game
+// that is running keeps its file until the next start of the app. True when it was replaced.
+bool refresh(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, const std::string& version);
 
 std::wstring folderOf(const std::wstring& path);
 std::wstring fileOf(const std::wstring& path);

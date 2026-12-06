@@ -60,7 +60,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -430,14 +430,59 @@ jobs:
           Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md, SECURITY.md $pkg
           Copy-Item packaging\READ-ME-FIRST.txt $pkg
           Compress-Archive -Path "$pkg\*" -DestinationPath "package\PushFPS-Native-$v-win64.zip" -Force
-          Get-FileHash "package\PushFPS-Native-$v-win64.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  PushFPS-Native-$v-win64.zip" } | Out-File -Encoding ascii package\SHA256SUMS.txt
+          # The files the app's updater takes on their own (GitHub turns spaces in asset names into dots).
+          Copy-Item "$pkg\PushFPS Native.exe" package\PushFPS-Native.exe
+          Copy-Item "$pkg\pushfps-native-dxgi.dll", "$pkg\pushfps-native-x86.dll" package\
+          $lines = foreach ($f in @("PushFPS-Native-$v-win64.zip", "PushFPS-Native.exe", "pushfps-native-dxgi.dll", "pushfps-native-x86.dll")) {
+            "$((Get-FileHash "package\$f" -Algorithm SHA256).Hash.ToLower())  $f"
+          }
+          [IO.File]::WriteAllText("$PWD\package\SHA256SUMS.txt", ($lines -join "`n") + "`n")
           Get-Content package\SHA256SUMS.txt
+
+      - name: Install, update check and removal of the app
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          $pkg = "package\PushFPS-Native-$v"
+          $dest = Join-Path $env:LOCALAPPDATA "Programs\PushFPS Native"
+          Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
+          & "$pkg\PushFPS Native.exe" --install-app --no-start | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "the app did not install itself" }
+          foreach ($f in @("PushFPS Native.exe", "pushfps-native-dxgi.dll", "pushfps-native-x86.dll")) { if (-not (Test-Path "$dest\$f")) { throw "$f was not installed" } }
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PushFPSNative"
+          if ((Get-ItemProperty $key).DisplayVersion -ne $v) { throw "no entry in Windows' list of apps" }
+          $lnk = Join-Path ([Environment]::GetFolderPath("Programs")) "PushFPS Native.lnk"
+          if (-not (Test-Path $lnk)) { throw "no Start menu shortcut" }
+          # PushFPS's own folder is never touched, and a copy inside it never installs itself.
+          $fake = "$env:RUNNER_TEMP\FakePushFPS"
+          New-Item -ItemType Directory -Force "$fake\native" | Out-Null
+          New-Item -ItemType File -Force "$fake\PushFPS.exe" | Out-Null
+          Copy-Item "$pkg\*" "$fake\native\"
+          & "$fake\native\PushFPS Native.exe" --install-app --no-start | Out-Host
+          if ($LASTEXITCODE -eq 0) { throw "a copy in PushFPS's folder installed itself" }
+          # Windows checks a signature made by the release key (openssl's RSA-PSS, as the release job signs) ...
+          & "$dest\PushFPS Native.exe" --verify-signature "$PWD\tests\data\update\signature-test.txt" "$PWD\tests\data\update\signature-test.txt.sig" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "the app refused a signature made with its own key" }
+          # ... and refuses one that is not.
+          Set-Content "$env:RUNNER_TEMP\sums.txt" "x"
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\sums.txt.sig", [byte[]](1..384))
+          & "$dest\PushFPS Native.exe" --verify-signature "$env:RUNNER_TEMP\sums.txt" "$env:RUNNER_TEMP\sums.txt.sig" | Out-Host
+          if ($LASTEXITCODE -eq 0) { throw "a wrong signature was accepted" }
+          & "$dest\PushFPS Native.exe" --uninstall-app --quiet | Out-Host
+          if (Test-Path $key) { throw "the entry in Windows' list of apps was left" }
+          if (Test-Path $lnk) { throw "the shortcut was left" }
+          Start-Sleep -Seconds 8
+          if (Test-Path $dest) { throw "the app's folder was left" }
+          Write-Host "installed, refused inside PushFPS, refused a wrong signature, removed"
+
 
       - uses: actions/upload-artifact@v4
         with:
           name: package
           path: |
             package/*.zip
+            package/*.exe
+            package/*.dll
             package/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: always()
@@ -496,7 +541,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
           VERSION: ${{ needs.build.outputs.version }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           notes="packaging/release-notes/${TAG}.md"
           test -f "$notes" || { echo "missing $notes"; exit 1; }
-          gh release create "$TAG" package/*.zip package/SHA256SUMS.txt --title "PushFPS Native $VERSION" --notes-file "$notes" --target "${GITHUB_SHA}" --latest
+          files=(package/*.zip package/PushFPS-Native.exe package/pushfps-native-dxgi.dll package/pushfps-native-x86.dll package/SHA256SUMS.txt)
+          # The checksum list signed for the app's updater (RSA-PSS, SHA-256, 32-byte salt). The key never
+          # leaves the secret: written to a private temporary file, used, deleted.
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            umask 077
+            key="$(mktemp)"
+            printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+            openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:32 -sign "$key" -out package/SHA256SUMS.txt.sig package/SHA256SUMS.txt
+            openssl pkey -in "$key" -pubout -out /tmp/update-public.pem
+            rm -f "$key"
+            fp="$(openssl pkey -pubin -in /tmp/update-public.pem -outform DER | sha256sum | cut -c1-16)"
+            test "$fp" = "01a5c79c632e7296" || { echo "the signing key is not the one in the app (fingerprint $fp)"; exit 1; }
+            openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:32 -verify /tmp/update-public.pem -signature package/SHA256SUMS.txt.sig package/SHA256SUMS.txt
+            files+=(package/SHA256SUMS.txt.sig)
+          else
+            echo "::warning::UPDATE_SIGNING_KEY is not set: this release is not signed, and the app's updater will not install it"
+          fi
+          gh release create "$TAG" "${files[@]}" --title "PushFPS Native $VERSION" --notes-file "$notes" --target "${GITHUB_SHA}" --latest

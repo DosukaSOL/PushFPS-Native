@@ -32,6 +32,11 @@
 #include "../src/core/Paths.h"
 #include "../src/core/Settings.h"
 #include "Install.h"
+#include "Update.h"
+
+#define PFN_WIDE2(x) L##x
+#define PFN_WIDE(x) PFN_WIDE2(x)
+#define PFN_VERSION_STRING_W PFN_WIDE(PFN_VERSION_STRING)
 
 using Microsoft::WRL::ComPtr;
 using namespace pfn;
@@ -48,11 +53,6 @@ const ImVec4 kBad(1.0f, 0.45f, 0.42f, 1.0f);
 const wchar_t* kWebsite = L"https://dosukasol.github.io/PushFPS-Native/";
 const wchar_t* kRepository = L"https://github.com/DosukaSOL/PushFPS-Native";
 
-std::wstring appFolder() {
-    std::wstring p(32768, L'\0');
-    p.resize(GetModuleFileNameW(nullptr, p.data(), DWORD(p.size())));
-    return folderOf(p);
-}
 
 // The two builds of the DLL the app copies beside games (the 64-bit one keeps its old file name).
 std::wstring dll64() { return appFolder() + L"\\pushfps-native-dxgi.dll"; }
@@ -120,8 +120,36 @@ int resultCode(Result r) {
     }
 }
 
+std::vector<std::wstring> loadGames();
+
 int commandLine(int argc, wchar_t** argv) {
     const std::wstring cmd = argv[1];
+    bool quiet = false, noStart = false;
+    for (int i = 2; i < argc; ++i) {
+        quiet = quiet || std::wstring(argv[i]) == L"--quiet";
+        noStart = noStart || std::wstring(argv[i]) == L"--no-start";
+    }
+    if (cmd == L"--install-app") {
+        std::wstring why;
+        const bool ok = installApp(why, !noStart);
+        out(ok ? L"installed in " + installFolder() : L"not installed: " + why);
+        return ok ? 0 : 1;
+    }
+    if (cmd == L"--verify-signature" && argc >= 4) {
+        const bool ok = signatureMatches(argv[2], argv[3]);
+        out(ok ? L"signature matches the key in the app" : L"signature does NOT match");
+        return ok ? 0 : 1;
+    }
+    if (cmd == L"--uninstall-app") {
+        if (!quiet && MessageBoxW(nullptr, L"Remove PushFPS Native from this PC, and from every game it is in?\n\nYour settings and logs in "
+                                           L"%LOCALAPPDATA%\\PushFPS Native are kept.",
+                                  L"PushFPS Native", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+            return 1;
+        std::wstring why;
+        uninstallApp(loadGames(), why);
+        out(why.empty() ? L"removed" : why);
+        return 0;
+    }
     if (argc < 3) { out(L"usage: --check|--install|--remove <game.exe> [--keep-other] [--offline] [--as <library>]"); return 2; }
     const std::wstring exe = argv[2];
     bool keep = false, offline = false;
@@ -179,6 +207,7 @@ struct AppData {
     std::vector<std::wstring> games;
 };
 
+
 std::wstring dataFile() { return paths::dataFolder() + L"\\app.ini"; }
 
 AppData loadData() {
@@ -197,6 +226,8 @@ AppData loadData() {
     }
     return d;
 }
+
+std::vector<std::wstring> loadGames() { return loadData().games; }
 
 void saveData(const AppData& d) {
     std::string text = "; PushFPS Native app: the games you added.\n";
@@ -382,6 +413,9 @@ struct Ui {
     int installAs = 0;            // 0: the library read from the game; 1..5: libraryNames()[n - 1]
     bool safetyAck = false;
     bool aboutOpen = false;
+    bool installDismissed = false;
+    bool updateAsked = false;     // the user pressed Check now: a failure is shown
+    Updater updater;
     HWND hwnd = nullptr;
 
     void select(int i) {
@@ -523,6 +557,17 @@ void drawSettings(Ui& ui) {
     changed |= ImGui::Checkbox("Say how to open the menu when the game starts", &s.startupNotice);
     ImGui::Spacing();
     changed |= ImGui::Checkbox("PushFPS Native is on for this game", &s.enabled);
+    if (runningInstalled() && !managedByPushFps()) {
+        ImGui::SeparatorText("Updates (for the app)");
+        bool on = autoCheck();
+        if (ImGui::Checkbox("Check for updates once a day", &on)) setAutoCheck(on);
+        ImGui::SameLine();
+        if (ImGui::Button("Check now")) { ui.updateAsked = true; ui.updater.check(); }
+        const auto st = ui.updater.state();
+        if (st == Updater::State::UpToDate) ImGui::TextColored(kMuted, "Up to date.");
+        else if (st == Updater::State::Checking) ImGui::TextColored(kMuted, "Checking...");
+        wrapped(kMuted, "Updates come only from PushFPS Native's own releases on GitHub, and are installed only when their signature matches the key in the app.");
+    }
     if (changed) saveSettings(ui.data.games[size_t(ui.selected)], s);
     wrapped(kMuted, "Saved at once. The in-game menu (Ctrl+Shift+N) has all of these and more, and changes them while you play.");
 }
@@ -607,6 +652,46 @@ void drawGame(Ui& ui) {
     if (!blocked) drawSettings(ui);
 }
 
+// Installing on this PC, and updates (an installed copy only; a copy PushFPS brought is PushFPS's to update).
+void drawUpdates(Ui& ui) {
+    if (managedByPushFps()) return;
+    if (!runningInstalled()) {
+        if (ui.installDismissed) return;
+        ImGui::TextColored(kGreen, "Install PushFPS Native on this PC?");
+        ImGui::SameLine();
+        wrapped(kMuted, "A Start menu entry, removal in Windows' settings, and updates with one click.");
+        if (primary("Install")) {
+            std::wstring why;
+            if (installApp(why, true)) PostQuitMessage(0);
+            else { ui.message = L"Not installed: " + why; ui.messageBad = true; }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Keep using it from here")) ui.installDismissed = true;
+        ImGui::Separator();
+        return;
+    }
+    using S = Updater::State;
+    const S st = ui.updater.state();
+    if (st == S::Available) {
+        ImGui::TextColored(kGreen, "PushFPS Native %s is available.", ui.updater.version().c_str());
+        ImGui::SameLine();
+        if (primary("Install update")) ui.updater.install();
+        ImGui::SameLine();
+        if (ImGui::Button("What's new")) openUrl(L"https://github.com/DosukaSOL/PushFPS-Native/releases/latest");
+        ImGui::Separator();
+    } else if (st == S::Installing) {
+        ImGui::TextColored(kMuted, "Updating to %s: downloading and checking its signature...", ui.updater.version().c_str());
+        ImGui::Separator();
+    } else if (st == S::Failed && ui.updateAsked) {
+        ImGui::TextColored(kWarn, "Update: %s", ui.updater.message().c_str());
+        ImGui::Separator();
+    } else if (st == S::NotSigned) {
+        ImGui::TextColored(kWarn, "PushFPS Native %s is out but not signed, so it is not installed here. Download it from GitHub if you trust it.",
+                           ui.updater.version().c_str());
+        ImGui::Separator();
+    }
+}
+
 void frame(Ui& ui) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
@@ -636,6 +721,7 @@ void frame(Ui& ui) {
     ImGui::SameLine();
     if (ImGui::Button("About")) ui.aboutOpen = true;
     ImGui::Separator();
+    drawUpdates(ui);
 
     const float listW = 300 * ImGui::GetStyle().FontScaleDpi;
     ImGui::BeginChild("games", ImVec2(listW, 0), ImGuiChildFlags_Borders);
@@ -670,13 +756,14 @@ void frame(Ui& ui) {
     ImGui::SetNextWindowSize(ImVec2(620 * ImGui::GetStyle().FontScaleDpi, 0));
     if (ImGui::BeginPopupModal("About PushFPS Native", nullptr, ImGuiWindowFlags_NoResize)) {
         ImGui::Text("PushFPS Native %s by DosukaSOL", PFN_VERSION_STRING);
-        wrapped(kMuted, "Frame generation, Native HDR, sharpening and a live in-game menu for single-player PC games "
-                        "that use Direct3D 11 or 12. Part of the PushFPS family.");
+        wrapped(kMuted, "Frame generation, Native HDR, sharpening, recording and a live in-game menu for single-player PC games on "
+                        "Direct3D 8 to 12, OpenGL and Vulkan. Part of the PushFPS family.");
         ImGui::Spacing();
         ImGui::TextWrapped("%s", kSafety);
         ImGui::Spacing();
-        wrapped(kMuted, "Free software under the GNU General Public License 3.0. Uses Dear ImGui (MIT) and MinHook (BSD 2-clause). "
-                        "It sends nothing anywhere: no account, no analytics, no update check.");
+        wrapped(kMuted, "Free software under the GNU General Public License 3.0. Uses Dear ImGui (MIT), MinHook (BSD 2-clause), d3d8to9 (BSD 2-clause) and "
+                        "the Vulkan headers (Apache 2.0). No account, no analytics: the only thing the app ever asks the internet is GitHub, for its own "
+                        "update (once a day, which you can turn off); games never go online through PushFPS Native.");
         if (ImGui::Button("Source code")) openUrl(kRepository);
         ImGui::SameLine();
         if (ImGui::Button("Website")) openUrl(kWebsite);
@@ -741,6 +828,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     Ui ui;
     ui.hwnd = hwnd;
     ui.data = loadData();
+    // An installed app: what the update before left is removed, the games get this version's DLL (only
+    // ever newer), and it looks for an update once a day.
+    if (runningInstalled() && !managedByPushFps()) {
+        cleanUpAfterUpdate();
+        int refreshed = 0;
+        for (const auto& g : ui.data.games) refreshed += refresh(g, dll64(), dll86(), PFN_VERSION_STRING) ? 1 : 0;
+        if (refreshed > 0) ui.message = L"PushFPS Native " PFN_VERSION_STRING_W L" is now in " + std::to_wstring(refreshed) + (refreshed == 1 ? L" game." : L" games.");
+        if (checkDue()) ui.updater.check();
+    }
     if (!ui.data.games.empty()) ui.select(0);
     bool running = true;
     while (running) {
@@ -768,6 +864,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         g_ctx->ClearRenderTargetView(rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         g_swap->Present(1, 0);
+        if (ui.updater.restartWanted()) {
+            // The update is in place: the new app starts, this one closes.
+            const std::wstring exe = appFolder() + L"\\PushFPS Native.exe";
+            STARTUPINFOW si{sizeof si};
+            PROCESS_INFORMATION pi{};
+            std::wstring cmd = L"\"" + exe + L"\"";
+            if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, appFolder().c_str(), &si, &pi)) {
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+            running = false;
+        }
     }
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();

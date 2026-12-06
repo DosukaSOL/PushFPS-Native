@@ -3,7 +3,7 @@
 
 # Pure tests: the frame generation and HDR references, the settings file, the anti-cheat lists, pacing,
 # Steam's files.
-foreach(t FgReferenceTests HdrReferenceTests CoreTests SteamInfoTests WindowsHeadersTest)
+foreach(t FgReferenceTests HdrReferenceTests CoreTests SteamInfoTests UpdateTests WindowsHeadersTest)
     add_executable(${t} unit/${t}.cpp)
     if(MSVC)
         target_compile_options(${t} PRIVATE /W4 /utf-8 /fp:precise)

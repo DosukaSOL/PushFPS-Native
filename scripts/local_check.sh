@@ -46,13 +46,13 @@ for arch in $archs; do
   if [ "$arch" = x86_64 ]; then
     # The app, compiled and linked (a declared function nobody wrote is a link error, not a compile one).
     app=()
-    for s in launcher/Install.cpp launcher/Main.cpp third_party/imgui/backends/imgui_impl_win32.cpp; do
+    for s in launcher/Install.cpp launcher/Main.cpp launcher/Update.cpp third_party/imgui/backends/imgui_impl_win32.cpp; do
       o="$out/app_$(echo "$s" | tr '/' '_').o"; extra=(); case "$s" in third_party/*) extra=(-w);; esac
       "$CXX" "${flags[@]}" "${extra[@]}" -DPFN_VERSION_COMMA=1,0,0,0 -c "$here/$s" -o "$o"; app+=("$o")
     done
     for o in "${objs[@]}"; do case "$o" in *third_party_imgui_imgui*|*imgui_impl_dx11*|*_core_Paths.cpp.o|*_core_SteamLookup.cpp.o|*_core_Log.cpp.o) app+=("$o");; esac; done
     "$CXX" -mwindows -municode -o "$out/app.exe" "${app[@]}" -static -ld3d11 -ld3dcompiler_47 -ldxgi -luser32 -lshell32 -lcomdlg32 -lversion -ldwmapi -ladvapi32 \
-           -lole32 -luuid -lgdi32 -limm32
+           -lole32 -luuid -lgdi32 -limm32 -lwinhttp -lbcrypt -lcrypt32
   fi
   echo "linked $out/pushfps-native.dll"
 done

@@ -196,7 +196,7 @@ public:
         if (game && sound(game_, SoundCapture::Source::Game, start)) o->gameTrack = tracks++;
         if (mic && sound(mic_, SoundCapture::Source::Microphone, start)) o->micTrack = tracks++;
         Encoder::Video v = o->target->video;
-        v.fragmented = kind != kPiece;
+        v.fragmented = true;
         o->enc = std::make_unique<Encoder>();
         std::string why;
         if (!o->enc->open(o->file, v, tracks, why)) {
@@ -344,8 +344,12 @@ private:
 
     bool sound(SoundCapture& cap, SoundCapture::Source src, int64_t start) {
         if (cap.running()) return true;
+        // Sound that failed is not asked for again for a minute (the replay starts a piece every few seconds).
+        int64_t& failedAt = src == SoundCapture::Source::Game ? gameFailedAt_ : micFailedAt_;
+        if (failedAt && start - failedAt < 60 * kSecond) return false;
         std::string why;
-        if (cap.start(src, start, why)) return true;
+        if (cap.start(src, start, why)) { failedAt = 0; return true; }
+        failedAt = start;
         note(std::string(src == SoundCapture::Source::Game ? "no game sound: " : "no microphone: ") + why);
         return false;
     }
@@ -508,6 +512,7 @@ private:
     std::atomic<bool> shuttingDown_{false};
     std::vector<std::unique_ptr<Output>> outputs_;
     SoundCapture game_, mic_;
+    int64_t gameFailedAt_ = 0, micFailedAt_ = 0;
     std::vector<unsigned char> nv12_;
     std::vector<int16_t> pcm_;
     Replay replay_;

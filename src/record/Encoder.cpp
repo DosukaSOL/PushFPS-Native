@@ -26,6 +26,7 @@ constexpr GUID kRateControlMode = {0x1c0608e9, 0x370c, 0x4710, {0x8a, 0x58, 0xcb
 constexpr GUID kQuality = {0xfcbf57a3, 0x7ea5, 0x4b0c, {0x96, 0x44, 0x69, 0xb4, 0x0c, 0x39, 0xc3, 0x91}};
 constexpr GUID kMeanBitRate = {0xf7222374, 0x2144, 0x4815, {0xb5, 0x50, 0xa3, 0x7f, 0x8e, 0x12, 0xee, 0x52}};
 constexpr GUID kMaxBitRate = {0x9651eae4, 0x39b9, 0x4ebf, {0x85, 0xef, 0xd7, 0xf4, 0x44, 0xec, 0x74, 0x65}};
+constexpr GUID kBFrames = {0x8d390aac, 0xdc5c, 0x4200, {0xb5, 0x7f, 0x81, 0x4d, 0x04, 0xba, 0xba, 0xb2}};   // CODECAPI_AVEncMPVDefaultBPictureCount
 constexpr UINT32 kPeakConstrainedVbr = 1, kQualityMode = 3;
 // mfidl.h's MFTranscodeContainerType_FMPEG4 (Windows 8 and newer; not in every SDK's headers).
 constexpr GUID kFragmentedMp4 = {0x9ba876f1, 0x419f, 0x4b77, {0xa1, 0xe0, 0x35, 0x95, 0x9d, 0x9d, 0x40, 0x04}};
@@ -181,7 +182,15 @@ bool Encoder::openWith(const std::wstring& path, const Video& v, int soundTracks
             params->SetUINT32(kMeanBitRate, UINT32(v.mbps) * 1000000u);
             params->SetUINT32(kMaxBitRate, UINT32(std::min(v.mbps * 2, 400)) * 1000000u);
         }
+        // No B-frames: frames stay in the order they are shown, which joining files (the replay) needs.
+        params->SetUINT32(kBFrames, 0);
         hr = w->SetInputMediaType(stream, in.Get(), params.Get());
+        if (FAILED(hr)) {
+            ComPtr<IMFAttributes> order;
+            m.createAttributes(&order, 1);
+            order->SetUINT32(kBFrames, 0);
+            hr = w->SetInputMediaType(stream, in.Get(), order.Get());
+        }
         if (FAILED(hr)) hr = w->SetInputMediaType(stream, in.Get(), nullptr);     // an encoder that takes none of those settings
         if (SUCCEEDED(hr)) {
             videoStream_ = stream;

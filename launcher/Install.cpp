@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 #include "../src/core/AntiCheat.h"
@@ -351,6 +352,27 @@ Result remove(const std::wstring& exe, std::wstring& message) {
     DeleteFileW((folder + L"\\dxgi.pushfps-native-removed.tmp").c_str());
     message = L"Removed. The game is exactly as it was.";
     return Result::Ok;
+}
+
+bool refresh(const std::wstring& exe, const std::wstring& dll64, const std::wstring& dll86, const std::string& version) {
+    const Scan s = scan(exe);
+    if (s.oursVersion.empty() || !s.antiCheat.empty()) return false;
+    // Only ever newer, never back (another copy of the app, such as PushFPS's own, may be older).
+    auto parts = [](const std::string& v, int* out) { return std::sscanf(v.c_str(), "%d.%d.%d", &out[0], &out[1], &out[2]) == 3; };
+    int have[3] = {}, mine[3] = {};
+    if (!parts(s.oursVersion, have) || !parts(version, mine)) return false;
+    if (std::lexicographical_compare(mine, mine + 3, have, have + 3) || std::equal(mine, mine + 3, have)) return false;
+    const std::wstring folder = folderOf(exe);
+    const std::wstring name = s.dxgi == Scan::Dxgi::Ours ? paths::widen(s.installAs) : s.oursElsewhere;
+    if (name.empty()) return false;
+    const std::wstring target = folder + L"\\" + name, temp = target + L".pushfps-new";
+    const std::wstring& source = s.x86 ? dll86 : dll64;
+    if (!CopyFileW(source.c_str(), temp.c_str(), FALSE)) return false;
+    if (!MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {     // in use: the game is running
+        DeleteFileW(temp.c_str());
+        return false;
+    }
+    return true;
 }
 
 }  // namespace pfn::launcher

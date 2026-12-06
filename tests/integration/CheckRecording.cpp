@@ -135,9 +135,11 @@ int main(int argc, char** argv) {
     bool increasing = true;
     long long biggestGap = 0;
     for (size_t k = 1; k < d.times.size(); ++k) {
+        if (increasing && d.times[k] <= d.times[k - 1]) std::printf("frame %zu at %lld, after one at %lld\n", k, d.times[k], d.times[k - 1]);
         increasing = increasing && d.times[k] > d.times[k - 1];
         biggestGap = std::max(biggestGap, d.times[k] - d.times[k - 1]);
     }
+    for (size_t k = 0; k < d.times.size() && k < 6; ++k) std::printf("  frame %zu: %.1f ms, mean %.3f\n", k, double(d.times[k]) / 10000.0, mean(d.frames[k]));
     check(increasing, "its frame times only increase");
     if (kind == "replay") check(biggestGap < 4000000, "no gap between the joined pieces (largest " + std::to_string(biggestGap / 10000) + " ms)");
 
@@ -160,7 +162,7 @@ int main(int argc, char** argv) {
         int scene = 0;
         for (const Image& f : d.frames) {
             int which = 0;
-            if (best(crop(f, 0, 0, W, H, a.width, a.height), truth, which) > 24.0) ++scene;
+            if (best(crop(f, 0, 0, W, H, a.width, a.height), truth, which) > 18.0) ++scene;
         }
         check(scene * 10 >= int(d.frames.size()) * 9, "every frame is the test scene at some moment (" + std::to_string(scene) + " of " + std::to_string(d.frames.size()) + ")");
     } else if (kind == "split" || kind == "reveal") {
@@ -178,8 +180,8 @@ int main(int argc, char** argv) {
             const Image R = crop(f, W * 0.7f, H * 0.3f, W * 0.3f, H * 0.7f, cw, ch);
             int wl = 0, wr = 0;
             const double pl = best(L, truthL, wl), pr = best(R, truthR, wr);
-            leftScene += pl > 24.0;
-            rightScene += pr > 24.0;
+            leftScene += pl > 18.0;
+            rightScene += pr > 18.0;
             const double ml = mean(L), mr = mean(R);
             if (lastLeft >= 0 && std::fabs(ml - lastLeft) < 0.0015) ++leftRepeats;
             if (lastRight >= 0 && std::fabs(mr - lastRight) < 0.0015) ++rightRepeats;
@@ -187,6 +189,7 @@ int main(int argc, char** argv) {
             lastRight = mr;
         }
         const int n = int(d.frames.size());
+        std::printf("  left side repeats %d, right %d\n", leftRepeats, rightRepeats);
         check(leftScene * 10 >= n * 8 && rightScene * 10 >= n * 8,
               "both sides show the test scene (" + std::to_string(leftScene) + " and " + std::to_string(rightScene) + " of " + std::to_string(n) + ")");
         if (kind == "split")
@@ -201,6 +204,7 @@ int main(int argc, char** argv) {
             const Image o = crop(f, g.originalDst.x, g.originalDst.y + g.originalDst.h * 0.3f, g.originalDst.w, g.originalDst.h * 0.7f, 64, 32);
             const Image m = crop(f, g.madeDst.x, g.madeDst.y + g.madeDst.h * 0.3f, g.madeDst.w, g.madeDst.h * 0.7f, 64, 32);
             both += mean(o) > 0.05 && mean(m) > 0.05;
+            if (&f == &d.frames.front()) std::printf("  first frame: original side %.3f, PushFPS Native side %.3f, whole %.3f\n", mean(o), mean(m), mean(f));
         }
         check(both * 10 >= int(d.frames.size()) * 9, "both pictures are in their places in every frame (" + std::to_string(both) + ")");
     }

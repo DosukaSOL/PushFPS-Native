@@ -8,6 +8,9 @@
 
 #include "../../src/core/AntiCheat.h"
 #include "../../src/core/DepthChooser.h"
+#include "../../src/core/UpdateRules.h"
+#include "../../src/record/AudioTimeline.h"
+#include "../../src/record/RecordPlan.h"
 #include "../../src/core/Pacing.h"
 #include "../../src/core/Session.h"
 #include "../../src/core/Settings.h"
