@@ -365,6 +365,13 @@ jobs:
           . .\tests\ci\Native.ps1
           Install-Native "$env:TESTS\TestGame11.exe"
           $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          # Once before anything is measured: the first time Windows' encoder is opened on a machine can take
+          # several seconds (4.5 s was seen), longer than a test game of 60 frames runs. What this run records
+          # is not looked at.
+          $env:PUSHFPS_NATIVE_TEST_DIR = "$env:RUNNER_TEMP\rec-warm-up"
+          $env:PUSHFPS_NATIVE_TEST_RECORD = "R3"
+          & "$env:TESTS\TestGame11.exe" --frames 30 --seconds 8 --no-resize
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR, Env:PUSHFPS_NATIVE_TEST_RECORD
           $runs = @(
             @{ frames = 60; script = "R3,M20,C3"; layout = 0; replay = 0; checks = @(@{ p = "*comparison.mp4"; k = "split" }, @{ p = "PushFPS Native * TestGame11.mp4"; k = "record" }) },
             @{ frames = 40; script = "C3"; layout = 1; replay = 0; checks = @(@{ p = "*side by side.mp4"; k = "sidebyside" }) },
