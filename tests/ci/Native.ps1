@@ -26,7 +26,11 @@ function Install-Native([string]$exe, [string]$as = "") {
 
 # The app's --check --json for a program, as an object.
 function Get-NativeCheck([string]$exe, [string[]]$more = @()) {
-  (& $script:NativeApp --check $exe --json @more | Out-String | ConvertFrom-Json)
+  $j = (& $script:NativeApp --check $exe --json @more | Out-String | ConvertFrom-Json)
+  # The check's exit code is its answer (13: your word is needed, ...), not a failure: a step whose last
+  # program was this one would otherwise end with it.
+  $global:LASTEXITCODE = 0
+  $j
 }
 
 # The log and the settings file of a program. PushFPS Native names both after the program's file name, and

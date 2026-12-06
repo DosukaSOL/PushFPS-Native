@@ -253,7 +253,8 @@ int main(int argc, char** argv) {
         }
         // 4. The motion the model was given, from the second frame on (the first has no frame before it here).
         bool motionGood = true;
-        if (files.count("motion") && frames.count(index - 1) && frames.at(index - 1).count("game")) {
+        // (Only where the test says the frames follow each other at one size: --motion.)
+        if (wantMotion && files.count("motion") && frames.count(index - 1) && frames.at(index - 1).count("game")) {
             MotionFile motion, handed;
             Picture before;
             if (!loadMotion(files.at("motion"), motion) || motion.w != mw || motion.h != mh || !load(frames.at(index - 1).at("game"), before) || before.w != W || before.h != H) {

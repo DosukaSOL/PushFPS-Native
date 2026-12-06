@@ -51,6 +51,7 @@ struct Handle {
     // once that frame's work is done (at the next frame, or when the feature is given back).
     ComPtr<ID3D12Resource> motionRead;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT motionAt{};
+    UINT64 motionBytes = 0;     // the buffer's size (its last row is as long as the picture's, not as the pitch)
     int motionOf = 0;           // the frame whose motion waits in the buffer (0: none)
 };
 }  // namespace pfn::ngx
@@ -199,8 +200,7 @@ static void writeMotion(Handle* h) {
     wchar_t dir[MAX_PATH];
     const DWORD n = GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_DIR", dir, MAX_PATH);
     if (!n || n >= MAX_PATH) return;
-    const SIZE_T bytes = SIZE_T(h->motionAt.Footprint.RowPitch) * h->h;
-    const D3D12_RANGE whole{0, bytes}, none{0, 0};
+    const D3D12_RANGE whole{0, SIZE_T(h->motionBytes)}, none{0, 0};
     void* at = nullptr;
     if (FAILED(h->motionRead->Map(0, &whole, &at)) || !at) return;
     std::vector<unsigned char> px(size_t(h->w) * h->h * 4);
@@ -281,6 +281,7 @@ __declspec(dllexport) __declspec(noinline) Result NVSDK_NGX_D3D12_CreateFeature(
         rd.Height = rd.DepthOrArraySize = rd.MipLevels = 1;
         rd.SampleDesc.Count = 1;
         rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        made->motionBytes = total;
         if (!total || FAILED(g_device->CreateCommittedResource(&rh, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&made->motionRead))))
             made->motionRead.Reset();
     }
