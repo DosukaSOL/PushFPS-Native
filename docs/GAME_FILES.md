@@ -79,3 +79,32 @@ show. That is the first game's file, as before; `--check --json` says which file
 
 Not tested: the lock under real contention (the app and a game writing at the same instant), and a
 running game picking up a change made in the app (the code was read, not run).
+
+## Presets: a game's settings as text, to share
+
+*Share these settings* on a game's page copies the game's settings to the clipboard as a preset, and reads
+one that someone gave you (command line: `--export-preset <exe>`, `--import-preset <exe> <file> [--apply]`).
+A preset is a few lines of names and numbers:
+
+```
+PushFPS Native preset 1
+; Game: game.exe
+FrameGeneration=2
+Sharpen=0.30
+...
+```
+
+It holds how the game is set to look and run: frame generation (how many frames, fixed or adaptive, what
+happens with motion too fast to follow, still pixels, depth, Lower delay), Native HDR's look, the picture
+(sharpen, brightness, contrast, saturation) and AI picture enhancement's look.
+
+It never holds, and reading one never changes: whether PushFPS Native is on, the pacing, the adaptive
+target, the frame rate limit and the screen's peak brightness (they are the screen's), whether AI picture
+enhancement is on, the menu's keys and size, the readout, anything about recording, and both folders.
+
+A preset is somebody else's text, so reading one is strict (`src/core/Preset.h`,
+`tests/unit/PresetTests.cpp`): it must begin with its first line; only the names a preset has are taken,
+each a plain decimal number (a switch 0 or 1), each put in its range; every other line changes nothing and
+is told; nothing in a preset is a path or is ever run. The app lists every change with the value before
+and after, and nothing changes until you take it; *Undo* beside *Optimise this game* puts the settings
+back.

@@ -46,6 +46,7 @@
 #include "../src/core/GameSources.h"
 #include "../src/core/AppList.h"
 #include "../src/core/Optimizer.h"
+#include "../src/core/Preset.h"
 #include "../src/core/Report.h"
 #include "../src/core/Paths.h"
 #include "../src/core/SessionReport.h"
@@ -400,6 +401,44 @@ int commandLine(int argc, wchar_t** argv) {
         }
         return 0;
     }
+    if (cmd == L"--export-preset" && argc >= 3) {
+        // This game's settings as a preset (src/core/Preset.h): a few lines of names and numbers to give to someone.
+        const std::wstring exe = argv[2];
+        const size_t slash = exe.find_last_of(L"\\/");
+        out(paths::widen(preset::exportText(paths::loadGameSettings(paths::gameFiles(exe)), paths::narrow(slash == std::wstring::npos ? exe : exe.substr(slash + 1)))));
+        return 0;
+    }
+    if (cmd == L"--import-preset" && argc >= 4) {
+        // What the preset in a text file would change for a game, a line a change; --apply writes it. Exit
+        // code 1 when the file is no preset (nothing changes then).
+        const std::wstring exe = argv[2];
+        bool apply = false;
+        for (int i = 4; i < argc; ++i) apply = apply || std::wstring(argv[i]) == L"--apply";
+        std::string text;
+        if (!paths::readFile(argv[3], text, 64 * 1024)) {
+            out(L"The file could not be read (or is far too large to be a preset): " + std::wstring(argv[3]));
+            return 1;
+        }
+        const Settings now = paths::loadGameSettings(paths::gameFiles(exe));
+        const preset::Import r = preset::read(text, now);
+        if (!r.ok) {
+            out(L"No preset was read: " + paths::widen(r.why) + L".");
+            return 1;
+        }
+        for (const preset::Change& c : r.changes) out(paths::widen(c.key + ": " + c.before + " -> " + c.after));
+        for (const std::string& line : r.ignored) out(paths::widen("ignored: " + line));
+        if (r.changes.empty()) {
+            out(L"This preset changes nothing here.");
+        } else if (apply) {
+            const bool written = saveSettings(exe, r.next);
+            appLog(L"preset", exe, written ? 0 : 1, written ? L"A preset was taken from the command line." : L"The preset's settings could not be written.");
+            out(written ? L"Taken: " + std::to_wstring(r.changes.size()) + L" settings changed." : L"The settings could not be written.");
+            return written ? 0 : 1;
+        } else {
+            out(std::to_wstring(r.changes.size()) + L" settings would change (--apply writes them).");
+        }
+        return 0;
+    }
     if (cmd == L"--report" && argc >= 3) {
         // A report about one game, for the person to read and send themselves: the file it was written to.
         std::wstring why;
@@ -610,7 +649,7 @@ int commandLine(int argc, wchar_t** argv) {
 struct AppData {
     bool accepted = false;
     std::vector<std::wstring> games;
-    int folded = 0x3FC;           // which of a game's cards are folded, a bit each (AppCard): the first two open
+    int folded = 0x7FC;           // which of a game's cards are folded, a bit each (AppCard): the first two open
     bool findGames = true;        // the list also shows the games found on this PC (the stores' records)
     int goal = 1;                 // "Optimise this game": 0 lower delay, 1 balanced, 2 quality
     std::vector<std::wstring> hidden;   // found games the person does not want in the list: a program, or a game's folder
@@ -1093,7 +1132,7 @@ struct Entry {
 };
 
 // A game's cards, a bit each in AppData::folded.
-enum AppCard { cGame = 0, cFg, cAi, cHdr, cPicture, cRecording, cMenu, cHelp, cUpdates, cSession };
+enum AppCard { cGame = 0, cFg, cAi, cHdr, cPicture, cRecording, cMenu, cHelp, cUpdates, cSession, cShare };
 
 struct Ui {
     AppData data;                 // what is kept: the person's own games, what they hid, what is folded
@@ -1275,6 +1314,14 @@ struct Ui {
     bool canUndo() const { return chosen() && !undoFor.empty() && samePath(undoFor, exe()); }
     void applyPlan();
     void undoPlan();
+    // A preset read from the clipboard (src/core/Preset.h): shown with every change it would make, and
+    // taken only when the person says so.
+    bool presetOpen = false;
+    preset::Import presetRead;
+    std::string presetText;
+    void copyPreset();
+    void readPreset(const std::string& text);
+    void applyPreset();
     bool keepOther = false;
     bool playsOffline = false;
     bool singlePlayer = false;    // the player's word for a game nobody could check
@@ -1715,7 +1762,50 @@ void drawSettings(Ui& ui) {
         endCard();
     }
 
+    // ---- A preset: this game's settings as a few lines of text, to give to someone or take from someone
+    {
+        if (ui.card(cShare, "Share these settings", "Copy this game's settings as a preset, or read one someone gave you")) {
+            buttonsRow("This game's settings, as a preset", buttonWidth("Copy to the clipboard"), [&] {
+                if (button("Copy to the clipboard")) ui.copyPreset();
+            });
+            buttonsRow("A preset someone gave you (copy all of it first)", buttonWidth("Read a preset"), [&] {
+                if (button("Read a preset")) {
+                    const char* text = ImGui::GetClipboardText();
+                    ui.readPreset(text ? text : "");
+                }
+            });
+            if (ui.presetOpen) {
+                const preset::Import& r = ui.presetRead;
+                if (!r.madeFor.empty()) noteRow(kMuted, "This preset says it was made for %s.", r.madeFor.c_str());
+                if (r.changes.empty()) {
+                    noteRow(kText, "This preset changes nothing here: the game is already set this way.");
+                } else {
+                    noteRow(kText, "It would change %d setting%s. Nothing has changed yet:", int(r.changes.size()), r.changes.size() == 1 ? "" : "s");
+                    for (const preset::Change& c : r.changes) noteRow(kText, "%s:  %s  \xe2\x86\x92  %s", c.label.c_str(), c.before.c_str(), c.after.c_str());
+                }
+                if (!r.ignored.empty()) {
+                    noteRow(kAmber, "%d line%s of it change nothing, because a preset has no business with them:", int(r.ignored.size()), r.ignored.size() == 1 ? "" : "s");
+                    for (size_t k = 0; k < r.ignored.size() && k < 6; ++k) noteRow(kMuted, "%s", r.ignored[k].c_str());
+                    if (r.ignored.size() > 6) noteRow(kMuted, "and %d more.", int(r.ignored.size() - 6));
+                }
+                const bool any = !r.changes.empty();
+                buttonsRow(any ? "Take it?" : "", (any ? buttonWidth("Take these settings") + px(8) : 0) + buttonWidth(any ? "Leave it" : "Close"), [&] {
+                    if (any) {
+                        if (button("Take these settings", Button::Primary)) ui.applyPreset();
+                        ImGui::SameLine(0, px(8));
+                    }
+                    if (button(any ? "Leave it" : "Close")) ui.presetOpen = false;
+                });
+            }
+            noteRow(kMuted, "A preset holds how the game is set to look and run: frame generation, Native HDR's look, the picture and AI picture enhancement's look, as names "
+                            "and numbers. It holds nothing about your PC, your screen, your keys, your recordings or any folder, and taking one switches neither PushFPS "
+                            "Native nor AI picture enhancement on or off.");
+        }
+        endCard();
+    }
+
     if (changed) {
+        ui.presetOpen = false;      // what a read preset would change was worked out for the settings before this
         ui.writeSettings();
         ui.lookAtSelected();
     } else {
@@ -1798,9 +1888,50 @@ void Ui::undoPlan() {
     undoFor.clear();
     writeSettings();
     lookAtSelected();
-    message = L"The settings are as they were before optimising.";
+    message = L"The settings are as they were.";
     messageBad = false;
-    appLog(L"optimise undone", exe(), 0, message);
+    appLog(L"undone", exe(), 0, message);
+    presetOpen = false;
+}
+void Ui::copyPreset() {
+    if (!chosen()) return;
+    const std::wstring e = exe();
+    const size_t slash = e.find_last_of(L"\\/");
+    const std::string text = preset::exportText(settings, paths::narrow(slash == std::wstring::npos ? e : e.substr(slash + 1)));
+    std::string lines;      // Windows' line ends: it is pasted into Notepad and chat programs
+    for (char c : text) lines += c == '\n' ? std::string("\r\n") : std::string(1, c);
+    ImGui::SetClipboardText(lines.c_str());
+    message = L"This game's settings are on the clipboard as a preset: paste them wherever you like.";
+    messageBad = false;
+}
+void Ui::readPreset(const std::string& text) {
+    presetOpen = false;
+    if (!chosen()) return;
+    presetRead = preset::read(text, settings);
+    if (!presetRead.ok) {
+        message = L"No preset was read from the clipboard: " + paths::widen(presetRead.why) + L".";
+        messageBad = true;
+        return;
+    }
+    presetText = text;
+    presetOpen = true;
+    message.clear();
+}
+void Ui::applyPreset() {
+    if (!chosen() || !presetOpen) return;
+    // Against the settings as they are this moment (the game's own menu may have changed them since).
+    presetRead = preset::read(presetText, settings);
+    presetOpen = false;
+    if (!presetRead.ok || presetRead.changes.empty()) return;
+    undoFor = exe();
+    undoSettings = settings;
+    const size_t count = presetRead.changes.size();
+    settings = presetRead.next;
+    writeSettings();
+    lookAtSelected();
+    message = L"Preset taken: " + std::to_wstring(count) + (count == 1 ? L" setting changed." : L" settings changed.") + L" \"Undo\" beside \"Optimise this game\" puts them back as they were.";
+    messageBad = false;
+    appLog(L"preset", exe(), 0, message);
 }
 
 // A filled band with rounded corners behind what `draw` puts down (it is measured first, then laid behind).
@@ -2766,6 +2897,7 @@ struct Shot {
     bool on = false, banner = false;
     int w = 1280, h = 800, fold = -1, selected = 0;
     std::wstring folder, sheet;
+    std::wstring preset;   // a text file read as a preset once a game is selected
     std::vector<std::wstring> games;
 };
 
@@ -2787,11 +2919,13 @@ Shot shotFrom(int argc, wchar_t** argv) {
                 t.h = std::clamp(_wtoi(v.substr(x + 1).c_str()), 480, 2160);
             }
         } else if (a == L"--fold" && i + 1 < argc) {
-            t.fold = _wtoi(argv[++i]) & 0x3FF;
+            t.fold = _wtoi(argv[++i]) & 0x7FF;
         } else if (a == L"--select" && i + 1 < argc) {
             t.selected = _wtoi(argv[++i]);
         } else if (a == L"--sheet" && i + 1 < argc) {
             t.sheet = argv[++i];
+        } else if (a == L"--preset" && i + 1 < argc) {
+            t.preset = argv[++i];        // a text file read as a preset, as "Read a preset" reads the clipboard
         } else if (a == L"--banner") {
             t.banner = true;
         } else if (!a.empty() && a[0] != L'-') {
@@ -2950,6 +3084,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     ui.startList();
     const std::wstring startMessage = ui.message;
     if (!ui.data.games.empty()) ui.select(ui.find(ui.data.games[size_t(shot.on ? std::clamp(shot.selected, 0, int(ui.data.games.size()) - 1) : 0)]));
+    if (shot.on && !shot.preset.empty()) {
+        std::string text;
+        if (paths::readFile(shot.preset, text, 64 * 1024)) ui.readPreset(text);
+    }
     ui.message = startMessage;      // what the start had to say (this version is now in N games) is not cleared by that
     if (ui.optimiseOpen) ui.makePlan();
     bool running = true, healthDecided = false;

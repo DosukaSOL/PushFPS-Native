@@ -73,7 +73,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "UpdateTxTests", "FamilyTests", "ReportTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests", "SessionTests", "OptimizerTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "UpdateTxTests", "FamilyTests", "ReportTests", "PresetTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests", "RecordTests", "ProfileTests", "FinderTests", "SourcesTests", "SessionTests", "OptimizerTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -1828,18 +1828,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the game for the pictures did not run" }
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(0, 0)
-          # fold: a bit for each of a game's cards that is folded (1023: all of them).
+          # fold: a bit for each of a game's cards that is folded (2047: all of them).
+          Set-Content "$root\preset.txt" "PushFPS Native preset 1`n; Game: Lantern Bay.exe`nFrameGeneration=3`nFastMotion=2`nNativeHDR=1`nPaperWhite=240`nSharpen=0.35`nEnhanceTone=80`nGamePath=C:\x.exe`nMenuKey=27`n" -NoNewline
           $shots = @(
             @{ name = "app-game"; more = @() },
-            @{ name = "app-folded"; more = @("--fold", "1023") },
-            @{ name = "app-recording"; more = @("--fold", "991") },
+            @{ name = "app-folded"; more = @("--fold", "2047") },
+            @{ name = "app-recording"; more = @("--fold", "2015") },
+            @{ name = "app-share"; more = @("--fold", "1023", "--preset", "$root\preset.txt") },
             @{ name = "app-not-installed"; more = @("--select", "1") },
             @{ name = "app-blocked"; more = @("--select", "4") },
-            @{ name = "app-banner"; more = @("--banner", "--fold", "1020") },
+            @{ name = "app-banner"; more = @("--banner", "--fold", "2044") },
             @{ name = "app-safety"; more = @("--sheet", "safety") },
             @{ name = "app-about"; more = @("--sheet", "about") },
-            @{ name = "app-session"; more = @("--fold", "511") },
-            @{ name = "app-enhance"; more = @("--fold", "1019") },
+            @{ name = "app-session"; more = @("--fold", "1535") },
+            @{ name = "app-enhance"; more = @("--fold", "2043") },
             @{ name = "app-optimise"; more = @("--sheet", "optimise") },
             @{ name = "app-optimise-new"; more = @("--sheet", "optimise", "--select", "1") },
             @{ name = "app-wide"; more = @("--size", "1920x1080") },
@@ -2234,6 +2236,70 @@ jobs:
           if ((Get-NativeCheck $exe).dxgi -ne "ours") { throw "writing a report changed the game's installation" }
           $null = Invoke-NativeApp @("--remove", "`"$exe`"")
           Remove-Item "$env:LOCALAPPDATA\PushFPS Native\reports" -Recurse -Force -ErrorAction SilentlyContinue
+          exit 0
+
+      - name: A preset is names and numbers, and changes only its own settings
+        shell: pwsh
+        run: |
+          # "Share these settings": one game's settings as a few lines of text, taken for another game. What
+          # a preset has no business with (a folder, a switch, a key) must be exactly as it was afterwards.
+          . .\tests\ci\Native.ps1
+          $root = "$env:RUNNER_TEMP\preset"
+          Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+          $a = "$root\Giver\TestGame11.exe"; $b = "$root\Taker\TestGame11.exe"
+          foreach ($exe in $a, $b) {
+            New-Item -ItemType Directory -Force (Split-Path $exe) | Out-Null
+            Copy-Item "$env:TESTS\TestGame11.exe" $exe
+            Install-Native $exe
+          }
+          function App { $text = (& $script:NativeApp @args | Out-String); $script:code = $LASTEXITCODE; $global:LASTEXITCODE = 0; $text }
+          function Line([string]$exe, [string]$key) { (Get-Content (Get-NativeSettings $exe) | Where-Object { $_ -like "$key=*" } | Select-Object -First 1) }
+          # The giver's settings, set with a preset written by hand.
+          $hand = "$root\hand.txt"
+          Set-Content $hand "PushFPS Native preset 1`nFrameGeneration=3`nSharpen=0.40`nNativeHDR=1`nPaperWhite=260`n" -NoNewline
+          $said = App --import-preset $a $hand --apply
+          if ($script:code -ne 0 -or (Line $a "FrameGeneration") -ne "FrameGeneration=3" -or (Line $a "Sharpen") -ne "Sharpen=0.40") { throw "a preset written by hand was not taken: $said" }
+          # What the giver hands over.
+          $preset = App --export-preset $a
+          Write-Host $preset
+          if (-not $preset.StartsWith("PushFPS Native preset 1")) { throw "the preset does not begin with what it is" }
+          foreach ($no in "GamePath", "RecordFolder", ":\", "Enabled=", "AIPictureEnhancement=", "MenuKey", "Record", "$env:USERNAME") {
+            if ($preset.Contains($no)) { throw "the preset holds '$no'" }
+          }
+          $file = "$root\given.txt"
+          Set-Content $file $preset -NoNewline
+          # Looked at first: every change is listed, nothing is written.
+          $before = (Get-FileHash (Get-NativeSettings $b)).Hash
+          $said = App --import-preset $b $file
+          Write-Host $said
+          if ($script:code -ne 0 -or $said -notmatch "FrameGeneration: 1 -> 3" -or $said -notmatch "4 settings would change") { throw "the changes were not listed: $said" }
+          if ((Get-FileHash (Get-NativeSettings $b)).Hash -ne $before) { throw "looking at a preset changed the settings" }
+          # Taken: the four settings, and nothing else.
+          $path = Line $b "GamePath"
+          $said = App --import-preset $b $file --apply
+          if ($script:code -ne 0 -or (Line $b "FrameGeneration") -ne "FrameGeneration=3" -or (Line $b "PaperWhite") -ne "PaperWhite=260" -or (Line $b "NativeHDR") -ne "NativeHDR=1") { throw "the preset was not taken: $said" }
+          if ((Line $b "GamePath") -ne $path -or -not $path) { throw "taking a preset changed which game the settings are for" }
+          $said = App --import-preset $b $file --apply
+          if ($said -notmatch "changes nothing") { throw "taking it a second time changed something: $said" }
+          # A preset with lines it should not have: they change nothing, and are told.
+          $bad = "$root\bad.txt"
+          Set-Content $bad "PushFPS Native preset 1`nGamePath=\\elsewhere\share\x.exe`nRecordFolder=C:\Windows`nEnabled=0`nAIPictureEnhancement=1`nMenuKey=27`nFrameGeneration=99`nSharpen=0x10`n" -NoNewline
+          $said = App --import-preset $b $bad --apply
+          Write-Host $said
+          if ($script:code -ne 0 -or (Line $b "FrameGeneration") -ne "FrameGeneration=4") { throw "a number out of range was not put in range: $said" }
+          if ((Line $b "GamePath") -ne $path -or (Line $b "Enabled") -ne "Enabled=1" -or (Line $b "AIPictureEnhancement") -ne "AIPictureEnhancement=0" -or (Line $b "MenuKey") -ne "MenuKey=78" -or (Line $b "RecordFolder") -ne "RecordFolder=" -or (Line $b "Sharpen") -ne "Sharpen=0.40") {
+            throw "a line a preset has no business with changed a setting"
+          }
+          if (([regex]::Matches($said, "ignored: ")).Count -ne 6) { throw "the lines that change nothing were not all told: $said" }
+          # Text that is no preset: refused, nothing changes.
+          $before = (Get-FileHash (Get-NativeSettings $b)).Hash
+          Set-Content "$root\none.txt" "FrameGeneration=2`n" -NoNewline
+          $said = App --import-preset $b "$root\none.txt" --apply
+          if ($script:code -ne 1 -or (Get-FileHash (Get-NativeSettings $b)).Hash -ne $before) { throw "text that is no preset was taken: $said" }
+          # The game still runs with what was taken.
+          & $b --frames 30 --no-resize | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "the game did not run with the preset's settings" }
+          foreach ($exe in $a, $b) { $null = Invoke-NativeApp @("--remove", "`"$exe`"") }
           exit 0
 
       - name: The swapchain's answers, held against Windows' own

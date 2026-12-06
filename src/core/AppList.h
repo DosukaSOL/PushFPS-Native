@@ -26,7 +26,7 @@ struct Shared {
     std::vector<std::string> games;      // UTF-8 paths, in the order they were added
 };
 struct View {
-    int folded = 0x3FC;                  // one bit a card
+    int folded = 0x7FC;                  // one bit a card
     bool findGames = true;
     int goal = 1;                        // 0 lower delay, 1 balanced, 2 quality
     std::vector<std::string> hidden;     // found games the person hid
@@ -71,7 +71,7 @@ inline std::string writeShared(const Shared& a) {
 // (`into` is changed only by the lines that are there).
 inline void readView(const std::string& text, View& into) {
     detail::lines(text, [&](const std::string& line) {
-        if (line.rfind("Folded=", 0) == 0) into.folded = std::atoi(line.c_str() + 7) & 0x3FF;
+        if (line.rfind("Folded=", 0) == 0) into.folded = std::atoi(line.c_str() + 7) & 0x7FF;
         else if (line == "FindGames=0") into.findGames = false;
         else if (line == "FindGames=1") into.findGames = true;
         else if (line.rfind("Goal=", 0) == 0) into.goal = std::clamp(std::atoi(line.c_str() + 5), 0, 2);
@@ -83,7 +83,7 @@ inline void readView(const std::string& text, View& into) {
 }
 inline std::string writeView(const View& v) {
     std::string text = "; PushFPS Native app: how its window is set up, and the found games you hid.\n";
-    text += "Folded=" + std::to_string(v.folded & 0x3FF) + "\n";
+    text += "Folded=" + std::to_string(v.folded & 0x7FF) + "\n";
     text += std::string("FindGames=") + (v.findGames ? "1" : "0") + "\n";
     text += "Goal=" + std::to_string(std::clamp(v.goal, 0, 2)) + "\n";
     for (const std::string& g : v.hidden)

@@ -116,7 +116,7 @@ int main() {
         check(old.folded == 5 && !old.findGames && old.goal == 0 && old.hidden == std::vector<std::string>{"C:\\b.exe"}, "the view's lines in an older app.ini are still read");
         applist::View wild;
         applist::readView("Folded=999999\nGoal=77\n", wild);
-        check(wild.folded <= 0x3FF && wild.goal == 2, "values out of range are brought into range");
+        check(wild.folded <= 0x7FF && wild.goal == 2, "values out of range are brought into range");
         // The view file holds no game of the shared list and no notice: PushFPS's reader finds nothing in it.
         check(!theirs::read(applist::writeView(v)).accepted && theirs::read(applist::writeView(v)).games.empty(), "nothing in the view file is a line of the shared list");
     }
