@@ -1873,10 +1873,10 @@ jobs:
 
   screenshots:
     needs: build
-    # From dev: the pictures the README and the website use. From a pull request of a ui/ branch: the same
+    # From dev: the pictures the README and the website use. From a pull request of a ui/ branch (or of the app's library): the same
     # pictures on their own branch, to look at a change of the interface before it is merged.
     # (Also when a later step of the build failed: the pictures are taken before that, and are what one wants then.)
-    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'ui/'))) }}
+    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'ui/') || github.head_ref == 'feat/library'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
