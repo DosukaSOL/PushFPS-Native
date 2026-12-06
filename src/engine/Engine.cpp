@@ -466,6 +466,22 @@ void Engine::resume() {
     cv_.notify_all();
 }
 
+bool Engine::fallBackToProcessorSync(std::string& why) {
+    if (cpuSync_) return true;
+    if (!keyed_) { why = "not for this library"; return false; }
+    pause();
+    held_ = -1;
+    ctx_->ClearState();
+    ctx_->Flush();
+    dropSlots();
+    keyed_ = false;
+    cpuSync_ = true;
+    const bool ok = makeSlots(why);
+    resume();
+    PFN_LOG("Direct3D 10: the game cannot open keyed-mutex textures here: frames are handed over on the processor%s", ok ? "" : " (could not be made)");
+    return ok;
+}
+
 HRESULT Engine::resize(UINT width, UINT height, DXGI_FORMAT storage) {
     pause();
     held_ = -1;

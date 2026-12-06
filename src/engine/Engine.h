@@ -88,6 +88,9 @@ public:
     // Direct3D 10 on a card without keyed mutexes: the game side waits for its copy to finish before it
     // hands a frame over, and the engine for its reading before it gives a texture back.
     bool processorSync() const { return cpuSync_; }
+    // The game's Direct3D 10 could not open the keyed-mutex textures: plain shared ones from now on (the
+    // game's thread, before its first frame). False with why if those cannot be made either.
+    bool fallBackToProcessorSync(std::string& why);
     DXGI_FORMAT storage() const { return storage_; }
     HRESULT status() const { return status_.load(); }
     UINT presentCount() const { return presents_.load(); }

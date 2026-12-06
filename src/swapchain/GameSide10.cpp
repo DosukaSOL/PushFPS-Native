@@ -30,10 +30,21 @@ public:
 
     bool init(Engine& engine, std::string& why) override {
         if (!engine.keyedMutex() && !engine.processorSync()) { why = "the engine was not made for Direct3D 10"; return false; }
-        D3D10_QUERY_DESC qd{D3D10_QUERY_EVENT, 0};
-        if (engine.processorSync() && FAILED(device_->CreateQuery(&qd, &done_))) { why = "a Direct3D 10 event query"; return false; }
-        // Opened now, while the game can still get its own swapchain if this card cannot share them.
-        return open(engine, why);
+        // Opened now, while the game can still get its own swapchain if this card cannot share them. Keyed
+        // mutexes first; plain shared textures handed over on the processor when this card refuses those.
+        if (!open(engine, why)) {
+            if (!engine.keyedMutex()) return false;
+            PFN_LOG("game side: %s; trying shared textures without keyed mutexes", why.c_str());
+            if (!engine.fallBackToProcessorSync(why)) return false;
+            slotsGeneration_ = ~0u;
+            if (!open(engine, why)) return false;
+        }
+        if (engine.processorSync()) {
+            hooks::Internal guard;
+            D3D10_QUERY_DESC qd{D3D10_QUERY_EVENT, 0};
+            if (FAILED(device_->CreateQuery(&qd, &done_))) { why = "a Direct3D 10 event query"; return false; }
+        }
+        return true;
     }
 
     bool makeBuffers(UINT, UINT width, UINT height, DXGI_FORMAT format, DXGI_FORMAT storage, UINT usage, DXGI_SAMPLE_DESC samples,
