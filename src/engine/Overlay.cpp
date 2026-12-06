@@ -60,9 +60,15 @@ bool Overlay::init(ID3D11Device* device, ID3D11DeviceContext* ctx, HWND hwnd, st
     if (GetWindowsDirectoryW(windows, MAX_PATH)) {
         char path[MAX_PATH * 3] = {};
         WideCharToMultiByte(CP_UTF8, 0, (std::wstring(windows) + L"\\Fonts\\segoeui.ttf").c_str(), -1, path, sizeof path, nullptr, nullptr);
-        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) io.Fonts->AddFontFromFileTTF(path, 18.0f);
+        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+            io.Fonts->AddFontFromFileTTF(path, 17.0f);
+            // The titles' heavier face, when Windows has it (the second font: src/ui/Kit.h).
+            char heavy[MAX_PATH * 3] = {};
+            WideCharToMultiByte(CP_UTF8, 0, (std::wstring(windows) + L"\\Fonts\\seguisb.ttf").c_str(), -1, heavy, sizeof heavy, nullptr, nullptr);
+            if (GetFileAttributesA(heavy) != INVALID_FILE_ATTRIBUTES) io.Fonts->AddFontFromFileTTF(heavy, 17.0f);
+        }
     }
-    ui::applyStyle();
+    ui::applyStyle(1.0f, 1.0f);
     if (!ImGui_ImplDX11_Init(device, ctx)) { why = "Dear ImGui"; return false; }
     ui_ = new UiState();
     startTick_ = lastTick_ = GetTickCount64();
@@ -111,14 +117,24 @@ void Overlay::pollInput(const Settings& s) {
     const bool fg = isForeground(hwnd_);
     const bool combo = fg && down(s.menuKey) && down(VK_CONTROL) == s.menuCtrl && down(VK_SHIFT) == s.menuShift && down(VK_MENU) == s.menuAlt;
     if (combo && !keyWasDown_ && !ui_->capturingKey) {
-        menuOpen_ = !menuOpen_;
-        hooks::g_menuOpen.store(menuOpen_);
-        if (menuOpen_) ClipCursor(nullptr);
-        PFN_LOG("menu %s", menuOpen_ ? "opened" : "closed");
+        // With a sheet up alone (it came by its key), the menu key brings the menu itself.
+        if (menuOpen_ && ui_->sheetOnly) {
+            ui::closed(*ui_);
+        } else {
+            menuOpen_ = !menuOpen_;
+            hooks::g_menuOpen.store(menuOpen_);
+            if (menuOpen_) ClipCursor(nullptr);
+            else ui::closed(*ui_);
+            PFN_LOG("menu %s", menuOpen_ ? "opened" : "closed");
+        }
     }
     keyWasDown_ = combo;
     const bool esc = fg && down(VK_ESCAPE);
-    if (menuOpen_ && esc && !escWasDown_ && !ui_->capturingKey) { menuOpen_ = false; hooks::g_menuOpen.store(false); }
+    if (menuOpen_ && esc && !escWasDown_ && !ui_->capturingKey) {
+        // Esc closes what is on top: a sheet first, then the menu.
+        if (ui_->sheet != 0) ui_->closeSheet = true;
+        else { menuOpen_ = false; hooks::g_menuOpen.store(false); ui::closed(*ui_); }
+    }
     escWasDown_ = esc;
 }
 
@@ -163,7 +179,23 @@ bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) 
         const int keys[4] = {'R', 'S', 'C', 'M'};
         for (int k = 0; k < 4; ++k) {
             const bool d = mods && down(keys[k]);
-            if (d && !actionKeyDown_[k]) action_ = k;
+            if (d && !actionKeyDown_[k]) {
+                // The comparison key shows the clip's settings first (unless that was switched off, or a clip
+                // is running: then it stops it). With the menu closed the settings come up alone.
+                if (k == int(rec::Recorder::Action::ToggleCompare) && settings.compareAsk && !info.record.comparing && info.record.available) {
+                    if (ui_->sheet == 0) {
+                        ui_->sheet = 1;
+                        if (!menuOpen_) {
+                            ui_->sheetOnly = true;
+                            menuOpen_ = true;
+                            hooks::g_menuOpen.store(true);
+                            ClipCursor(nullptr);
+                        }
+                    }
+                } else {
+                    action_ = k;
+                }
+            }
             actionKeyDown_[k] = d;
         }
         if (ui_->action >= 0) {
@@ -185,7 +217,9 @@ bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) 
     io.DeltaTime = std::max(float(now - lastTick_) / 1000.0f, 1.0f / 1000.0f);
     lastTick_ = now;
     io.MouseDrawCursor = menuOpen_;
-    ImGui::GetStyle().FontScaleMain = settings.menuScale;
+    // The menu grows with the game's picture (a 4K game gets a menu twice the size of a 1080p one's), and
+    // the player's own size setting is on top of that.
+    ui::applyStyle(settings.menuScale, std::clamp(float(h_) / 1080.0f, 0.8f, 2.5f));
     float wheel = 0;
     std::vector<unsigned> chars;
     input::take(wheel, chars);
@@ -221,7 +255,11 @@ bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) 
     if (menuOpen_) {
         bool open = true;
         ui::drawMenu(info, settings, changed, *ui_, open);
-        if (!open) { menuOpen_ = false; hooks::g_menuOpen.store(false); }
+        if (!open) {
+            menuOpen_ = false;
+            hooks::g_menuOpen.store(false);
+            ui::closed(*ui_);
+        }
     }
     if (ui_->capturingKey) {
         for (int vk = 0x08; vk <= 0xFE; ++vk) {

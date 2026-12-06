@@ -45,6 +45,8 @@ struct Settings {
     int perfCorner = 0;           // 0 top left, 1 top right, 2 bottom left, 3 bottom right
     bool startupNotice = true;
     float menuScale = 1.0f;
+    int menuFolded = 0x7C;        // which of the menu's cards are folded, a bit each (0 frame generation, 1 AI picture
+                                  // enhancement, 2 HDR, 3 picture, 4 recording, 5 readout and keys, 6 about): the first two open
     int menuKey = 0x4E;           // N
     bool menuCtrl = true;
     bool menuShift = true;
@@ -69,6 +71,8 @@ struct Settings {
     int compareHeight = 0;        // split and reveal: 0 automatic (at most 1440 high), 1080, 1440, 2160
     int comparePicture = 1;       // 0 standard, 1 high, 2 near lossless
     float compareRevealEvery = 3.0f;
+    bool compareAsk = true;       // the comparison key shows the clip's settings first (the menu's button always does)
+    bool recordAsk = true;        // the menu's Record button shows the recording's settings first (the key never does)
     // AI picture enhancement: a neural model re-lights each of the game's frames. Off unless switched on;
     // needs an NVIDIA RTX card and the model an installed PushFPS has (src/enhance/EnhanceRules.h).
     bool enhance = false;
@@ -116,6 +120,7 @@ struct Settings {
         compareHeight = compareHeight <= 0 ? 0 : compareHeight >= 2160 ? 2160 : compareHeight >= 1440 ? 1440 : 1080;
         comparePicture = std::clamp(comparePicture, 0, 2);
         compareRevealEvery = std::clamp(compareRevealEvery, 1.0f, 30.0f);
+        menuFolded &= 0x7F;
         pacing = std::clamp(pacing, 0, 1);
         fgMode = std::clamp(fgMode, 0, 1);
         fgTarget = fgTarget <= 0 ? 0 : std::clamp(fgTarget, 30, 500);
@@ -234,6 +239,9 @@ inline Settings parse(const std::string& text) {
         else if (k == "CompareHeight" && toInt(v, i)) s.compareHeight = i;
         else if (k == "ComparePicture" && toInt(v, i)) s.comparePicture = i;
         else if (k == "CompareRevealEvery" && toFloat(v, f)) s.compareRevealEvery = f;
+        else if (k == "CompareAsk") s.compareAsk = toBool(v, s.compareAsk);
+        else if (k == "RecordAsk") s.recordAsk = toBool(v, s.recordAsk);
+        else if (k == "MenuFolded" && toInt(v, i)) s.menuFolded = i;
         else if (k == "AIPictureEnhancement") s.enhance = toBool(v, s.enhance);
         else if (k == "EnhanceSize" && toInt(v, i)) s.enhanceSize = i;
         else if (k == "EnhanceModel" && toInt(v, i)) s.enhanceModel = i;
@@ -325,9 +333,12 @@ inline std::string write(const Settings& in) {
                   "EnhanceHighlights=%d\n"
                   "EnhanceHue=%d\n"
                   "EnhanceMaxBrighten=%d\n"
-                  "EnhanceMaxDarken=%d\n",
+                  "EnhanceMaxDarken=%d\n"
+                  "CompareAsk=%d\n"
+                  "RecordAsk=%d\n"
+                  "MenuFolded=%d\n",
                   s.enhance, s.enhanceSize, s.enhanceModel, s.look.tone, s.look.detail, s.look.total, s.look.brighten, s.look.darken, s.look.color, s.look.shadows,
-                  s.look.midtones, s.look.highlights, s.look.hue, s.look.maxBrighten, s.look.maxDarken);
+                  s.look.midtones, s.look.highlights, s.look.hue, s.look.maxBrighten, s.look.maxDarken, s.compareAsk, s.recordAsk, s.menuFolded);
     return std::string(buf) + more + "RecordFolder=" + s.recordFolder + "\n" + (s.gamePath.empty() ? std::string() : "GamePath=" + s.gamePath + "\n");
 }
 

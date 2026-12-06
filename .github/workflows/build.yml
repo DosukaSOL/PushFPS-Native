@@ -1513,16 +1513,23 @@ jobs:
           # The menu draws the mouse pointer: keep the build machine's pointer off the game's window.
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(0, 0)
-          foreach ($tab in 0, 1, 2, 3, 4, 5, 6) {
+          # 0 to 6: the menu opened on one of its cards (the numbers its tabs once had); 7: every card folded;
+          # 8 and 9: the settings that come up before a comparison clip and before a recording. Then three
+          # of them again in a 1080p game, where the menu is larger.
+          $shots = @()
+          foreach ($tab in 0..9) { $shots += @{ tab = $tab; size = "1280x720"; name = "tab$tab" } }
+          foreach ($tab in 0, 6, 8) { $shots += @{ tab = $tab; size = "1920x1080"; name = "hd-tab$tab" } }
+          foreach ($shot in $shots) {
+            $tab = $shot.tab
             # On the software renderer the frame rates are a build machine's, not a game's: the first tab
             # is shown with frame generation off, so no rate is printed in it.
             $env:PUSHFPS_NATIVE_TEST_FG = if ($tab -eq 0) { "1" } else { "2" }
-            $dir = "$env:RUNNER_TEMP\menu-$tab"
+            $dir = "$env:RUNNER_TEMP\menu-$($shot.name)"
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_TAB = "$tab"
-            & "$env:TESTS\TestGame11.exe" --frames 32 --size 1280x720 --no-resize --pretty
-            if ($LASTEXITCODE -ne 0) { throw "menu run $tab" }
-            python scripts/raw_to_png.py $dir "screenshots" "tab$tab"
+            & "$env:TESTS\TestGame11.exe" --frames 32 --size $shot.size --no-resize --pretty
+            if ($LASTEXITCODE -ne 0) { throw "menu run $($shot.name)" }
+            python scripts/raw_to_png.py $dir "screenshots" $shot.name
           }
           Get-ChildItem screenshots
 
@@ -1691,7 +1698,10 @@ jobs:
 
   screenshots:
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    # From dev: the pictures the README and the website use. From a pull request of a ui/ branch: the same
+    # pictures on their own branch, to look at a change of the interface before it is merged.
+    # (Also when a later step of the build failed: the pictures are taken before that, and are what one wants then.)
+    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'ui/'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1705,12 +1715,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la shots
+          branch=screenshots
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then branch=screenshots-preview; fi
           git init -q out && cd out
-          git checkout -q --orphan screenshots
+          git checkout -q --orphan "$branch"
           cp ../shots/*.png .
           git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Screenshots from ${GITHUB_SHA}"
-          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
 
   private-draft:
     # A build for the owner to try before a release. A draft release has no tag until someone publishes it,
