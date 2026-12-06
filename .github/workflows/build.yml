@@ -378,11 +378,26 @@ jobs:
             @{ frames = 40; script = "C3"; layout = 1; replay = 0; checks = @(@{ p = "*side by side.mp4"; k = "sidebyside" }) },
             @{ frames = 40; script = "C3"; layout = 2; replay = 0; checks = @(@{ p = "*vertical.mp4"; k = "vertical" }) },
             @{ frames = 60; script = "C3"; layout = 3; replay = 0; checks = @(@{ p = "*reveal.mp4"; k = "reveal" }) },
-            @{ frames = 130; script = "S110"; layout = 0; replay = 1; checks = @(@{ p = "*replay.mp4"; k = "replay" }) }
+            @{ frames = 130; script = "S110"; layout = 0; replay = 1; checks = @(@{ p = "*replay.mp4"; k = "replay" }) },
+            # The encoder set by hand. Near lossless (constant quality at the highest level); then a constant
+            # bit rate with a keyframe every two seconds and the faster encoder setting. "says": what the
+            # game's log must say the encoder was asked for.
+            @{ frames = 50; script = "R3"; layout = 0; replay = 0; set = @{ RECORD_QUALITY = "3" }; says = "constant quality 95"; checks = @(@{ p = "PushFPS Native * TestGame11.mp4"; k = "record" }) },
+            @{ frames = 50; script = "R3"; layout = 0; replay = 0; set = @{ RECORD_RATE = "2"; RECORD_MBPS = "6"; RECORD_KEYFRAME = "2"; RECORD_SPEED = "1" };
+               says = "6 Mbit/s constant, a keyframe every 2 s, encoder speed 0"; checks = @(@{ p = "PushFPS Native * TestGame11.mp4"; k = "record" }) },
+            @{ frames = 50; script = "R3"; layout = 0; replay = 0; set = @{ RECORD_RATE = "3"; RECORD_LEVEL = "70" }; says = "constant quality 70"; checks = @(@{ p = "PushFPS Native * TestGame11.mp4"; k = "record" }) },
+            # A comparison clip without its two labels.
+            @{ frames = 40; script = "C3"; layout = 0; replay = 0; set = @{ COMPARE_LABELS = "0" }; checks = @(@{ p = "*comparison.mp4"; k = "split"; more = @("--no-labels") }) },
+            # A recording in parts: a new file every second, then a new file every 150 kilobytes. Each part
+            # plays by itself, and each goes on where the one before ended, with no frame missing between.
+            @{ frames = 150; script = "R3"; layout = 0; replay = 0; set = @{ PART = "1" }; parts = 3; checks = @() },
+            @{ frames = 150; script = "R3"; layout = 0; replay = 0; set = @{ PART_KB = "150" }; parts = 2; checks = @() }
           )
           $failed = 0
+          $index = 0
           foreach ($r in $runs) {
-            $dir = "$env:RUNNER_TEMP\rec-$($r.layout)-$($r.replay)-$($r.frames)"
+            $index++
+            $dir = "$env:RUNNER_TEMP\rec-$index"
             Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_FG = "2"
@@ -390,22 +405,47 @@ jobs:
             $env:PUSHFPS_NATIVE_TEST_COMPARE_LAYOUT = "$($r.layout)"
             $env:PUSHFPS_NATIVE_TEST_REPLAY = "$($r.replay)"
             $env:PUSHFPS_NATIVE_TEST_PIECE = "0.5"
-            Write-Host "=== recording: $($r.script), layout $($r.layout), replay $($r.replay)"
+            if ($r.set) { foreach ($k in $r.set.Keys) { Set-Item "Env:PUSHFPS_NATIVE_TEST_$k" $r.set[$k] } }
+            Write-Host "=== recording: $($r.script), layout $($r.layout), replay $($r.replay) $(if ($r.set) { ($r.set.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ' })"
             & "$env:TESTS\TestGame11.exe" --frames $r.frames --no-resize
             $code = $LASTEXITCODE
-            Get-Content (Get-NativeLog "$env:TESTS\TestGame11.exe") -ErrorAction SilentlyContinue | Select-String "record|replay|sound|Media"
+            if ($r.set) { foreach ($k in $r.set.Keys) { Remove-Item "Env:PUSHFPS_NATIVE_TEST_$k" } }
+            $lines = @(Get-Content (Get-NativeLog "$env:TESTS\TestGame11.exe") -ErrorAction SilentlyContinue | Select-String "record|replay|sound|Media" | ForEach-Object Line)
+            $lines | Write-Host
             if ($code -ne 0) { Write-Host "::error::the test game failed while recording"; $failed++; continue }
             Get-ChildItem $dir -Filter *.mp4 | Format-Table Name, Length
             foreach ($c in $r.checks) {
               $f = Get-ChildItem $dir -Filter $c.p | Select-Object -First 1
               if (-not $f) { Write-Host "::error::no file '$($c.p)' was saved"; $failed++; continue }
-              & "$env:TESTS\CheckRecording.exe" $f.FullName $c.k 320 184
+              $more = @(); if ($c.more) { $more = $c.more }
+              & "$env:TESTS\CheckRecording.exe" $f.FullName $c.k 320 184 @more
               if ($LASTEXITCODE -ne 0) { Write-Host "::error::$($f.Name) ($($c.k))"; $failed++ }
             }
             if (Get-ChildItem $dir -Filter "*(recording).mp4") { Write-Host "::error::a recording was left as its fragmented working file"; $failed++ }
             if ($r.script -match "M") {
               $m = Get-ChildItem $dir -Filter "*markers.txt" | Select-Object -First 1
               if (-not $m -or -not (Select-String -Path $m.FullName -Pattern "Marker 1" -Quiet)) { Write-Host "::error::the marker was not written"; $failed++ }
+            }
+            if ($r.says) {
+              if (-not ($lines | Where-Object { $_.Contains($r.says) })) { Write-Host "::error::the log does not say the encoder was asked for '$($r.says)'"; $failed++ }
+              # Windows' own encoder on this machine may refuse a setting; the file is then made with the
+              # encoder's own and the log says so. Shown here, so it is known which settings this encoder takes.
+              if ($lines | Where-Object { $_ -match "refused part of it" }) { Write-Host "::warning::this machine's encoder refused part of '$($r.says)' and used its own settings" }
+            }
+            if ($r.parts) {
+              # The first part keeps the recording's name; the others carry their number.
+              $first = Get-ChildItem $dir -Filter "PushFPS Native * TestGame11.mp4" | Select-Object -First 1
+              $partFiles = @($first) + @(2..40 | ForEach-Object { Get-ChildItem $dir -Filter "PushFPS Native * TestGame11 part $_.mp4" | Select-Object -First 1 } | Where-Object { $_ })
+              Write-Host "parts: $($partFiles.Count)"
+              if (-not $first -or $partFiles.Count -lt $r.parts) { Write-Host "::error::the recording was to be in at least $($r.parts) parts, and is in $($partFiles.Count)"; $failed++; continue }
+              & "$env:TESTS\CheckRecording.exe" $partFiles[0].FullName record 320 184
+              if ($LASTEXITCODE -ne 0) { Write-Host "::error::$($partFiles[0].Name)"; $failed++ }
+              # Every part but the last (which the game's end cut short) plays, and goes on where the one before ended.
+              for ($k = 1; $k -lt $partFiles.Count - 1; $k++) {
+                & "$env:TESTS\CheckRecording.exe" $partFiles[$k].FullName record 320 184 --after $partFiles[$k - 1].FullName
+                if ($LASTEXITCODE -ne 0) { Write-Host "::error::$($partFiles[$k].Name) after $($partFiles[$k - 1].Name)"; $failed++ }
+              }
+              if (-not ($lines | Where-Object { $_ -match "part 2 begins" })) { Write-Host "::error::the log does not say a second part began"; $failed++ }
             }
           }
           foreach ($v in @("DIR", "FG", "RECORD", "COMPARE_LAYOUT", "REPLAY", "PIECE")) { Remove-Item "Env:PUSHFPS_NATIVE_TEST_$v" -ErrorAction SilentlyContinue }
@@ -1414,9 +1454,10 @@ jobs:
             $online = "`"$apps\OnlineToo\TestGame11.exe`""; $single = "`"$apps\SinglePlayer\TestGame11.exe`""
             # Finding the games and their own programs. Steam's list (the pretend library stands in for the
             # folder the registry names on a PC with Steam):
+            $env:PUSHFPS_NATIVE_TEST_DIR = "$env:RUNNER_TEMP\steam-list-$v"
             $env:PUSHFPS_NATIVE_TEST_STEAM = $lib
             $list = (& $script:NativeApp --steam-games --json | Out-String | ConvertFrom-Json)
-            Remove-Item Env:PUSHFPS_NATIVE_TEST_STEAM
+            Remove-Item Env:PUSHFPS_NATIVE_TEST_STEAM, Env:PUSHFPS_NATIVE_TEST_DIR
             $names = @($list.games | ForEach-Object name)
             Write-Host "Steam games ($v): $($names -join ', ')"
             foreach ($want in "A VAC Game", "Single-player with online", "Single-player only", "Multiplayer only", "An Unreal Style Game") {
@@ -1578,10 +1619,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "fixture" }
           Reg "Uninstall\Steam App 730005" @{ DisplayName = "An Unreal Style Game"; InstallLocation = "$root\steam\steamapps\common\UnrealStyle" }
 
+          # The pretend records are read only in a test run. As a player's PC runs the app (no test folder
+          # named), none of them is listed, with the records planted and even with their two switches set:
+          # what the released app shows is what the PC's own stores and Windows say, and nothing else.
           $env:PUSHFPS_NATIVE_TEST_SOURCES = "$root\sources"
           $env:PUSHFPS_NATIVE_TEST_STEAM = "$root\steam"
+          $plain = @((& $script:NativeApp --games --json | Out-String | ConvertFrom-Json).games)
+          $pretend = @($plain | Where-Object { $_.folder.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) })
+          if ($pretend.Count) { $pretend | ConvertTo-Json | Write-Host; throw "outside a test run the app listed $($pretend.Count) of the build's pretend games" }
+          Write-Host "Outside a test run: $($plain.Count) games listed, none of the pretend ones."
+          $env:PUSHFPS_NATIVE_TEST_DIR = "$root\test-run"
           $found = @((& $script:NativeApp --games --json | Out-String | ConvertFrom-Json).games)
-          Remove-Item Env:PUSHFPS_NATIVE_TEST_SOURCES, Env:PUSHFPS_NATIVE_TEST_STEAM
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_SOURCES, Env:PUSHFPS_NATIVE_TEST_STEAM, Env:PUSHFPS_NATIVE_TEST_DIR
           $found | ForEach-Object { Write-Host "$($_.store) | $($_.name) | $($_.program) | $($_.engine)" }
           function Is([string]$name, [string]$store, [string]$program) {
             $g = @($found | Where-Object name -eq $name)
@@ -1818,6 +1867,20 @@ jobs:
           Copy-Item build32\Release\pushfps-native.dll "$pkg\pushfps-native-x86.dll"
           Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md, SECURITY.md $pkg
           Copy-Item packaging\READ-ME-FIRST.txt $pkg
+          # Nothing the build's tests and pictures made up is in what ships: none of the pretend games' names
+          # stands in the app or in either library (as plain text or as Windows' wide text), and the package
+          # holds the three programs and their papers, nothing else.
+          $made = "Meadow Keep", "Harbor Lights", "Old Quarry", "Two Doors", "Tin Rocket", "Arena Ten", "Arena Nine", "Lantern Bay", "Photo Edit", "An Unreal Style Game", "A VAC Game", "A Level Editor"
+          $latin = [Text.Encoding]::GetEncoding(28591)
+          foreach ($f in "PushFPS Native.exe", "pushfps-native-dxgi.dll", "pushfps-native-x86.dll") {
+            $text = $latin.GetString([IO.File]::ReadAllBytes("$PWD\$pkg\$f"))
+            foreach ($name in $made) {
+              $wide = ($name.ToCharArray() | ForEach-Object { "$_`0" }) -join ""
+              if ($text.Contains($name) -or $text.Contains($wide)) { throw "$f holds '$name', a name the build's tests made up" }
+            }
+          }
+          $extra = @(Get-ChildItem $pkg -Recurse -File | Where-Object { $_.Name -notin "PushFPS Native.exe", "pushfps-native-dxgi.dll", "pushfps-native-x86.dll", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "SECURITY.md", "READ-ME-FIRST.txt" })
+          if ($extra.Count) { throw "the package holds files that do not belong in it: $($extra.Name -join ', ')" }
           Compress-Archive -Path "$pkg\*" -DestinationPath "package\PushFPS-Native-$v-win64.zip" -Force
           # The files the app's updater takes on their own (GitHub turns spaces in asset names into dots).
           Copy-Item "$pkg\PushFPS Native.exe" package\PushFPS-Native.exe

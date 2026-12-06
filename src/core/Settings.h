@@ -59,7 +59,7 @@ struct Settings {
     int recordSize = 1080;        // 0 the game's own, else the short side: 2160, 1440, 1080, 720
     bool recordTall = false;      // 9:16 (TikTok, Shorts, Reels)
     bool recordFill = true;       // tall: fill the picture (cut at the sides) instead of fitting it whole
-    int recordQuality = 1;        // 0 best, 1 high, 2 smaller files
+    int recordQuality = 1;        // 0 best, 1 high, 2 smaller files, 3 near lossless (constant quality: large files)
     int recordFps = 60;           // frames a second in the file: 30, 60, 120, or 0 every frame shown
     bool recordHevc = false;      // HEVC (smaller files where the graphics card encodes it) instead of H.264
     bool recordGameSound = true;  // the game's own sound (Windows 10 2004 or newer)
@@ -71,6 +71,17 @@ struct Settings {
     int compareHeight = 0;        // split and reveal: 0 automatic (at most 1440 high), 1080, 1440, 2160
     int comparePicture = 1;       // 0 standard, 1 high, 2 near lossless
     float compareRevealEvery = 3.0f;
+    bool compareLabels = true;    // the two labels on a comparison clip (what each side is, and its frame rate)
+    // Recording, for people who want the encoder their way (PushFPS's advanced recording settings). With
+    // recordRate 0 none of the three after it is used: the picture quality above decides.
+    int recordRate = 0;           // 0 automatic, 1 a bit rate of your own, 2 a constant bit rate, 3 constant quality
+    int recordMbps = 40;          // for 1 and 2
+    int recordLevel = 85;         // for 3: the encoder's quality scale, 50 to 100
+    int recordKeyframe = 0;       // seconds between keyframes; 0 the encoder's own
+    int recordSpeed = 0;          // 0 the encoder's own, 1 faster, 2 balanced, 3 better
+    int recordAudioKbps = 192;    // 96, 128, 160 or 192
+    int recordSplitMinutes = 0;   // a new file every so many minutes; 0 one file
+    int recordSplitMb = 0;        // a new file every so many megabytes; 0 no limit
     bool compareAsk = true;       // the comparison key shows the clip's settings first (the menu's button always does)
     bool recordAsk = true;        // the menu's Record button shows the recording's settings first (the key never does)
     // AI picture enhancement: a neural model re-lights each of the game's frames. Off unless switched on;
@@ -112,7 +123,15 @@ struct Settings {
         for (char& c : recordFolder)
             if (static_cast<unsigned char>(c) < 32) c = '_';
         recordSize = recordSize <= 0 ? 0 : recordSize >= 2160 ? 2160 : recordSize >= 1440 ? 1440 : recordSize >= 1080 ? 1080 : 720;
-        recordQuality = std::clamp(recordQuality, 0, 2);
+        recordQuality = std::clamp(recordQuality, 0, 3);
+        recordRate = std::clamp(recordRate, 0, 3);
+        recordMbps = std::clamp(recordMbps, 2, 160);
+        recordLevel = std::clamp(recordLevel, 50, 100);
+        recordKeyframe = std::clamp(recordKeyframe, 0, 10);
+        recordSpeed = std::clamp(recordSpeed, 0, 3);
+        recordAudioKbps = recordAudioKbps <= 96 ? 96 : recordAudioKbps <= 128 ? 128 : recordAudioKbps <= 160 ? 160 : 192;
+        recordSplitMinutes = std::clamp(recordSplitMinutes, 0, 240);
+        recordSplitMb = recordSplitMb <= 0 ? 0 : std::clamp(recordSplitMb, 100, 100000);
         recordFps = recordFps <= 0 ? 0 : recordFps <= 30 ? 30 : recordFps <= 60 ? 60 : 120;
         replaySeconds = std::clamp(replaySeconds, 10, 600);
         compareLayout = std::clamp(compareLayout, 0, 3);
@@ -240,6 +259,15 @@ inline Settings parse(const std::string& text) {
         else if (k == "ComparePicture" && toInt(v, i)) s.comparePicture = i;
         else if (k == "CompareRevealEvery" && toFloat(v, f)) s.compareRevealEvery = f;
         else if (k == "CompareAsk") s.compareAsk = toBool(v, s.compareAsk);
+        else if (k == "CompareLabels") s.compareLabels = toBool(v, s.compareLabels);
+        else if (k == "RecordRate" && toInt(v, i)) s.recordRate = i;
+        else if (k == "RecordMbps" && toInt(v, i)) s.recordMbps = i;
+        else if (k == "RecordLevel" && toInt(v, i)) s.recordLevel = i;
+        else if (k == "RecordKeyframe" && toInt(v, i)) s.recordKeyframe = i;
+        else if (k == "RecordSpeed" && toInt(v, i)) s.recordSpeed = i;
+        else if (k == "RecordAudioKbps" && toInt(v, i)) s.recordAudioKbps = i;
+        else if (k == "RecordSplitMinutes" && toInt(v, i)) s.recordSplitMinutes = i;
+        else if (k == "RecordSplitMb" && toInt(v, i)) s.recordSplitMb = i;
         else if (k == "RecordAsk") s.recordAsk = toBool(v, s.recordAsk);
         else if (k == "MenuFolded" && toInt(v, i)) s.menuFolded = i;
         else if (k == "AIPictureEnhancement") s.enhance = toBool(v, s.enhance);
@@ -339,7 +367,11 @@ inline std::string write(const Settings& in) {
                   "MenuFolded=%d\n",
                   s.enhance, s.enhanceSize, s.enhanceModel, s.look.tone, s.look.detail, s.look.total, s.look.brighten, s.look.darken, s.look.color, s.look.shadows,
                   s.look.midtones, s.look.highlights, s.look.hue, s.look.maxBrighten, s.look.maxDarken, s.compareAsk, s.recordAsk, s.menuFolded);
-    return std::string(buf) + more + "RecordFolder=" + s.recordFolder + "\n" + (s.gamePath.empty() ? std::string() : "GamePath=" + s.gamePath + "\n");
+    const std::string recording = "CompareLabels=" + std::to_string(int(s.compareLabels)) + "\nRecordRate=" + std::to_string(s.recordRate) + "\nRecordMbps=" + std::to_string(s.recordMbps) +
+                                  "\nRecordLevel=" + std::to_string(s.recordLevel) + "\nRecordKeyframe=" + std::to_string(s.recordKeyframe) + "\nRecordSpeed=" + std::to_string(s.recordSpeed) +
+                                  "\nRecordAudioKbps=" + std::to_string(s.recordAudioKbps) + "\nRecordSplitMinutes=" + std::to_string(s.recordSplitMinutes) + "\nRecordSplitMb=" +
+                                  std::to_string(s.recordSplitMb) + "\n";
+    return std::string(buf) + more + recording + "RecordFolder=" + s.recordFolder + "\n" + (s.gamePath.empty() ? std::string() : "GamePath=" + s.gamePath + "\n");
 }
 
 // Whether a text is a settings file as write() makes one (it always names these two keys), and not one

@@ -5,6 +5,7 @@
 // comparison clip is, the fine-tuning of AI picture enhancement. On src/ui/Kit.h. Header-only.
 #pragma once
 #include "../core/Settings.h"
+#include "../record/RecordPlan.h"
 #include "Kit.h"
 
 #include <cmath>
@@ -16,7 +17,7 @@ using namespace kit;
 inline const char* sizeName(int recordSize) {
     return recordSize <= 0 ? "The game's size" : recordSize >= 2160 ? "4K" : recordSize >= 1440 ? "1440p" : recordSize >= 1080 ? "1080p" : "720p";
 }
-inline const char* const kQualityNames[] = {"Best", "High", "Smaller files"};
+inline const char* const kQualityNames[] = {"Best", "High", "Smaller files", "Near lossless"};
 inline const char* const kLayoutNames[] = {"Split", "Side by side", "Top and bottom", "Swipe"};
 inline const char* const kPictureNames[] = {"Standard", "High", "Near lossless"};
 
@@ -129,6 +130,14 @@ inline bool fineTuned(const Settings& s) {
            a.midtones != plain.midtones || a.highlights != plain.highlights || a.hue != plain.hue || a.maxBrighten != plain.maxBrighten || a.maxDarken != plain.maxDarken;
 }
 
+// A recording's picture quality in a few words: the one chosen, or what the encoder was set to by hand.
+inline std::string qualityText(const Settings& s) {
+    if (s.recordRate == 1) return std::to_string(s.recordMbps) + " Mbit/s";
+    if (s.recordRate == 2) return std::to_string(s.recordMbps) + " Mbit/s, constant";
+    if (s.recordRate == 3) return "Quality level " + std::to_string(s.recordLevel);
+    return kQualityNames[std::clamp(s.recordQuality, 0, 3)];
+}
+
 // The rows that say what a recording is: shared by the card and by the sheet that comes up before one starts.
 inline void recordingRows(Settings& s, bool& changed) {
     {
@@ -152,7 +161,24 @@ inline void recordingRows(Settings& s, bool& changed) {
             changed = true;
         }
     }
-    if (segRow("Picture quality", &s.recordQuality, kQualityNames, 3)) changed = true;
+    {
+        // In the order of the files' size, smallest first.
+        const char* names[] = {"Smaller files", "High", "Best", "Near lossless"};
+        const int values[] = {2, 1, 0, 3};
+        int at = 1;
+        for (int k = 0; k < 4; ++k)
+            if (s.recordQuality == values[k]) at = k;
+        const bool own = s.recordRate != 0;
+        if (own) ImGui::BeginDisabled();
+        if (segRow("Picture quality", &at, names, 4,
+                   "High is the standard. Best and near lossless let the encoder spend what each frame needs, so files grow with how much moves; near lossless is for "
+                   "recordings that will be cut and encoded again.",
+                   own ? "Set by hand under Encoder" : nullptr)) {
+            s.recordQuality = values[at];
+            changed = true;
+        }
+        if (own) ImGui::EndDisabled();
+    }
     {
         const char* rates[] = {"30", "60", "120", "Every frame"};
         const int values[] = {30, 60, 120, 0};
@@ -164,6 +190,73 @@ inline void recordingRows(Settings& s, bool& changed) {
     if (toggleRow("HEVC", &s.recordHevc, "Smaller files, where the graphics card encodes it. H.264 plays everywhere.")) changed = true;
     if (toggleRow("The game's sound", &s.recordGameSound, "Only what this game plays, never other programs. Needs Windows 10 version 2004 or newer.")) changed = true;
     if (toggleRow("Microphone, as a second sound track", &s.recordMic)) changed = true;
+}
+
+// A recording in parts, and the encoder set by hand: for people who want it their way. `open`: whether the
+// rows are shown (the caller keeps it).
+inline void recordingAdvancedRows(Settings& s, bool& changed, bool& open) {
+    {
+        const bool away = s.recordRate != 0 || s.recordKeyframe != 0 || s.recordSpeed != 0 || s.recordAudioKbps != 192 || s.recordSplitMinutes != 0 || s.recordSplitMb != 0;
+        const Row r = beginRow(open ? "Files and encoder  \xe2\x80\x93" : "Files and encoder  +");
+        ImGui::SetCursorScreenPos(r.min);
+        if (ImGui::InvisibleButton("##recadv", ImVec2(r.right - r.min.x, r.h))) open = !open;
+        rowNote(r, 0, away ? "Changed from the standard" : "A new file every so often, bit rate, keyframes, encoder speed, sound", away ? kText : kMuted);
+        endRow(r);
+    }
+    if (!open) return;
+    {
+        int minutes = s.recordSplitMinutes;
+        if (sliderRow("A new file every", &minutes, 0, 120, minutes <= 0 ? "One file" : "%d min",
+                      "A long recording in parts: the next file begins with the frame the one before ended on, so nothing is missing between them.")) {
+            s.recordSplitMinutes = minutes;
+            changed = true;
+        }
+        int gigabytes = (s.recordSplitMb + 500) / 1000;
+        if (sliderRow("Or when a file reaches", &gigabytes, 0, 50, gigabytes <= 0 ? "No limit" : "%d GB", "For drives and sites that take files only up to a size. Whichever comes first.")) {
+            s.recordSplitMb = gigabytes * 1000;
+            changed = true;
+        }
+    }
+    {
+        const char* rates[] = {"Automatic", "Bit rate", "Constant bit rate", "Constant quality"};
+        if (segRow("Encoder", &s.recordRate, rates, 4,
+                   "Automatic: the picture quality above decides. Bit rate: megabits a second of your own; it may rise for a moment where much moves. Constant bit rate: "
+                   "held, as streaming sites ask. Constant quality: the encoder spends what each frame needs to reach a level."))
+            changed = true;
+        if (s.recordRate == 1 || s.recordRate == 2) {
+            if (sliderRow("Bit rate", &s.recordMbps, 2, 160, "%d Mbit/s")) changed = true;
+        } else if (s.recordRate == 3) {
+            if (sliderRow("Quality level", &s.recordLevel, 50, 100, "%d", "The encoder's own scale. 85 is this page's \"Best\", 95 its \"Near lossless\".")) changed = true;
+        }
+    }
+    {
+        int seconds = s.recordKeyframe;
+        if (sliderRow("A keyframe every", &seconds, 0, 10, seconds <= 0 ? "The encoder's own" : "%d s",
+                      "Whole pictures in the stream. Closer together, a video editor moves through the file more easily and the file is a little larger.")) {
+            s.recordKeyframe = seconds;
+            changed = true;
+        }
+        const char* speeds[] = {"The encoder's own", "Faster", "Balanced", "Better"};
+        if (segRow("Encoder speed", &s.recordSpeed, speeds, 4, "Faster costs the game less; better makes a finer picture at the same bit rate. Not every encoder takes it: one that does not uses its own.")) changed = true;
+        const char* kbps[] = {"96", "128", "160", "192"};
+        const int values[] = {96, 128, 160, 192};
+        int at = 3;
+        for (int k = 0; k < 4; ++k)
+            if (s.recordAudioKbps == values[k]) at = k;
+        if (segRow("Sound, kbit/s", &at, kbps, 4)) {
+            s.recordAudioKbps = values[at];
+            changed = true;
+        }
+    }
+    noteRow(kMuted, "Recordings are MP4 files (H.264 or HEVC with AAC sound), made by Windows' own encoders: the graphics card's where it has one.");
+}
+
+// What a recording set like this comes to, megabytes a minute: by its bit rate where that is set; where the
+// encoder decides (constant quality), what it is expected to come to at most.
+inline int megabytesAMinute(const Settings& s, int w, int h, int fps) {
+    const rec::Encoding e = rec::recordEncoding(w, h, fps > 0 ? fps : 60, s.recordHevc, s.recordQuality, s.recordRate, s.recordMbps, s.recordLevel, s.recordKeyframe, s.recordSpeed,
+                                                s.recordAudioKbps);
+    return e.mbps * 60 / 8;
 }
 
 // One of the four layouts as a small picture: the game's own frames in grey, PushFPS Native's in green.
@@ -255,6 +348,7 @@ inline void compareRows(Settings& s, bool& changed) {
         if (!sized) ImGui::EndDisabled();
     }
     if (segRow("Picture quality", &s.comparePicture, kPictureNames, 3, "Near lossless makes large files; it is for clips that will be cut and encoded again.")) changed = true;
+    if (toggleRow("Labels on both sides", &s.compareLabels, "What each side is and its frame rate: \"Original\" and \"PushFPS Native\". Off: the two pictures alone.")) changed = true;
     if (s.compareLayout == 3) {
         const char* every[] = {"2 s", "3 s", "5 s", "8 s"};
         const float values[] = {2, 3, 5, 8};

@@ -64,8 +64,71 @@ inline int autoMbps(int w, int h, int fps, bool hevc, int scalePercent = 100) {
     if (scale == 100) return int(standard);
     return int(std::clamp<long>(std::lround(double(standard) * scale / 100.0), hevc ? 4 : 5, kMaxMbps));
 }
-// Settings::recordQuality: 0 best (a third more), 1 high (standard), 2 smaller files (half).
-inline int qualityPercent(int quality) { return quality == 0 ? 133 : quality == 2 ? 50 : 100; }
+// Settings::recordQuality: 0 best (a third more), 1 high (standard), 2 smaller files (half), 3 near lossless.
+inline int qualityPercent(int quality) { return quality == 0 || quality == 3 ? 133 : quality == 2 ? 50 : 100; }
+
+// ---- What the encoder is asked for
+// The encoder's own quality scale runs to 100; these two levels are PushFPS's "high" and "near lossless".
+constexpr int kLevelHigh = 85, kLevelNearLossless = 95;
+struct Encoding {
+    int mbps = 30;            // the bit rate; with a quality level, what the file is expected to come to at most
+    int quality = 0;          // 0: by the bit rate; 1..100: constant quality at this level (the encoder spends what each frame needs)
+    bool constant = false;    // a constant bit rate (streaming sites ask for one); else the rate may rise to twice it for a moment
+    int keyframeSeconds = 0;  // 0: the encoder's own choice
+    int speed = -1;           // -1: the encoder's own; else its quality-against-speed scale, 0 fastest to 100 best
+    int audioKbps = 192;
+    bool operator==(const Encoding&) const = default;
+};
+// A recording's, from the settings: `quality` 0 best, 1 high, 2 smaller files, 3 near lossless; `rate` 0
+// automatic (the quality decides), 1 a bit rate of the person's own, 2 the same held constant, 3 constant
+// quality at `level`. Everything is brought into what an encoder takes.
+inline Encoding recordEncoding(int w, int h, int fps, bool hevc, int quality, int rate, int ownMbps, int level, int keyframeSeconds, int speed, int audioKbps) {
+    Encoding e;
+    e.mbps = autoMbps(w, h, fps, hevc, qualityPercent(quality));
+    if (rate == 1 || rate == 2) {
+        e.mbps = std::clamp(ownMbps, 2, kMaxMbps);
+        e.constant = rate == 2;
+    } else if (rate == 3) {
+        e.quality = std::clamp(level, 50, 100);
+    } else if (quality == 0) {
+        e.quality = kLevelHigh;
+    } else if (quality == 3) {
+        e.quality = kLevelNearLossless;
+    }
+    e.keyframeSeconds = std::clamp(keyframeSeconds, 0, 10);
+    e.speed = speed == 1 ? 0 : speed == 2 ? 50 : speed == 3 ? 100 : -1;
+    e.audioKbps = audioKbps <= 96 ? 96 : audioKbps <= 128 ? 128 : audioKbps <= 160 ? 160 : 192;
+    return e;
+}
+
+// ---- A recording in parts: a new file every so many minutes, or megabytes
+// Whether the part being written ends here: it has run for the time asked (seconds; 0 not by time), or
+// holds the bytes asked (0 no limit; within a second's worth: the size is looked at as frames come).
+// Never a part shorter than `least` seconds, whatever the numbers say.
+constexpr double kPartLeast = 2.0;
+inline uint64_t megabytes(int mb) { return mb > 0 ? uint64_t(mb) * 1000000ull : 0; }
+inline bool partEnds(double partSeconds, uint64_t partBytes, double splitSeconds, uint64_t splitBytes, double least = kPartLeast) {
+    if (partSeconds < least) return false;
+    if (splitSeconds > 0 && partSeconds >= splitSeconds) return true;
+    return splitBytes > 0 && partBytes >= splitBytes;
+}
+// Whether the next part's encoder is opened now, `lead` seconds before the part is expected to end: by
+// its time, or by its size at the rate the file has grown so far. (Opening an encoder takes a moment, and
+// the next part must be ready when this one ends.)
+inline bool partSoon(double partSeconds, uint64_t partBytes, double splitSeconds, uint64_t splitBytes, double lead, double least = kPartLeast) {
+    if (partSeconds + lead < least) return false;
+    if (splitSeconds > 0 && partSeconds + lead >= splitSeconds) return true;
+    if (splitBytes == 0 || partSeconds <= 0) return false;
+    const double rate = double(partBytes) / partSeconds;
+    return double(partBytes) + rate * lead >= double(splitBytes);
+}
+// The file names of a recording's parts: the first keeps the recording's name, the others carry their number.
+inline std::string partName(const std::string& first, int part) {
+    if (part <= 1) return first;
+    const size_t dot = first.rfind('.');
+    const std::string stem = dot == std::string::npos ? first : first.substr(0, dot), ending = dot == std::string::npos ? std::string() : first.substr(dot);
+    return stem + " part " + std::to_string(part) + ending;
+}
 
 // ---- Comparison clips
 enum Layout { kSplit = 0, kSideBySide = 1, kVertical = 2, kReveal = 3 };
@@ -145,7 +208,7 @@ inline CompareGeometry compareGeometry(int gameW, int gameH, int layout, int cli
 
 // A comparison clip at a chosen picture quality: 0 standard (the bit rate), 1 high and 2 near lossless
 // (constant quality: the encoder spends what each frame needs).
-inline int compareQualityLevel(int picture) { return picture == 2 ? 14 : picture == 1 ? 18 : 0; }
+inline int compareQualityLevel(int picture) { return picture == 2 ? kLevelNearLossless : picture == 1 ? kLevelHigh : 0; }
 
 // Where the reveal's line is drawn for a picture `width` wide and a line `lineWidth` wide: at 0 and 1
 // the whole line is off the picture (it slides in over the left edge and out over the right one).

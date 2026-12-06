@@ -44,12 +44,20 @@ void addOnce(std::vector<std::wstring>& list, const std::wstring& p) {
     list.push_back(p);
 }
 
+// Whether this run is one of the build's tests: PUSHFPS_NATIVE_TEST_DIR is set, as for everything else the
+// tests switch. Pretend store records are read only then; on a player's PC the list holds what that PC's
+// own stores and Windows say, and nothing else.
+bool testRun() {
+    wchar_t dir[8] = {};
+    return GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_DIR", dir, 8) != 0 || GetLastError() == ERROR_INSUFFICIENT_BUFFER;
+}
+
 // Steam's folders: the ones the registry names and, in a test, a pretend library (it only adds to what is
 // listed: nothing is loaded or changed because of it).
 std::vector<std::wstring> steamRoots() {
     std::vector<std::wstring> roots = steam::installFolders();
     wchar_t test[1024] = {};
-    const DWORD n = GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_STEAM", test, 1024);
+    const DWORD n = testRun() ? GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_STEAM", test, 1024) : 0;
     if (n > 0 && n < 1024) addOnce(roots, test);
     return roots;
 }
@@ -230,7 +238,7 @@ struct Place {
 // It only adds to what is listed: nothing is loaded, started or changed because of it.
 std::wstring testSources() {
     wchar_t dir[1024] = {};
-    const DWORD n = GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_SOURCES", dir, 1024);
+    const DWORD n = testRun() ? GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_SOURCES", dir, 1024) : 0;
     return n > 0 && n < 1024 ? std::wstring(dir) : std::wstring();
 }
 const wchar_t* kTestKey = L"Software\\PushFPS Native Test Sources";

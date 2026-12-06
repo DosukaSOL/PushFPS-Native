@@ -260,6 +260,69 @@ int main() {
         check(replayPieces({10, 10, 10, 4}, 30) == 4 && replayPieces({10, 10, 10, 10}, 30) == 3 && replayPieces({5}, 60) == 1 && replayKeep(60, 10) == 7,
               "instant replay: the newest pieces that hold the length asked for");
         check(autoMbps(1920, 1080, 60, false) == 37 && autoMbps(3840, 2160, 120, false) == 160 && autoMbps(1280, 720, 30, false) == 10, "recording bit rate rule");
+        // What the encoder is asked for. Automatic: the picture quality decides.
+        {
+            const Encoding high = recordEncoding(1920, 1080, 60, false, 1, 0, 40, 85, 0, 0, 192);
+            check(high.mbps == 37 && high.quality == 0 && !high.constant && high.keyframeSeconds == 0 && high.speed == -1 && high.audioKbps == 192, "high: the standard bit rate, the encoder's own choices");
+            const Encoding best = recordEncoding(1920, 1080, 60, false, 0, 0, 40, 85, 0, 0, 192);
+            check(best.quality == kLevelHigh && best.mbps == 49, "best: constant quality, a third more allowed");
+            const Encoding lossless = recordEncoding(1920, 1080, 60, false, 3, 0, 40, 85, 0, 0, 192);
+            check(lossless.quality == kLevelNearLossless && lossless.quality > best.quality, "near lossless: constant quality at its highest level");
+            const Encoding smaller = recordEncoding(1920, 1080, 60, false, 2, 0, 40, 85, 0, 0, 192);
+            check(smaller.mbps == 19 && smaller.quality == 0, "smaller files: half the bit rate");
+            // The person's own.
+            const Encoding own = recordEncoding(1920, 1080, 60, false, 1, 1, 25, 85, 2, 3, 128);
+            check(own.mbps == 25 && own.quality == 0 && !own.constant && own.keyframeSeconds == 2 && own.speed == 100 && own.audioKbps == 128, "a bit rate of one's own, keyframes every two seconds, the better encoder setting, 128 kbit sound");
+            const Encoding constant = recordEncoding(1920, 1080, 60, false, 0, 2, 12, 85, 0, 1, 96);
+            check(constant.mbps == 12 && constant.constant && constant.quality == 0 && constant.speed == 0 && constant.audioKbps == 96, "a constant bit rate: the picture quality above is not used");
+            const Encoding level = recordEncoding(1920, 1080, 60, false, 2, 3, 12, 70, 0, 2, 160);
+            check(level.quality == 70 && !level.constant && level.speed == 50 && level.audioKbps == 160, "constant quality at a level of one's own");
+            const Encoding wild = recordEncoding(1920, 1080, 60, false, 1, 1, 100000, 500, 99, 9, 1);
+            check(wild.mbps == kMaxMbps && wild.keyframeSeconds == 10 && wild.speed == -1 && wild.audioKbps == 96, "values out of range are brought into what an encoder takes");
+            const Encoding low = recordEncoding(1920, 1080, 60, false, 1, 3, -5, 1, -3, -1, 1000);
+            check(low.quality == 50 && low.keyframeSeconds == 0 && low.audioKbps == 192, "and from below");
+            check(compareQualityLevel(0) == 0 && compareQualityLevel(1) == kLevelHigh && compareQualityLevel(2) == kLevelNearLossless, "a comparison clip's picture quality on the same scale");
+        }
+        // A recording in parts.
+        check(!partEnds(600, 5000000000ull, 0, 0), "one file unless asked otherwise");
+        check(!partEnds(599.9, 0, 600, 0) && partEnds(600.0, 0, 600, 0), "a new file every ten minutes");
+        check(megabytes(2000) == 2000000000ull && megabytes(0) == 0 && megabytes(-5) == 0 && megabytes(100000) == 100000000000ull, "megabytes as bytes");
+        check(!partEnds(30, 1999000000ull, 0, megabytes(2000)) && partEnds(30, 2000000000ull, 0, megabytes(2000)), "a new file every 2000 megabytes");
+        check(partEnds(61, 100, 60, megabytes(4000)) && partEnds(10, 4000000000ull, 3600, megabytes(4000)), "whichever comes first");
+        check(!partEnds(1.5, 9000000000ull, 0, megabytes(100)) && !partEnds(0, 0, 1, 0) && partEnds(1.5, 0, 1, 0, 0.5), "never a part shorter than two seconds (the tests ask for less)");
+        // The next part's encoder is opened a moment ahead.
+        check(!partSoon(596.9, 0, 600, 0, 3) && partSoon(597.0, 0, 600, 0, 3) && !partSoon(600, 0, 0, 0, 3), "three seconds before a part's time is up");
+        check(!partSoon(100, 1900000000ull, 0, megabytes(2000), 3) && partSoon(100, 1950000000ull, 0, megabytes(2000), 3), "or before its size is reached, at the rate the file has grown");
+        check(!partSoon(0, 0, 0, megabytes(2000), 3) && !partSoon(0.1, 5000000000ull, 1, megabytes(100), 0.5), "never for a part that has only just begun");
+        check(partName("PushFPS Native 2026-12-06 09-05-03 Game.mp4", 1) == "PushFPS Native 2026-12-06 09-05-03 Game.mp4" &&
+                  partName("PushFPS Native 2026-12-06 09-05-03 Game.mp4", 2) == "PushFPS Native 2026-12-06 09-05-03 Game part 2.mp4" && partName("clip", 12) == "clip part 12",
+              "the parts' file names: the first keeps the recording's, the others carry their number");
+    }
+    {
+        // The recording settings for people who want the encoder their way: kept, and brought into range.
+        Settings s;
+        s.recordQuality = 3;
+        s.recordRate = 2;
+        s.recordMbps = 60;
+        s.recordLevel = 70;
+        s.recordKeyframe = 2;
+        s.recordSpeed = 3;
+        s.recordAudioKbps = 128;
+        s.recordSplitMinutes = 15;
+        s.recordSplitMb = 4000;
+        s.compareLabels = false;
+        const Settings b = settings_file::parse(settings_file::write(s));
+        check(b.recordQuality == 3 && b.recordRate == 2 && b.recordMbps == 60 && b.recordLevel == 70 && b.recordKeyframe == 2 && b.recordSpeed == 3 && b.recordAudioKbps == 128 &&
+                  b.recordSplitMinutes == 15 && b.recordSplitMb == 4000 && !b.compareLabels,
+              "the advanced recording settings come back as written");
+        const Settings wild = settings_file::parse("Enabled=1\nFrameGeneration=1\nRecordQuality=9\nRecordRate=7\nRecordMbps=99999\nRecordLevel=3\nRecordKeyframe=50\nRecordSpeed=-2\nRecordAudioKbps=150\n"
+                                                   "RecordSplitMinutes=100000\nRecordSplitMb=5\n");
+        check(wild.recordQuality == 3 && wild.recordRate == 3 && wild.recordMbps == 160 && wild.recordLevel == 50 && wild.recordKeyframe == 10 && wild.recordSpeed == 0 &&
+                  wild.recordAudioKbps == 160 && wild.recordSplitMinutes == 240 && wild.recordSplitMb == 100,
+              "and are brought into range when a file says otherwise");
+        const Settings old = settings_file::parse("Enabled=1\nFrameGeneration=2\nRecordQuality=0\n");
+        check(old.recordRate == 0 && old.recordSplitMinutes == 0 && old.recordSplitMb == 0 && old.compareLabels && old.recordAudioKbps == 192 && old.recordKeyframe == 0,
+              "a settings file from before they existed records exactly as it did");
     }
     {
         // SHA-256: the standard's own examples (FIPS 180-4 / NIST's test vectors), and data fed in pieces.

@@ -27,7 +27,9 @@ constexpr GUID kQuality = {0xfcbf57a3, 0x7ea5, 0x4b0c, {0x96, 0x44, 0x69, 0xb4, 
 constexpr GUID kMeanBitRate = {0xf7222374, 0x2144, 0x4815, {0xb5, 0x50, 0xa3, 0x7f, 0x8e, 0x12, 0xee, 0x52}};
 constexpr GUID kMaxBitRate = {0x9651eae4, 0x39b9, 0x4ebf, {0x85, 0xef, 0xd7, 0xf4, 0x44, 0xec, 0x74, 0x65}};
 constexpr GUID kBFrames = {0x8d390aac, 0xdc5c, 0x4200, {0xb5, 0x7f, 0x81, 0x4d, 0x04, 0xba, 0xba, 0xb2}};   // CODECAPI_AVEncMPVDefaultBPictureCount
-constexpr UINT32 kPeakConstrainedVbr = 1, kQualityMode = 3;
+constexpr GUID kGopSize = {0x95f31b26, 0x95a4, 0x41aa, {0x93, 0x03, 0x24, 0x6a, 0x7f, 0xc6, 0xee, 0xf1}};   // CODECAPI_AVEncMPVGOPSize (frames)
+constexpr GUID kQualityVsSpeed = {0x98332df8, 0x03cd, 0x476b, {0x89, 0xfa, 0x3f, 0x9e, 0x44, 0x2d, 0xec, 0x9f}};   // CODECAPI_AVEncCommonQualityVsSpeed (0 fastest, 100 best)
+constexpr UINT32 kConstantBitRate = 0, kPeakConstrainedVbr = 1, kQualityMode = 3;
 // mfidl.h's MFTranscodeContainerType_FMPEG4 (Windows 8 and newer; not in every SDK's headers).
 constexpr GUID kFragmentedMp4 = {0x9ba876f1, 0x419f, 0x4b77, {0xa1, 0xe0, 0x35, 0x95, 0x9d, 0x9d, 0x40, 0x04}};
 
@@ -87,7 +89,7 @@ ComPtr<IMFMediaType> videoType(const GUID& subtype, int w, int h, int fps) {
     return t;
 }
 
-ComPtr<IMFMediaType> soundType(const GUID& subtype) {
+ComPtr<IMFMediaType> soundType(const GUID& subtype, int kbps = 192) {
     ComPtr<IMFMediaType> t;
     if (FAILED(mf().createMediaType(&t))) return nullptr;
     t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
@@ -96,7 +98,8 @@ ComPtr<IMFMediaType> soundType(const GUID& subtype) {
     t->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
     t->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
     if (subtype == MFAudioFormat_AAC) {
-        t->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000);    // 192 kbit/s
+        // Windows' AAC encoder takes four rates: 96, 128, 160 and 192 kbit/s.
+        t->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kbps <= 96 ? 12000u : kbps <= 128 ? 16000u : kbps <= 160 ? 20000u : 24000u);
         t->SetUINT32(MF_MT_AAC_PAYLOAD_TYPE, 0);
     } else {
         t->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
@@ -173,26 +176,44 @@ bool Encoder::openWith(const std::wstring& path, const Video& v, int soundTracks
         DWORD stream = 0;
         if (FAILED(w->AddStream(out.Get(), &stream))) continue;
         ComPtr<IMFAttributes> params;
-        m.createAttributes(&params, 4);
+        m.createAttributes(&params, 8);
         if (v.qualityLevel > 0) {
             params->SetUINT32(kRateControlMode, kQualityMode);
-            params->SetUINT32(kQuality, v.qualityLevel <= 14 ? 95u : 85u);
+            params->SetUINT32(kQuality, UINT32(std::clamp(v.qualityLevel, 1, 100)));
+        } else if (v.constant) {
+            params->SetUINT32(kRateControlMode, kConstantBitRate);
+            params->SetUINT32(kMeanBitRate, UINT32(v.mbps) * 1000000u);
         } else {
             params->SetUINT32(kRateControlMode, kPeakConstrainedVbr);
             params->SetUINT32(kMeanBitRate, UINT32(v.mbps) * 1000000u);
             params->SetUINT32(kMaxBitRate, UINT32(std::min(v.mbps * 2, 400)) * 1000000u);
         }
+        if (v.keyframeSeconds > 0) params->SetUINT32(kGopSize, UINT32(std::clamp(v.keyframeSeconds, 1, 10) * fps));
+        if (v.speed >= 0) params->SetUINT32(kQualityVsSpeed, UINT32(std::clamp(v.speed, 0, 100)));
         // No B-frames: frames stay in the order they are shown, which joining files (the replay) needs.
         params->SetUINT32(kBFrames, 0);
+        bool tuned = true;
         hr = w->SetInputMediaType(stream, in.Get(), params.Get());
+        if (FAILED(hr) && (v.keyframeSeconds > 0 || v.speed >= 0)) {
+            // The same without the two finer settings, which not every encoder knows.
+            ComPtr<IMFAttributes> plain;
+            m.createAttributes(&plain, 6);
+            UINT32 value = 0;
+            for (const GUID* key : {&kRateControlMode, &kQuality, &kMeanBitRate, &kMaxBitRate, &kBFrames})
+                if (SUCCEEDED(params->GetUINT32(*key, &value))) plain->SetUINT32(*key, value);
+            hr = w->SetInputMediaType(stream, in.Get(), plain.Get());
+            tuned = false;
+        }
         if (FAILED(hr)) {
             ComPtr<IMFAttributes> order;
             m.createAttributes(&order, 1);
             order->SetUINT32(kBFrames, 0);
             hr = w->SetInputMediaType(stream, in.Get(), order.Get());
+            tuned = false;
         }
         if (FAILED(hr)) hr = w->SetInputMediaType(stream, in.Get(), nullptr);     // an encoder that takes none of those settings
         if (SUCCEEDED(hr)) {
+            tuned_ = tuned;
             videoStream_ = stream;
             frameDuration_ = 10000000 / fps;
             videoOk = true;
@@ -206,7 +227,7 @@ bool Encoder::openWith(const std::wstring& path, const Video& v, int soundTracks
     if (!videoOk || !w) { why = std::string(hevc ? "HEVC" : "H.264") + (hardware ? " (graphics card)" : " (Windows)") + " encoder refused the format"; return false; }
 
     for (int k = 0; k < std::clamp(soundTracks, 0, 2); ++k) {
-        ComPtr<IMFMediaType> out = soundType(MFAudioFormat_AAC), in = soundType(MFAudioFormat_PCM);
+        ComPtr<IMFMediaType> out = soundType(MFAudioFormat_AAC, v.audioKbps), in = soundType(MFAudioFormat_PCM);
         DWORD stream = 0;
         if (!out || !in || FAILED(w->AddStream(out.Get(), &stream)) || FAILED(w->SetInputMediaType(stream, in.Get(), nullptr))) {
             why = "the AAC sound encoder refused the format";
@@ -224,8 +245,16 @@ bool Encoder::openWith(const std::wstring& path, const Video& v, int soundTracks
     lastVideo_ = -1;
     frames_ = 0;
     const size_t slash = path.find_last_of(L"\\/");
-    PFN_LOG("recording: %ls, %dx%d %s%s, %d sound tracks", path.c_str() + (slash == std::wstring::npos ? 0 : slash + 1), v.width, v.height, hevc ? "HEVC" : "H.264", hardware ? " (graphics card if Windows has one)" : " (Windows' encoder)",
-            soundTracks_);
+    // What it was asked for, in words; and whether the encoder took it.
+    char asked[160];
+    if (v.qualityLevel > 0) std::snprintf(asked, sizeof asked, "constant quality %d", std::clamp(v.qualityLevel, 1, 100));
+    else std::snprintf(asked, sizeof asked, "%d Mbit/s%s", v.mbps, v.constant ? " constant" : "");
+    std::string more = asked;
+    if (v.keyframeSeconds > 0) more += ", a keyframe every " + std::to_string(v.keyframeSeconds) + " s";
+    if (v.speed >= 0) more += ", encoder speed " + std::to_string(v.speed);
+    if (!tuned_) more += " (asked for; the encoder refused part of it and uses its own)";
+    PFN_LOG("recording: %ls, %dx%d %s%s, %s, %d sound tracks", path.c_str() + (slash == std::wstring::npos ? 0 : slash + 1), v.width, v.height, hevc ? "HEVC" : "H.264",
+            hardware ? " (graphics card if Windows has one)" : " (Windows' encoder)", more.c_str(), soundTracks_);
     return true;
 }
 

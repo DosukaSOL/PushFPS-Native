@@ -25,7 +25,11 @@ public:
         int width = 1920, height = 1080;
         int fps = 60;                 // nominal; frames carry their own times
         int mbps = 30;
-        int qualityLevel = 0;         // 0: the bit rate; else constant quality (18 high, 14 near lossless)
+        int qualityLevel = 0;         // 0: the bit rate; else constant quality at this level of the encoder's scale (to 100)
+        bool constant = false;        // a constant bit rate instead of one that may rise for a moment
+        int keyframeSeconds = 0;      // 0: the encoder's own choice
+        int speed = -1;               // -1: the encoder's own; 0 fastest to 100 best
+        int audioKbps = 192;          // 96, 128, 160 or 192
         bool hevc = false;
         bool fragmented = false;      // fragmented MP4: playable up to the last few seconds even if the game ends abruptly
     };
@@ -42,6 +46,9 @@ public:
     bool close();
     bool isOpen() const { return writer_ != nullptr; }
     bool hevc() const { return hevc_; }
+    // Whether the encoder took the settings it was asked for (rate control, quality, keyframes, speed). False:
+    // it refused them and encodes with its own; the file is good, and the caller says so.
+    bool tuned() const { return tuned_; }
     int64_t lastVideoTime() const { return lastVideo_; }
     unsigned framesWritten() const { return frames_; }
 
@@ -61,6 +68,7 @@ private:
     int soundTracks_ = 0;
     int width_ = 0, height_ = 0;
     bool hevc_ = false;
+    bool tuned_ = true;
     int64_t lastVideo_ = -1;
     unsigned frames_ = 0;
     int64_t frameDuration_ = 166667;

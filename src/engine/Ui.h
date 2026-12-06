@@ -16,6 +16,7 @@ struct UiState {
     int current = 0;                  // the card at the top of the page
     int lastMultiplier = 2;           // what the frame generation switch goes back to
     bool fineTune = false;            // AI picture enhancement's fine-tuning rows are shown
+    bool recordAdvanced = false;      // the recording's files-and-encoder rows are shown
     int sheet = 0;                    // the settings shown before something starts: 0 none, 1 a comparison clip, 2 a recording
     bool sheetShown = false;
     bool sheetOnly = false;           // the sheet came up by its key with the menu closed: the menu is not drawn behind it

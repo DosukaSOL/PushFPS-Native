@@ -1123,6 +1123,7 @@ struct Ui {
     bool optimiseOpen = false;
     optimize::Plan plan;
     bool fineTune = false;        // the fine-tuning rows of AI picture enhancement are shown
+    bool recordAdvanced = false;  // the recording's files-and-encoder rows are shown
     // What "Optimise" last changed, to put back: the settings as they were, for that one game.
     std::wstring undoFor;
     Settings undoSettings;
@@ -1523,8 +1524,8 @@ void drawSettings(Ui& ui) {
 
     // ---- Recording and comparison clips
     {
-        if (s.replay) std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s  \xc2\xb7  instant replay keeps %d s", rows::sizeName(s.recordSize), rows::kQualityNames[s.recordQuality], s.replaySeconds);
-        else std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s", rows::sizeName(s.recordSize), rows::kQualityNames[s.recordQuality]);
+        if (s.replay) std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s  \xc2\xb7  instant replay keeps %d s", rows::sizeName(s.recordSize), rows::qualityText(s).c_str(), s.replaySeconds);
+        else std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s", rows::sizeName(s.recordSize), rows::qualityText(s).c_str());
         if (ui.card(cRecording, "Recording and comparison clips", summary)) {
             {
                 const std::wstring folder = recordingsFolder(s);
@@ -1550,6 +1551,7 @@ void drawSettings(Ui& ui) {
                 endRow(r);
             }
             rows::recordingRows(s, changed);
+            rows::recordingAdvancedRows(s, changed, ui.recordAdvanced);
             changed |= toggleRow("Instant replay", &s.replay,
                                  "The game is recorded all the time into pieces on your drive (in PushFPS Native's own folder); saving joins the newest into "
                                  "one video. Turning it off deletes the pieces.");

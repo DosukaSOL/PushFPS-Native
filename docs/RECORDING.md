@@ -24,6 +24,61 @@ real folder.
 
 A new recording starts under a name that neither a file nor another recording's working files have.
 
+## When a file begins
+
+An encoder is opened on a thread of its own, and a file begins with the first frame that comes after its
+encoder is ready. Opening one takes tenths of a second (seconds, the first time on a PC). Until this was
+so, the thread that writes the files opened the encoder between two frames, and the frames that came
+meanwhile had nowhere to go: every recording had a hole just after its first frames, and the instant
+replay lost frames wherever two of its pieces met.
+
+- A recording, and a comparison clip, begin a moment after they were asked for. Their clocks (the time
+  shown, a clip's set length, a marker's time) count from the first frame in the file. A marker set
+  before that frame is written at 0:00.
+- The instant replay opens its next piece's encoder a moment before the piece being written is long
+  enough; the one ends and the other begins with the same frame. Saving the replay waits for the next
+  piece's encoder in the same way (a second at most), so nothing is missing in the replay after a save.
+- A recording or a clip that is stopped before its first frame saves nothing, and says so.
+- When the first file cannot be started, the recording is not shown as running and the note says why.
+  When the replay cannot start a file it tries again after a minute.
+
+## A recording in parts
+
+"A new file every" so many minutes, "or when a file reaches" so many gigabytes, whichever comes first
+(Recording, under *Files and encoder*). The next part's encoder is opened a few seconds ahead; the part
+being written ends with one frame and the next begins with that same frame, and sound is cut at the same
+moment, so nothing is missing or twice between two parts. The first part keeps the recording's name; the
+others are `... part 2.mp4`, `... part 3.mp4`. Each part is finished and reported like a recording of its
+own (the table below), and has its own markers file with times counted from its own start.
+
+- No part is shorter than two seconds.
+- A file's size is asked of the file once a second, so a part passes its size by up to a second's worth.
+- When the next part cannot be started (no free name, the encoder refuses), the recording goes on in the
+  file it has, and a note says so.
+
+## What the encoder is asked for
+
+| Picture quality | The encoder gets |
+|---|---|
+| Smaller files | Half the standard bit rate |
+| High | The standard bit rate (about 0.3 bits a pixel; it may rise to twice that for a moment) |
+| Best | Constant quality, level 85 of the encoder's scale |
+| Near lossless | Constant quality, level 95 |
+
+Under *Files and encoder* the encoder can be set by hand instead: a bit rate of your own (2 to 160
+Mbit/s), the same held constant, or constant quality at a level from 50 to 100; the seconds between
+keyframes; the encoder's speed (faster, balanced, better); and the sound's bit rate (96, 128, 160 or
+192 kbit/s). The game's log says what each file's encoder was asked for.
+
+Not every encoder takes every setting. One that refuses the keyframe spacing or the speed is opened
+again without those two; one that refuses the rate control too records with its own settings. Either
+way the file is made, the log says "the encoder refused part of it", and a note says so once.
+
+Comparison clips have the same three picture qualities they always had (standard, high, near lossless),
+their own sizes and lengths, and a switch for the two labels.
+
+Not there: MKV files, a vertical copy made beside a wide recording, and HDR video (videos are SDR).
+
 ## When a recording stops
 
 1. The encoder closes the fragmented file.
@@ -68,6 +123,15 @@ asked for again.
   encoder reported as failed; another program's file planted under the recording's name; a comparison
   clip; a replay with its first piece cut to 64 bytes; a replay whose join fails; a replay whose name is
   taken. Each file that is kept is decoded and compared with the test scene.
+- The same step records near lossless, at a constant bit rate with keyframes two seconds apart and the
+  faster encoder setting, and at a quality level of its own, and reads in the game's log what the encoder
+  was asked for (and whether this machine's encoder took it); makes a comparison clip without labels and
+  checks that the corner a label stands in is the scene; and records in parts, by time and by size: each
+  part but the last is decoded, and the scene's moment in its first frame must follow the moment in the
+  last frame of the part before with nothing between.
+- `tests/unit/CoreTests.cpp`: what the encoder is asked for from every combination of the settings, when a
+  part ends and when the next one's encoder is opened, the parts' names.
 
 Not tested: a disk that is really full or really fails, a virus scanner holding a file, a network folder,
-and recordings longer than a few seconds.
+recordings longer than a few seconds, and any graphics card's own encoder (the build machine has Windows'
+software encoder only: which of the settings above a card's encoder takes is not known from it).

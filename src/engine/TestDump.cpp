@@ -45,6 +45,16 @@ bool TestDump::environmentSettings(Settings& s) {
     s.replaySeconds = 10;
     s.compareLayout = int(envFloat(L"PUSHFPS_NATIVE_TEST_COMPARE_LAYOUT", 0));
     s.compareSeconds = 0;
+    s.compareLabels = envFloat(L"PUSHFPS_NATIVE_TEST_COMPARE_LABELS", 1) != 0;
+    s.comparePicture = int(envFloat(L"PUSHFPS_NATIVE_TEST_COMPARE_PICTURE", float(s.comparePicture)));
+    // The encoder set by hand: quality, rate control, megabits, level, seconds between keyframes, speed, megabytes a part.
+    s.recordQuality = int(envFloat(L"PUSHFPS_NATIVE_TEST_RECORD_QUALITY", float(s.recordQuality)));
+    s.recordRate = int(envFloat(L"PUSHFPS_NATIVE_TEST_RECORD_RATE", 0));
+    s.recordMbps = int(envFloat(L"PUSHFPS_NATIVE_TEST_RECORD_MBPS", float(s.recordMbps)));
+    s.recordLevel = int(envFloat(L"PUSHFPS_NATIVE_TEST_RECORD_LEVEL", float(s.recordLevel)));
+    s.recordKeyframe = int(envFloat(L"PUSHFPS_NATIVE_TEST_RECORD_KEYFRAME", 0));
+    s.recordSpeed = int(envFloat(L"PUSHFPS_NATIVE_TEST_RECORD_SPEED", 0));
+    s.clamp();
     // AI picture enhancement, with the build's stand-ins for NVIDIA's two files (PUSHFPS_NATIVE_TEST_ENHANCE is
     // their folder). The controls as twelve whole numbers, in the order of the settings file.
     s.enhance = !env(L"PUSHFPS_NATIVE_TEST_ENHANCE").empty();
@@ -78,6 +88,8 @@ std::unique_ptr<TestDump> TestDump::fromEnvironment(ID3D11Device* device) {
     environmentSettings(s);
     t->settings_ = s;
     t->piece_ = envFloat(L"PUSHFPS_NATIVE_TEST_PIECE", 0.5f);
+    t->part_ = envFloat(L"PUSHFPS_NATIVE_TEST_PART", 0);
+    t->partBytes_ = uint64_t(std::max(0.0f, envFloat(L"PUSHFPS_NATIVE_TEST_PART_KB", 0))) * 1000ull;
     const std::wstring script = env(L"PUSHFPS_NATIVE_TEST_RECORD");
     for (size_t i = 0; i < script.size();) {
         const wchar_t c = script[i];

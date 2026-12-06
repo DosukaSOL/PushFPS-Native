@@ -129,7 +129,7 @@ bool Engine::start(const Init& init, std::string& why) {
     enhancer_ = enhance::Enhancer::create(device_.Get(), ctx_.Get(), init.luid, test_ ? test_->folder() : std::wstring());
     recorder_ = rec::Recorder::create(device_.Get(), ctx_.Get());
     if (!recorder_) PFN_LOG("recording unavailable: its shader could not be made");
-    else if (test_) recorder_->setTest(test_->folder(), test_->pieceSeconds());
+    else if (test_) recorder_->setTest(test_->folder(), test_->pieceSeconds(), test_->partSeconds(), test_->partBytes());
     overlay_ = std::make_unique<Overlay>();
     if (!overlay_->init(device_.Get(), ctx_.Get(), hwnd_, why) || !overlay_->resize(width_, height_)) {
         PFN_LOG("menu unavailable: %s", why.c_str());

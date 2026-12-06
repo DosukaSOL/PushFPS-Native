@@ -65,7 +65,7 @@ public:
     void frameShown(int64_t time, bool real);
     Status status() const;
     // Test mode: files go to this folder, and the replay's pieces are this long.
-    void setTest(const std::wstring& folder, double pieceSeconds);
+    void setTest(const std::wstring& folder, double pieceSeconds, double partSeconds = 0, uint64_t partBytes = 0);
 
     struct Target;     // one output layout and its copies (Recorder.cpp)
     class Writer;
@@ -110,6 +110,8 @@ private:
     std::wstring testFolder_;
     std::string testFaults_;         // test mode: what is to go wrong while files are finished
     double pieceSeconds_ = 10.0;
+    double partSeconds_ = 0;      // test mode: a recording in parts of so many seconds,
+    uint64_t partBytes_ = 0;      // or of so many bytes
 };
 
 }  // namespace pfn::rec

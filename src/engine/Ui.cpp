@@ -383,9 +383,9 @@ void cardRecording(Page& page, const OverlayInfo& info) {
         std::snprintf(summary, sizeof summary, "Comparison clip  %s", clock(r.compareSeconds).c_str());
         summaryColour = kRed;
     } else if (s.replay) {
-        std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s  \xc2\xb7  instant replay keeps %d s", sizeName(s.recordSize), kQualityNames[s.recordQuality], s.replaySeconds);
+        std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s  \xc2\xb7  instant replay keeps %d s", sizeName(s.recordSize), qualityText(s).c_str(), s.replaySeconds);
     } else {
-        std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s", sizeName(s.recordSize), kQualityNames[s.recordQuality]);
+        std::snprintf(summary, sizeof summary, "%s  \xc2\xb7  %s", sizeName(s.recordSize), qualityText(s).c_str());
     }
     if (page.begin(kRecording, summary, nullptr, nullptr, true, summaryColour)) {
         if (!r.available) {
@@ -427,6 +427,7 @@ void cardRecording(Page& page, const OverlayInfo& info) {
                 });
             }
             recordingRows(s, changed);
+            recordingAdvancedRows(s, changed, state.recordAdvanced);
             if (toggleRow("Instant replay", &s.replay,
                           "The game is recorded all the time into pieces on your drive (in PushFPS Native's own folder); saving joins the newest "
                           "into one video. Turning it off deletes the pieces.",
@@ -530,7 +531,6 @@ void cardAbout(Page& page, const OverlayInfo& info) {
 // ---- The sheets: a clip's or a recording's settings, shown before it starts --------------------------
 
 // Megabytes a minute of a video at this size and rate (the recorder's own estimate of its bitrate).
-int megabytesAMinute(int w, int h, int fps, bool hevc, int percent) { return rec::autoMbps(w, h, fps > 0 ? fps : 60, hevc, percent) * 60 / 8; }
 
 void sheetTitle(const char* title, const char* about) {
     {
@@ -590,10 +590,11 @@ int sheetCompare(const OverlayInfo& info, Settings& s, bool& changed) {
     return sheetFoot(summary, "Start the clip");
 }
 
-int sheetRecord(const OverlayInfo& info, Settings& s, bool& changed) {
+int sheetRecord(const OverlayInfo& info, Settings& s, bool& changed, UiState& state) {
     sheetTitle("Recording", "The game as you see it, without this menu");
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0.0f));
     recordingRows(s, changed);
+    recordingAdvancedRows(s, changed, state.recordAdvanced);
     if (toggleRow("Show these settings before a recording starts", &s.recordAsk, "With this off, the Record button starts at once. The key always does.")) changed = true;
     ImGui::PopStyleVar();
     const rec::Size size = rec::outputSize(int(info.width), int(info.height), s.recordSize, s.recordTall);
@@ -602,7 +603,7 @@ int sheetRecord(const OverlayInfo& info, Settings& s, bool& changed) {
     const std::string mods = modifiers(s);
     std::snprintf(summary, sizeof summary, "%d \xc3\x97 %d  \xc2\xb7  %s  \xc2\xb7  %s  \xc2\xb7  about %d MB a minute.%s%s%s", size.w, size.h,
                   s.recordFps > 0 ? (std::to_string(s.recordFps) + " frames a second").c_str() : "every frame shown", s.recordHevc ? "HEVC" : "H.264",
-                  megabytesAMinute(size.w, size.h, fps, s.recordHevc, rec::qualityPercent(s.recordQuality)), mods.empty() ? "" : "  The key is ", mods.c_str(),
+                  megabytesAMinute(s, size.w, size.h, fps), mods.empty() ? "" : "  The key is ", mods.c_str(),
                   mods.empty() ? "" : "R.");
     return sheetFoot(summary, "Start recording");
 }
@@ -899,11 +900,14 @@ void drawMenu(const OverlayInfo& info, Settings& s, bool& changed, UiState& stat
             state.sheetShown = true;
         }
         ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(std::min(px(820), display.x - px(32)), 0.0f));
+        // As high as what it holds, and never higher than the picture (then it scrolls).
+        const float sheetW = std::min(px(820), display.x - px(32));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(sheetW, 0.0f), ImVec2(sheetW, display.y - px(32)));
+        ImGui::SetNextWindowSize(ImVec2(sheetW, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(24), px(20)));
         int result = -1;
         if (ImGui::BeginPopupModal("##sheet", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
-            result = state.sheet == 1 ? sheetCompare(info, s, changed) : sheetRecord(info, s, changed);
+            result = state.sheet == 1 ? sheetCompare(info, s, changed) : sheetRecord(info, s, changed, state);
             if (state.closeSheet) result = -1;
             if (result != 0) ImGui::CloseCurrentPopup();
             ImGui::EndPopup();

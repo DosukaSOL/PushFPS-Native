@@ -187,10 +187,17 @@ Windows 10 version 2004 or newer) and, if you want, the microphone as a second t
 as you see it, made frames, sharpening and colour included, never the menu.
 
 - **Comparison clips** put the game's own frames, at the game's own frame rate, beside PushFPS Native's,
-  labelled with both frame rates: split down the middle, side by side, two halves of a 9:16 video for
-  TikTok, Shorts and Reels, or a line that sweeps across and back.
+  labelled with both frame rates (or without labels): split down the middle, side by side, two halves of
+  a 9:16 video for TikTok, Shorts and Reels, or a line that sweeps across and back. The settings come up
+  before a clip starts: layout, length, size and picture quality up to near lossless.
 - **Instant replay** records all the time into short pieces on your drive (in PushFPS Native's own
   folder) and joins the newest into one video when you save. Turning it off deletes the pieces.
+- **Picture quality** from smaller files to near lossless, or the encoder set by hand: a bit rate of your
+  own, a constant bit rate, constant quality at a level you choose, the seconds between keyframes, the
+  encoder's speed, the sound's bit rate. An encoder that does not take a setting uses its own, and the
+  game says so.
+- **A long recording in parts**: a new file every so many minutes, or when a file reaches a size. One part
+  ends and the next begins with the same frame, so nothing is missing between them.
 - A recording is written so that it stays playable even if the game crashes, and is made a standard MP4
   when it stops. "Saved" is only said of a file that is there and opens; when a step fails, what was
   recorded is kept and the game tells you its name and why ([how a file is finished](docs/RECORDING.md)).

@@ -6,6 +6,8 @@
 // and for comparison clips that the original side is the game's own frames at the game's own rate
 // beside PushFPS Native's.
 //   CheckRecording <file.mp4> <record|split|sidebyside|vertical|reveal|replay> <game width> <game height> [--bgra]
+//                  [--after <the part before.mp4>]   a recording in parts: this part goes on where that one ended
+//                  [--no-labels]                     a comparison clip made without its two labels
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -125,7 +127,14 @@ int main(int argc, char** argv) {
     testgame::Args a;
     a.width = std::atoi(argv[3]);
     a.height = std::atoi(argv[4]);
-    a.bgra = argc > 5 && std::string(argv[5]) == "--bgra";
+    std::string after;
+    bool noLabels = false;
+    for (int k = 5; k < argc; ++k) {
+        const std::string arg = argv[k];
+        if (arg == "--bgra") a.bgra = true;
+        else if (arg == "--no-labels") noLabels = true;
+        else if (arg == "--after" && k + 1 < argc) after = argv[++k];
+    }
     if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) { std::printf("FAIL Media Foundation\n"); return 1; }
     Decoded d;
     const std::wstring wpath(file.begin(), file.end());
@@ -165,6 +174,23 @@ int main(int argc, char** argv) {
             if (best(crop(f, 0, 0, W, H, a.width, a.height), truth, which) > 18.0) ++scene;
         }
         check(scene * 10 >= int(d.frames.size()) * 9, "every frame is the test scene at some moment (" + std::to_string(scene) + " of " + std::to_string(d.frames.size()) + ")");
+        if (!after.empty() && !d.frames.empty()) {
+            // A recording in parts: the part before ends where this one begins. The scene's moment (in
+            // quarters of a game frame) of that part's last frame and of this part's first: one shown
+            // frame apart, with nothing missing between them. An encoder opened between the two parts, as
+            // it once was, left a hole of several frames here.
+            Decoded b;
+            check(decode(std::wstring(after.begin(), after.end()), b) && !b.frames.empty(), "the part before opens");
+            if (!b.frames.empty()) {
+                int last = 0, first = 0, lastBut = 0;
+                best(crop(b.frames.back(), 0, 0, float(b.w), float(b.h), a.width, a.height), truth, last);
+                best(crop(d.frames.front(), 0, 0, W, H, a.width, a.height), truth, first);
+                if (b.frames.size() > 1) best(crop(b.frames[b.frames.size() - 2], 0, 0, float(b.w), float(b.h), a.width, a.height), truth, lastBut);
+                std::printf("  the part before ends at scene moment %.2f (the frame before it %.2f); this part begins at %.2f\n", last / 4.0, lastBut / 4.0, first / 4.0);
+                check(first >= last, "this part begins where the part before ended, not before it");
+                check(first - last <= 6, "and right after it: nothing is missing between the two parts (" + std::to_string(first - last) + " quarter frames)");
+            }
+        }
     } else if (kind == "split" || kind == "reveal") {
         // The left and right thirds, away from the labels at the top and the line in the middle.
         int leftScene = 0, rightScene = 0, leftRepeats = 0, rightRepeats = 0;
@@ -175,6 +201,10 @@ int main(int argc, char** argv) {
             truthL.push_back(crop(t, 0, gh * 0.3f, gw * 0.3f, gh * 0.7f, cw, ch));
             truthR.push_back(crop(t, gw * 0.7f, gh * 0.3f, gw * 0.3f, gh * 0.7f, cw, ch));
         }
+        // The top left corner, where the first label stands (a dark badge) unless the clip was made
+        // without labels: then it is the scene there too.
+        const int tw = int(gw * 0.3f), th = int(gh * 0.25f);
+        double cornerWorst = 99, cornerSum = 0, leftSum = 0;
         for (const Image& f : d.frames) {
             const Image L = crop(f, 0, H * 0.3f, W * 0.3f, H * 0.7f, cw, ch);
             const Image R = crop(f, W * 0.7f, H * 0.3f, W * 0.3f, H * 0.7f, cw, ch);
@@ -182,6 +212,12 @@ int main(int argc, char** argv) {
             const double pl = best(L, truthL, wl), pr = best(R, truthR, wr);
             leftScene += pl > 18.0;
             rightScene += pr > 18.0;
+            leftSum += pl;
+            if (wl >= 0) {
+                const double corner = pfn::fg::psnr(crop(f, 0, 0, W * 0.3f, H * 0.25f, tw, th), crop(truth[size_t(wl)], 0, 0, gw * 0.3f, gh * 0.25f, tw, th));
+                cornerWorst = std::min(cornerWorst, corner);
+                cornerSum += corner;
+            }
             const double ml = mean(L), mr = mean(R);
             if (lastLeft >= 0 && std::fabs(ml - lastLeft) < 0.0015) ++leftRepeats;
             if (lastRight >= 0 && std::fabs(mr - lastRight) < 0.0015) ++rightRepeats;
@@ -190,6 +226,12 @@ int main(int argc, char** argv) {
         }
         const int n = int(d.frames.size());
         std::printf("  left side repeats %d, right %d\n", leftRepeats, rightRepeats);
+        const double cornerMean = n ? cornerSum / n : 0.0, leftMean = n ? leftSum / n : 0.0;
+        std::printf("  the top left corner against the scene: %.1f dB on average, %.1f at worst; the picture below it: %.1f dB\n", cornerMean, cornerWorst, leftMean);
+        // A label is a dark badge over a good part of that corner: with one, the corner is far from the
+        // scene; without, it is the scene as the rest of the picture is.
+        if (noLabels && kind == "split")
+            check(n > 0 && cornerMean > leftMean - 5.0, "without labels the top left corner is the scene as well (" + std::to_string(int(cornerMean)) + " dB, the picture " + std::to_string(int(leftMean)) + ")");
         check(leftScene * 10 >= n * 8 && rightScene * 10 >= n * 8,
               "both sides show the test scene (" + std::to_string(leftScene) + " and " + std::to_string(rightScene) + " of " + std::to_string(n) + ")");
         if (kind == "split")

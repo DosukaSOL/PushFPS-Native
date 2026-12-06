@@ -158,6 +158,12 @@ public:
         std::string lastSaved, note;
         unsigned notes = 0;                 // counts every note, so the same words twice are two notes
         double replaySeconds = 0;
+        // When the recording and the comparison clip got their first frame (0: not yet): a file begins
+        // once its encoder is open, a moment after it was asked for, and its clock counts from there.
+        std::atomic<int64_t> recordBegan{0}, compareBegan{0};
+        // The recording's (the clip's) first file could not be started: the recorder stops showing it as
+        // running, the note says why.
+        std::atomic<bool> recordFailed{false}, compareFailed{false};
     };
 
     Writer(ComPtr<ID3D11DeviceContext> ctx, const Faults& faults) : ctx_(std::move(ctx)), faults_(faults) {
@@ -235,6 +241,7 @@ public:
         int kind = kRecord;
         std::shared_ptr<Target> target;
         std::unique_ptr<Encoder> enc;
+        int id = 0;
         int64_t start = 0, end = INT64_MAX;
         int gameTrack = -1, micTrack = -1;
         std::wstring file, final;        // what the encoder writes; the finished file (records and clips)
@@ -242,49 +249,194 @@ public:
         int markerCount = 0;
     };
 
-    void startOutput(int kind, std::shared_ptr<Target> target, int64_t start, bool game, bool mic, const std::wstring& final) {
-        auto o = std::make_unique<Output>();
-        o->kind = kind;
-        o->target = std::move(target);
-        o->start = start;
-        o->final = final;
-        o->file = kind == kPiece ? final : writingName(final);
-        int tracks = 0;
-        if (game && sound(game_, SoundCapture::Source::Game, start)) o->gameTrack = tracks++;
-        if (mic && sound(mic_, SoundCapture::Source::Microphone, start)) o->micTrack = tracks++;
-        Encoder::Video v = o->target->video;
-        v.fragmented = true;
-        o->enc = std::make_unique<Encoder>();
+    // An encoder is opened on a thread of its own, and an output begins with the first frame after its
+    // encoder is ready. Opening one takes tenths of a second (seconds, the first time on a PC). The writer
+    // thread used to do it between two frames, and the frames that came meanwhile had nowhere to go: every
+    // recording began with a hole, and the instant replay lost frames wherever two of its pieces met.
+    struct Opening {
+        int kind = kRecord;
+        std::shared_ptr<Target> target;
+        std::wstring file, final;
+        int gameTrack = -1, micTrack = -1;
+        std::vector<int64_t> markers;      // asked for before the first frame
+        std::unique_ptr<Encoder> enc;      // the thread's until `done`
+        std::thread thread;
+        std::atomic<bool> done{false};
+        bool ok = false;                   // written by the thread before `done`
         std::string why;
-        if (!o->enc->open(o->file, v, tracks, why)) {
-            note("the file could not be started: " + why);
-            stopSoundIfUnused();
-            return;
+    };
+
+    void open(int kind, std::shared_ptr<Target> target, int64_t at, bool game, bool mic, const std::wstring& final) {
+        auto p = std::make_shared<Opening>();
+        p->kind = kind;
+        p->target = std::move(target);
+        p->final = final;
+        p->file = kind == kPiece ? final : writingName(final);
+        int tracks = 0;
+        if (game && sound(game_, SoundCapture::Source::Game, at)) p->gameTrack = tracks++;
+        if (mic && sound(mic_, SoundCapture::Source::Microphone, at)) p->micTrack = tracks++;
+        Encoder::Video v = p->target->video;
+        v.fragmented = true;
+        p->enc = std::make_unique<Encoder>();
+        Opening* o = p.get();
+        auto work = [o, v, tracks] {
+            const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            o->ok = o->enc->open(o->file, v, tracks, o->why);
+            if (SUCCEEDED(com)) CoUninitialize();
+            o->done = true;
+        };
+        try {
+            p->thread = std::thread(work);
+        } catch (...) {
+            work();                        // no thread to be had: opened here, as it always was
         }
-        if (kind == kRecord) o->markers = withoutMp4(final) + L" markers.txt";
-        outputs_.push_back(std::move(o));
+        opening_.push_back(std::move(p));
+    }
+    bool isOpening(int kind) const {
+        for (auto& p : opening_)
+            if (p->kind == kind) return true;
+        return false;
+    }
+    // An encoder that will not be used (its recording was stopped before its first frame, the replay was
+    // switched off): its thread is waited for and its empty file taken away, on the file thread.
+    void discardOpening(int kind) {
+        for (size_t k = 0; k < opening_.size();) {
+            if (opening_[k]->kind != kind) { ++k; continue; }
+            std::shared_ptr<Opening> p = std::move(opening_[k]);
+            opening_.erase(opening_.begin() + ptrdiff_t(k));
+            postFile([p] {
+                if (p->thread.joinable()) p->thread.join();
+                if (p->ok && p->enc) p->enc->close();
+                p->enc.reset();
+                DeleteFileW(p->file.c_str());     // this recording's own working file, with nothing in it
+            });
+        }
+    }
+    Output* writing(int kind, const std::shared_ptr<Target>& t) {
+        for (auto& o : outputs_)
+            if (o->kind == kind && o->target == t && o->end == INT64_MAX && o->enc) return o.get();
+        return nullptr;
+    }
+    // Whether the output being written ends with this frame, so that the next file takes over.
+    bool due(const Output& cur, int64_t time) const {
+        if (cur.kind == kPiece) return time - cur.start >= int64_t(replay_.piece * double(kSecond)) || (replay_.saveWanted && cur.id == replay_.saveAfter);
+        if (cur.kind == kRecord) return parts_.on() && partEnds(double(time - cur.start) / double(kSecond), parts_.bytes, parts_.seconds, parts_.limit, parts_.least);
+        return false;
+    }
+    // Every encoder that is ready takes over at this frame of its target: at once where nothing of its
+    // kind is being written (a recording's first file, the replay's first piece), and otherwise when the
+    // file being written is due to end, so the one ends and the other begins with the same frame.
+    void takeReady(const std::shared_ptr<Target>& t, int64_t time) {
+        for (size_t k = 0; k < opening_.size();) {
+            Opening& p = *opening_[k];
+            if (p.target != t || !p.done.load()) { ++k; continue; }
+            if (p.thread.joinable()) p.thread.join();
+            Output* cur = writing(p.kind, t);
+            if (!p.ok) {
+                if (p.kind == kPiece) {
+                    pieceRetryAt_ = time + 60 * kSecond;
+                    note("the instant replay could not start a file (" + p.why + "); it tries again in a minute");
+                } else if (cur) {
+                    parts_.seconds = 0;
+                    parts_.limit = 0;
+                    note("the recording's next part could not be started (" + p.why + "): it goes on in the same file");
+                } else {
+                    note(std::string(p.kind == kCompare ? "the comparison clip" : "the recording") + " could not be started: " + p.why);
+                    (p.kind == kCompare ? shared_->compareFailed : shared_->recordFailed) = true;
+                }
+                opening_.erase(opening_.begin() + ptrdiff_t(k));
+                stopSoundIfUnused();
+                continue;
+            }
+            if (cur && !due(*cur, time)) { ++k; continue; }      // ready before its moment
+            if (cur) cur->end = time;
+            auto o = std::make_unique<Output>();
+            o->id = ++outputIds_;
+            o->kind = p.kind;
+            o->target = p.target;
+            o->start = time;
+            o->file = p.file;
+            o->final = p.final;
+            o->gameTrack = p.gameTrack;
+            o->micTrack = p.micTrack;
+            o->enc = std::move(p.enc);
+            if (p.kind == kRecord) {
+                o->markers = withoutMp4(p.final) + L" markers.txt";
+                for (int64_t at : p.markers) writeMarker(*o, std::max(at, time));
+                if (cur) {
+                    ++parts_.number;
+                    parts_.bytes = 0;
+                    parts_.sizeLooked = time;
+                    PFN_LOG("recording: part %d begins", parts_.number);
+                } else {
+                    shared_->recordBegan = time;
+                }
+            } else if (p.kind == kCompare) {
+                shared_->compareBegan = time;
+            }
+            // An encoder that refused the settings it was asked for records with its own: said once, not hidden.
+            if (p.kind != kPiece && !o->enc->tuned() && !toldUntuned_) {
+                toldUntuned_ = true;
+                note("this PC's encoder did not take the encoder settings chosen (rate control, keyframes or speed) and records with its own; the file is as good as it makes it");
+            }
+            outputs_.push_back(std::move(o));
+            opening_.erase(opening_.begin() + ptrdiff_t(k));
+        }
     }
     void stopOutput(int kind, int64_t at) {
+        bool any = false;
         for (auto& o : outputs_)
-            if (o->kind == kind && o->end == INT64_MAX) o->end = std::max(at, o->enc ? o->start + o->enc->lastVideoTime() + 1 : at);
+            if (o->kind == kind && o->end == INT64_MAX) {
+                o->end = std::max(at, o->enc ? o->start + o->enc->lastVideoTime() + 1 : at);
+                any = true;
+            }
+        if (!any && isOpening(kind)) note(kind == kCompare ? "the comparison clip was stopped before its first frame: nothing was saved" : "the recording was stopped before its first frame: nothing was saved");
+        discardOpening(kind);
+        if (kind == kRecord) parts_ = Parts{};
+    }
+    // A recording in parts: a new file every so many seconds or megabytes (RecordPlan.h partEnds). Set
+    // before the recording's first file is asked for.
+    void recordInParts(double seconds, uint64_t bytes, double least, bool game, bool mic, const std::wstring& first) {
+        parts_ = Parts{};
+        parts_.seconds = seconds;
+        parts_.limit = bytes;
+        parts_.least = least;
+        parts_.lookEvery = int64_t(std::min(1.0, least * 0.5) * double(kSecond));
+        parts_.game = game;
+        parts_.mic = mic;
+        parts_.first = first;
+    }
+    void writeMarker(Output& o, int64_t at) {
+        if (o.markers.empty()) return;
+        const std::string line = markerTime(double(at - o.start) / double(kSecond)) + "  Marker " + std::to_string(++o.markerCount) + "\r\n";
+        HANDLE h = CreateFileW(o.markers.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD n = 0;
+            WriteFile(h, line.data(), DWORD(line.size()), &n, nullptr);
+            CloseHandle(h);
+        }
     }
     void marker(int64_t at) {
+        bool written = false;
         for (auto& o : outputs_) {
-            if (o->kind != kRecord || o->end != INT64_MAX || o->markers.empty()) continue;
-            const std::string line = markerTime(double(at - o->start) / double(kSecond)) + "  Marker " + std::to_string(++o->markerCount) + "\r\n";
-            HANDLE h = CreateFileW(o->markers.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (h != INVALID_HANDLE_VALUE) {
-                DWORD n = 0;
-                WriteFile(h, line.data(), DWORD(line.size()), &n, nullptr);
-                CloseHandle(h);
-            }
+            if (o->kind != kRecord || o->end != INT64_MAX) continue;
+            writeMarker(*o, at);
+            written = true;
         }
+        // A marker asked for before the recording's first frame is kept for it.
+        if (!written)
+            for (auto& p : opening_)
+                if (p->kind == kRecord) { p->markers.push_back(at); break; }
     }
 
     // The instant replay.
     void replayOn(std::shared_ptr<Target> target, bool game, bool mic, double pieceSeconds, double seconds, const std::wstring& dir) {
         replayOff();
+        // (The pieces' numbers go on: a piece of the replay that was just switched off may still be closing
+        // under its name.)
+        const int counter = replay_.counter;
         replay_ = Replay{};
+        replay_.counter = counter;
         replay_.on = true;
         replay_.target = std::move(target);
         replay_.game = game;
@@ -298,16 +450,24 @@ public:
         if (!replay_.on) return;
         for (auto& o : outputs_)
             if (o->kind == kPiece && o->end == INT64_MAX) o->end = o->start + (o->enc ? o->enc->lastVideoTime() + 1 : 0);
+        discardOpening(kPiece);
         replay_.on = false;
         replay_.closing = true;     // the pieces are deleted once the last one is closed
     }
     void saveReplay(const std::wstring& path) {
-        if (!replay_.on) return;
+        if (!replay_.on || replay_.saveWanted) return;      // (a save that is still being made is the save)
         replay_.savePath = path;
         replay_.saveWanted = true;
-        // The piece in progress ends now; the save starts once it is closed (close() calls startSave()).
-        if (Output* cur = current()) cur->end = cur->start + (cur->enc ? cur->enc->lastVideoTime() + 1 : 0);
-        else startSave();
+        // The piece in progress ends as soon as the next one's encoder is ready, so the replay goes on
+        // without a hole (frame() and takeReady()); the save starts once that piece is closed (close()
+        // calls startSave()). Should no frame come to end it (a game that shows nothing), pump() ends it
+        // after a second.
+        if (Output* cur = current()) {
+            replay_.saveAfter = cur->id;
+            replay_.saveAsked = now100ns();
+        } else {
+            startSave();
+        }
     }
 
     void frame(std::shared_ptr<Target> t, int slot, int64_t time) {
@@ -337,15 +497,46 @@ public:
         if (SUCCEEDED(hy)) ctx_->Unmap(c.y.Get(), 0);
         c.busy = false;
         if (FAILED(hy) || FAILED(hu)) return;
-        // The instant replay: a new piece when there is none or the current one is long enough.
-        if (replay_.on && replay_.target == t) {
+        // The instant replay: the next piece's encoder is opened a moment before the one being written is
+        // long enough (and at once when there is none, or a save waits for this piece to end).
+        if (replay_.on && replay_.target == t && !isOpening(kPiece) && time >= pieceRetryAt_) {
             Output* cur = current();
-            if (cur && time - cur->start >= int64_t(replay_.piece * double(kSecond))) {
-                cur->end = time;
-                cur = nullptr;
-            }
-            if (!cur) startOutput(kPiece, t, time, replay_.game, replay_.mic, replay_.dir + L"\\piece-" + std::to_wstring(++replay_.counter) + L".mp4");
+            const double lead = std::min(replay_.piece * 0.5, 2.0);
+            if (!cur || time - cur->start >= int64_t((replay_.piece - lead) * double(kSecond)) || (replay_.saveWanted && cur->id == replay_.saveAfter))
+                open(kPiece, t, time, replay_.game, replay_.mic, replay_.dir + L"\\piece-" + std::to_wstring(++replay_.counter) + L".mp4");
         }
+        // A recording in parts: the next part's encoder is opened a moment before the part being written
+        // is long or large enough. The one ends and the other begins with the same frame, so no frame is
+        // missing between two parts; the part that ended is finished like any recording.
+        if (parts_.on()) {
+            if (Output* cur = writing(kRecord, t)) {
+                // The file's size, asked of the file itself once a second (it grows as it is written).
+                if (parts_.limit > 0 && time - parts_.sizeLooked >= parts_.lookEvery) {
+                    parts_.sizeLooked = time;
+                    HANDLE h = CreateFileW(cur->file.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+                    LARGE_INTEGER size{};
+                    if (h != INVALID_HANDLE_VALUE) {
+                        if (GetFileSizeEx(h, &size)) parts_.bytes = uint64_t(size.QuadPart);
+                        CloseHandle(h);
+                    }
+                }
+                const double age = double(time - cur->start) / double(kSecond);
+                const double lead = parts_.seconds > 0 ? std::min(3.0, parts_.seconds * 0.5) : 3.0;
+                if (!isOpening(kRecord) && partSoon(age, parts_.bytes, parts_.seconds, parts_.limit, lead, parts_.least)) {
+                    const size_t cut = parts_.first.find_last_of(L"\\/");
+                    const std::wstring folder = cut == std::wstring::npos ? std::wstring(L".") : parts_.first.substr(0, cut);
+                    const std::wstring next = freePath(folder, paths::widen(partName(paths::narrow(baseName(parts_.first)), parts_.number + 1)));
+                    if (next.empty()) {
+                        parts_.seconds = 0;
+                        parts_.limit = 0;
+                        note("no file name is free for the recording's next part: it goes on in the same file");
+                    } else {
+                        open(kRecord, t, time, parts_.game, parts_.mic, next);
+                    }
+                }
+            }
+        }
+        takeReady(t, time);
         for (auto& o : outputs_)
             if (o->target == t && time >= o->start && time < o->end && o->enc) o->enc->video(nv12_.data(), time - o->start);
     }
@@ -370,6 +561,7 @@ public:
         const int64_t now = now100ns();
         for (auto& o : outputs_)
             if (o->end == INT64_MAX) o->end = std::max(now, o->start + 1);
+        for (int kind : {kRecord, kPiece, kCompare}) discardOpening(kind);
         replay_.saveWanted = false;
         replay_.on = false;
         replay_.closing = true;
@@ -380,6 +572,23 @@ public:
     }
 
 private:
+    struct Parts {
+        double seconds = 0;           // a new file every so many seconds; 0: not by time
+        uint64_t limit = 0;           // or bytes; 0: not by size
+        double least = kPartLeast;    // no part shorter than this
+        int64_t lookEvery = kSecond;  // how often the file's size is asked
+        bool game = true, mic = false;
+        std::wstring first;           // the recording's first file: the others are named after it
+        int number = 1;               // the part being written
+        uint64_t bytes = 0;           // its size, as last looked at
+        int64_t sizeLooked = 0;
+        bool on() const { return seconds > 0 || limit > 0; }
+    };
+    Parts parts_;
+    bool toldUntuned_ = false;
+    std::vector<std::shared_ptr<Opening>> opening_;
+    int outputIds_ = 0;
+    int64_t pieceRetryAt_ = 0;
     struct Replay {
         bool on = false, closing = false;
         std::shared_ptr<Target> target;
@@ -391,6 +600,8 @@ private:
         std::deque<Piece> finished;
         bool saveWanted = false;
         std::wstring savePath;
+        int saveAfter = 0;            // the piece (Output::id) whose closing starts the save
+        int64_t saveAsked = 0;
     };
 
     Output* current() {
@@ -416,12 +627,22 @@ private:
             game = game || o->gameTrack >= 0;
             mic = mic || o->micTrack >= 0;
         }
+        for (auto& p : opening_) {
+            game = game || p->gameTrack >= 0;
+            mic = mic || p->micTrack >= 0;
+        }
         if (!game && game_.running()) game_.stop();
         if (!mic && mic_.running()) mic_.stop();
     }
 
     // Sound up to `until` to every file that takes it; files that ended and have their sound are closed.
     void pump(int64_t until) {
+        // A save of the replay waits for the next piece's encoder, so that nothing is missing between the
+        // two pieces; where no frame came for a second to end the piece, it ends here.
+        if (replay_.saveWanted && replay_.saveAsked && now100ns() - replay_.saveAsked > kSecond) {
+            replay_.saveAsked = 0;
+            if (Output* cur = current(); cur && cur->id == replay_.saveAfter) cur->end = cur->start + (cur->enc ? cur->enc->lastVideoTime() + 1 : 0);
+        }
         for (int which = 0; which < 2; ++which) {
             SoundCapture& cap = which == 0 ? game_ : mic_;
             if (!cap.running()) continue;
@@ -476,6 +697,7 @@ private:
         auto shared = shared_;
         Writer* self = this;
         if (kind == kPiece) {
+            const int id = o->id;
             const int64_t start = o->start, end = std::min(o->end, o->start + (enc ? enc->lastVideoTime() + 1 : 0));
             postFile([enc] {
                 if (enc) enc->close();
@@ -488,7 +710,9 @@ private:
                 replay_.finished.pop_front();
                 postFile([old] { DeleteFileW(old.c_str()); });
             }
-            if (replay_.saveWanted) startSave();
+            // (Not at the closing of an older piece that was still waiting for its sound: the save would
+            // then be made without everything since.)
+            if (replay_.saveWanted && id == replay_.saveAfter) startSave();
             return;
         }
         postFile([enc, file, final, self, kind] {
@@ -520,6 +744,7 @@ private:
 
     void startSave() {
         replay_.saveWanted = false;
+        replay_.saveAsked = 0;
         std::vector<double> lengths;
         for (auto& p : replay_.finished) lengths.push_back(double(p.end - p.start) / double(kSecond));
         const size_t n = replayPieces(lengths, replay_.seconds);
@@ -629,9 +854,11 @@ Recorder::~Recorder() {
     writer_.reset();       // closes every file
 }
 
-void Recorder::setTest(const std::wstring& folder, double pieceSeconds) {
+void Recorder::setTest(const std::wstring& folder, double pieceSeconds, double partSeconds, uint64_t partBytes) {
     testFolder_ = folder;
     pieceSeconds_ = std::max(pieceSeconds, 0.2);
+    partSeconds_ = partSeconds > 0 ? std::max(partSeconds, 0.5) : 0;
+    partBytes_ = partBytes;
     // What is to go wrong while files are finished (the engine calls this only in test mode).
     wchar_t list[128] = {};
     const DWORD n = GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_RECORD_FAULT", list, 128);
@@ -693,9 +920,22 @@ std::shared_ptr<Recorder::Target> Recorder::makeTarget(int layout, const Setting
     t->video.height = t->h;
     t->video.fps = std::min(fps, 240);
     t->video.hevc = s.recordHevc;
-    t->video.mbps = autoMbps(t->w, t->h, std::min(fps, 240), s.recordHevc, layout < 0 ? qualityPercent(s.recordQuality) : 100);
-    t->video.qualityLevel = layout < 0 ? (s.recordQuality == 0 ? 18 : 0) : compareQualityLevel(s.comparePicture);
-    if (layout >= 0 && s.comparePicture == 0) t->video.mbps = std::min(kMaxMbps, t->video.mbps * 4 / 3);
+    if (layout < 0) {
+        // A recording (and the replay): the picture quality chosen, or the encoder set by hand.
+        const Encoding e = recordEncoding(t->w, t->h, std::min(fps, 240), s.recordHevc, s.recordQuality, s.recordRate, s.recordMbps, s.recordLevel, s.recordKeyframe, s.recordSpeed,
+                                          s.recordAudioKbps);
+        t->video.mbps = e.mbps;
+        t->video.qualityLevel = e.quality;
+        t->video.constant = e.constant;
+        t->video.keyframeSeconds = e.keyframeSeconds;
+        t->video.speed = e.speed;
+        t->video.audioKbps = e.audioKbps;
+    } else {
+        t->video.mbps = autoMbps(t->w, t->h, std::min(fps, 240), s.recordHevc, 100);
+        t->video.qualityLevel = compareQualityLevel(s.comparePicture);
+        if (s.comparePicture == 0) t->video.mbps = std::min(kMaxMbps, t->video.mbps * 4 / 3);
+        t->video.audioKbps = s.recordAudioKbps;
+    }
 
     auto tex = [&](DXGI_FORMAT f, UINT w, UINT h, bool staging, ComPtr<ID3D11Texture2D>& out) {
         D3D11_TEXTURE2D_DESC d{};
@@ -715,7 +955,7 @@ std::shared_ptr<Recorder::Target> Recorder::makeTarget(int layout, const Setting
     for (auto& c : t->copies)
         if (!tex(DXGI_FORMAT_R8_UNORM, UINT(t->w), UINT(t->h), true, c.y) || !tex(DXGI_FORMAT_R8G8_UNORM, UINT(t->w / 2), UINT(t->h / 2), true, c.uv)) return nullptr;
 
-    if (layout >= 0) {
+    if (layout >= 0 && s.compareLabels) {
         // The two badges, one above the other in one texture, at the clip's own scale.
         const float k = float(t->h) / 1080.0f * (layout == kVertical ? 0.75f : 1.0f);
         const int bh = std::max(18, int(std::lround(40.0f * k)));
@@ -854,8 +1094,8 @@ void Recorder::update(const Settings& s, UINT gameW, UINT gameH, float gameFps, 
     if (!available_) return;
     // The instant replay follows its switch, and starts again when what it records changes.
     char cfg[160];
-    std::snprintf(cfg, sizeof cfg, "%u %u %d %d %d %d %d %d %d %d %d", gameW_, gameH_, s.recordSize, s.recordTall, s.recordFill, s.recordQuality, s.recordFps,
-                  s.recordHevc, s.recordGameSound, s.recordMic, s.replaySeconds);
+    std::snprintf(cfg, sizeof cfg, "%u %u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", gameW_, gameH_, s.recordSize, s.recordTall, s.recordFill, s.recordQuality, s.recordFps,
+                  s.recordHevc, s.recordGameSound, s.recordMic, s.replaySeconds, s.recordRate, s.recordMbps, s.recordLevel, s.recordKeyframe, s.recordSpeed, s.recordAudioKbps);
     const bool want = s.enabled && s.replay;
     if (want && (!replay_ || replayConfig_ != cfg) && !recording_) {
         if (replay_) stopReplay();
@@ -864,8 +1104,25 @@ void Recorder::update(const Settings& s, UINT gameW, UINT gameH, float gameFps, 
     } else if (!want && replay_) {
         stopReplay();
     }
-    if (comparing_ && compare_ && settings_.compareSeconds > 0 && now100ns() - compareStart_ >= int64_t(settings_.compareSeconds) * kSecond)
-        act(Action::ToggleCompare);
+    // A recording or a clip whose first file could not be started is not shown as running (the note says why).
+    if (writer_) {
+        auto sh = writer_->shared();
+        if (sh->recordFailed.exchange(false) && recording_) {
+            recording_ = false;
+            if (!replay_) main_.reset();
+        }
+        if (sh->compareFailed.exchange(false) && comparing_) {
+            comparing_ = false;
+            compare_.reset();
+            original_ = Picture{};
+        }
+    }
+    // A clip of a set length is counted from its first frame (its encoder opens a moment after it was asked
+    // for); one that never got a frame is given five seconds more and then stopped all the same.
+    if (comparing_ && compare_ && settings_.compareSeconds > 0 && writer_) {
+        const int64_t began = writer_->shared()->compareBegan.load(), from = began ? began : compareStart_ + 5 * kSecond;
+        if (now100ns() - from >= int64_t(settings_.compareSeconds) * kSecond) act(Action::ToggleCompare);
+    }
     active_ = recording_ || replay_ || comparing_;
 }
 
@@ -970,7 +1227,15 @@ std::string Recorder::act(Action a) {
         auto target = main_;
         const bool game = settings_.recordGameSound, mic = settings_.recordMic;
         Writer* w = writer_.get();
-        writer_->post([w, target, now, game, mic, final] { w->startOutput(kRecord, target, now, game, mic, final); });
+        // In parts, where asked (test mode: every so many seconds, to see a joint in a short run).
+        const bool test = !testFolder_.empty() && (partSeconds_ > 0 || partBytes_ > 0);
+        const double seconds = test ? partSeconds_ : double(settings_.recordSplitMinutes) * 60.0, least = test ? 0.4 : kPartLeast;
+        const uint64_t bytes = test ? partBytes_ : megabytes(settings_.recordSplitMb);
+        writer_->shared()->recordBegan = 0;
+        writer_->post([w, target, now, game, mic, final, seconds, bytes, least] {
+            w->recordInParts(seconds, bytes, least, game, mic, final);
+            w->open(kRecord, target, now, game, mic, final);
+        });
         recording_ = true;
         recordingStart_ = now;
         active_ = true;
@@ -1004,7 +1269,8 @@ std::string Recorder::act(Action a) {
         auto target = compare_;
         const bool game = settings_.recordGameSound;
         Writer* w = writer_.get();
-        writer_->post([w, target, now, game, final] { w->startOutput(kCompare, target, now, game, false, final); });
+        writer_->shared()->compareBegan = 0;
+        writer_->post([w, target, now, game, final] { w->open(kCompare, target, now, game, false, final); });
         comparing_ = true;
         originalReady_ = false;
         compareStart_ = now;
@@ -1026,7 +1292,8 @@ std::string Recorder::act(Action a) {
         if (!recording_ || !writer_) return "Markers are set while recording";
         Writer* w = writer_.get();
         writer_->post([w, now] { w->marker(now); });
-        return "Marker at " + markerTime(double(now - recordingStart_) / double(kSecond));
+        const int64_t began = writer_->shared()->recordBegan.load();
+        return "Marker at " + markerTime(began && now > began ? double(now - began) / double(kSecond) : 0.0);
     }
     }
     return {};
@@ -1038,10 +1305,12 @@ Status Recorder::status() const {
     s.unavailable = unavailable_;
     const int64_t now = now100ns();
     s.recording = recording_;
-    s.recordingSeconds = recording_ ? double(now - recordingStart_) / double(kSecond) : 0;
+    // Counted from the first frame in the file, not from the key press.
+    const int64_t recordBegan = writer_ ? writer_->shared()->recordBegan.load() : 0, compareBegan = writer_ ? writer_->shared()->compareBegan.load() : 0;
+    s.recordingSeconds = recording_ && recordBegan && now > recordBegan ? double(now - recordBegan) / double(kSecond) : 0;
     s.replay = replay_;
     s.comparing = comparing_;
-    s.compareSeconds = comparing_ ? double(now - compareStart_) / double(kSecond) : 0;
+    s.compareSeconds = comparing_ && compareBegan && now > compareBegan ? double(now - compareBegan) / double(kSecond) : 0;
     s.compareLength = settings_.compareSeconds;
     if (main_) s.dropped += main_->dropped.load();
     if (compare_) s.dropped += compare_->dropped.load();

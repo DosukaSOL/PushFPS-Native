@@ -29,6 +29,8 @@ public:
     // "R3,C3,S30" (at real frame 3 toggle recording and a comparison clip, at 30 save the replay; M a marker).
     const std::wstring& folder() const { return dir_; }
     double pieceSeconds() const { return piece_; }
+    double partSeconds() const { return part_; }       // a recording in parts of so many seconds; 0: one file
+    uint64_t partBytes() const { return partBytes_; }  // or of so many bytes
     std::vector<int> recordActions(int realFrame) const;
     bool menu() const { return menu_; }
     int tab() const { return tab_; }
@@ -47,6 +49,8 @@ private:
     std::wstring dir_;
     Settings settings_;
     double piece_ = 0.5;
+    double part_ = 0;
+    uint64_t partBytes_ = 0;
     std::vector<std::pair<int, int>> script_;     // (real frame, rec::Recorder::Action)
     bool menu_ = false;
     int tab_ = -1;
