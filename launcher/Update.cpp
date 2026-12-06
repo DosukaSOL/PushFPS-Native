@@ -253,7 +253,8 @@ bool installApp(std::wstring& why, bool start) {
     for (const wchar_t* f : extra)
         if (exists(from + L"\\" + f)) CopyFileW((from + L"\\" + f).c_str(), (to + L"\\" + f).c_str(), FALSE);
     const std::wstring exe = to + L"\\PushFPS Native.exe";
-    // The Start menu shortcut.
+    // The Start menu shortcut (COM started here too: the command line runs before the window starts it).
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     IShellLinkW* link = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) && link) {
         link->SetPath(exe.c_str());
@@ -267,6 +268,7 @@ bool installApp(std::wstring& why, bool start) {
         }
         link->Release();
     }
+    if (SUCCEEDED(co)) CoUninitialize();
     // The entry in Windows' list of apps (for this user only).
     HKEY key = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, kUninstallKey, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
