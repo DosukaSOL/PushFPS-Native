@@ -29,7 +29,7 @@ early 2000s to today.
 
 <img src="assets/screenshots/menu.png" alt="The PushFPS Native menu open over a game, on its frame generation tab" width="860">
 
-<img src="assets/screenshots/menu-hdr.png" alt="The menu's HDR tab: peak brightness, paper white, highlights, colour and the game's gamma" width="424"> <img src="assets/screenshots/menu-picture.png" alt="The menu's picture tab: sharpening, brightness, contrast and saturation" width="424">
+<img src="assets/screenshots/menu-recording.png" alt="The menu's Recording tab: recording, comparison clips, the instant replay, picture and sound" width="424"> <img src="assets/screenshots/menu-hdr.png" alt="The menu's HDR tab: peak brightness, paper white, highlights, colour and the game's gamma" width="424">
 
 <sub>The menu over a test scene, photographed by the build on Windows' software renderer.</sub>
 
