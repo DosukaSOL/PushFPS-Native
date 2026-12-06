@@ -83,9 +83,14 @@ public:
     // The texture the game took is still being read and the deadline passed: it is set aside (the presenter
     // gives it back once its reading is done) and this frame is not handed over.
     void busy(int slot, UINT64 freeValue);
-    // PushFPS Native's own graphics device is gone (removed or reset): nothing more is read or shown, and
-    // the game's Present answers with status().
-    bool lost() const { return lost_.load(); }
+    // Nothing is read or shown, and the game's Present answers with status(): PushFPS Native's own graphics
+    // device is gone (removed or reset), or the frame textures could not be made for the size the game now
+    // has (unusable(): a later resize() that works ends that).
+    bool lost() const { return lost_.load() || unusable_.load(); }
+    bool unusable() const { return unusable_.load(); }
+    // Test mode: whether the failure `kind` was asked for at this count (PUSHFPS_NATIVE_TEST_FAULT), for the
+    // game side's own steps.
+    bool actOut(const char* kind, int count) { return testFault(kind, count); }
     // What went wrong in this session, counted (the log has the same at the end).
     own::Counters faults();
     UINT64 nextReadyValue() { return ++readyCounter_; }
@@ -111,7 +116,14 @@ public:
     UINT presentCount() const { return presents_.load(); }
 
     // The game's thread, with the presenter paused: everything about the swapchain's structure.
-    HRESULT resize(UINT width, UINT height, DXGI_FORMAT storage);
+    //
+    // resize() is all or nothing. When any step of it fails, everything is put back as it was before the
+    // call (the old size's textures are made again) and the failure is returned: the game goes on at its old
+    // size. `putBack` false is for the libraries whose game has changed size already (Direct3D 9 after a
+    // Reset, OpenGL, Vulkan): the old size is of no use to them. Then, and when putting back fails as well,
+    // the engine is left unusable(): no frame is taken or shown, the game is told (lost()), and the next
+    // resize() that works ends it. DXGI_ERROR_WAS_STILL_DRAWING: the presenter did not stop; nothing changed.
+    HRESULT resize(UINT width, UINT height, DXGI_FORMAT storage, bool putBack = true);
     HRESULT setFullscreenState(BOOL fullscreen, IDXGIOutput* target);
     HRESULT getFullscreenState(BOOL* fullscreen, IDXGIOutput** target);
     HRESULT setColorSpace(DXGI_COLOR_SPACE_TYPE cs);
@@ -160,6 +172,8 @@ private:
     bool makeSwapChain(const Init& init, std::string& why);
     bool makeBackBufferView();
     bool makeGenerated(int count, std::string& why);
+    HRESULT reshape(UINT width, UINT height, DXGI_FORMAT storage, DXGI_COLOR_SPACE_TYPE colorSpace, bool putBack);
+    HRESULT applyShape(UINT width, UINT height, DXGI_FORMAT storage, DXGI_COLOR_SPACE_TYPE colorSpace, bool hdr, int failAt);
     DXGI_FORMAT outputFormat(bool hdr) const;
     void applyOutputFormat();
     // Stops the presenter between two frames and empties the queue. False when it did not stop in time
@@ -175,7 +189,9 @@ private:
     bool guarded(void (Engine::*loop)(), unsigned long& code);
     void presenterLoop();
     void plainLoop();              // after an exception: every frame shown untouched
-    void stopExtras();             // the menu gives the game its input back; a recording in progress is finished
+    // The menu gives the game its input back and a recording in progress is finished. `forGood`: AI picture
+    // enhancement ends for the session too (the presenter failed or the device is gone).
+    void stopExtras(bool forGood = true);
     void deviceGone(HRESULT hr);   // the presenter: the graphics device was removed or reset
     void process(const Frame& f, const Settings& s);
     // `original`: the game's own frame when `src` shows it (a comparison clip takes those as its original
@@ -275,6 +291,10 @@ private:
     double lastShown_ = 0;
     std::atomic<bool> failed_{false};
     std::atomic<bool> lost_{false};
+    std::atomic<bool> unusable_{false};  // no frame textures for the game's size: waiting for a resize that works
+    int resizes_ = 0;                    // the game's thread: resizes asked for (test faults)
+    int outputChanges_ = 0;              // the game's thread: changes of the output's format asked for (test faults)
+    double hdrTriedAt_ = -10;            // the game's thread: when a change of the output format last failed
     own::Counters counters_;             // under mutex_
     std::atomic<unsigned> faultLines_{0};
     int keyFailuresInARow_ = 0;

@@ -558,6 +558,90 @@ jobs:
           if ($failed) { throw "$failed runs failed" }
           exit 0
 
+      - name: A resize that fails changes nothing; presents of parts of the picture
+        shell: pwsh
+        run: |
+          . .\tests\ci\Native.ps1
+          $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          # A resize is all or nothing: a step of it is made to fail in test mode (PUSHFPS_NATIVE_TEST_FAULT:
+          # resize@N the swapchain's own step of the Nth resize, resizetextures@N the frame textures after it,
+          # buffers@N the game's own buffers, resizeback@N putting back what there was). The game must go on
+          # with the buffers it had and show its frames to the end; where even putting back fails it must be
+          # told, and a resize asked for again must bring the frames back.
+          $asWas = "everything is as it was"
+          $buffers = "The game's buffers are as they were."
+          $none = "no frame is taken until a resize works"
+          $went = "going on with the buffers as they were"
+          $runs = @(
+            @{ arch = "x64"; game = "TestGame11"; args = @("--resize-may-fail"); fault = "resize@1"; log = @($asWas); out = @($went); frames = @() },
+            @{ arch = "x64"; game = "TestGame11"; args = @("--resize-may-fail"); fault = "resizetextures@1"; log = @($asWas); out = @($went); frames = @() },
+            @{ arch = "x64"; game = "TestGame11"; args = @("--resize-may-fail"); fault = "buffers@1"; log = @($buffers); out = @($went); frames = @() },
+            @{ arch = "x64"; game = "TestGame11"; args = @("--resize-may-fail"); fault = "resize@2"; log = @($asWas); out = @("ResizeBuffers back failed"); frames = @() },
+            @{ arch = "x86"; game = "TestGame11"; args = @("--resize-may-fail"); fault = "resizetextures@1"; log = @($asWas); out = @($went); frames = @() },
+            @{ arch = "x64"; game = "TestGame11"; args = @("--resize-may-fail", "--expect-lost"); fault = "resize@1,resizeback@1"; log = @($none); out = @($went); told = $true },
+            @{ arch = "x64"; game = "TestGame11"; args = @("--resize-again"); fault = "resizetextures@1,resizeback@1"; log = @($none, "frames are taken again"); out = @($went, "ResizeBuffers again: 0x00000000"); frames = @() },
+            @{ arch = "x64"; game = "TestGame12"; args = @("--resize-may-fail"); fault = "resize@1"; log = @($asWas); out = @($went); frames = @() },
+            @{ arch = "x64"; game = "TestGame12"; args = @("--resize-may-fail"); fault = "buffers@1"; log = @($buffers); out = @($went); frames = @() },
+            @{ arch = "x64"; game = "TestGame12"; args = @("--resize-may-fail", "--expect-lost"); fault = "resizetextures@1,resizeback@1"; log = @($none); out = @($went); told = $true },
+            @{ arch = "x64"; game = "TestGame11"; args = @("--stress", "--frames", "90", "--resize-may-fail"); fault = "resize@2,buffers@4,resizetextures@9,buffers@12"; log = @($asWas, $buffers); out = @("going on at") },
+            # Presents of only parts of the picture (Present1): the frames shown must be the frames Windows would
+            # show for them (the frame before, its scrolled part moved, the dirty rectangles over it).
+            @{ arch = "x64"; game = "TestGame11"; args = @("--dirty", "--no-resize"); fault = ""; log = @(); out = @(); frames = @("--dirty") },
+            @{ arch = "x64"; game = "TestGame11"; args = @("--scroll", "--no-resize"); fault = ""; log = @(); out = @(); frames = @("--scroll") },
+            @{ arch = "x86"; game = "TestGame11"; args = @("--scroll", "--no-resize", "--bgra"); fault = ""; log = @(); out = @(); frames = @("--scroll", "--bgra") },
+            @{ arch = "x64"; game = "TestGame12"; args = @("--dirty", "--no-resize"); fault = ""; log = @(); out = @(); frames = @("--dirty") },
+            @{ arch = "x64"; game = "TestGame12"; args = @("--scroll", "--no-resize", "--bgra"); fault = ""; log = @(); out = @(); frames = @("--scroll", "--bgra") }
+          )
+          $failed = 0
+          $n = 0
+          foreach ($r in $runs) {
+            $n++
+            $bin = if ($r.arch -eq "x64") { "build" } else { "build32" }
+            $name = "$($r.game) ($($r.arch)) $($r.args) with '$($r.fault)'"
+            $folder = "$env:RUNNER_TEMP\resize-$n"
+            $dir = "$env:RUNNER_TEMP\resize-frames-$n"
+            $out = "$env:RUNNER_TEMP\resize-$n.txt"
+            Remove-Item $folder, $dir -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $folder | Out-Null
+            Copy-Item "$bin\tests\Release\$($r.game).exe" $folder
+            Install-Native "$folder\$($r.game).exe" "dxgi.dll"
+            $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+            $env:PUSHFPS_NATIVE_TEST_FG = "2"
+            $env:PUSHFPS_NATIVE_TEST_FAULT = $r.fault
+            $log = "$logs\$($r.game).exe.log"
+            Remove-Item $log -ErrorAction SilentlyContinue
+            Write-Host "=== $n. $name"
+            $a = @("--frames", "40") + $r.args
+            $p = Start-Process -FilePath "$folder\$($r.game).exe" -ArgumentList $a -PassThru -NoNewWindow -RedirectStandardOutput $out
+            $null = $p.Handle
+            $ended = $p.WaitForExit(120000)
+            if (-not $ended) { $p.Kill(); $p.WaitForExit(5000) | Out-Null }
+            $code = if ($ended) { $p.ExitCode } else { -999 }
+            Get-Content $out -ErrorAction SilentlyContinue
+            Get-Content $log -ErrorAction SilentlyContinue
+            if (-not $ended) { Write-Host "::error::$name`: the game did not end within 120 seconds"; $failed++; continue }
+            if ($code -ne 0) { Write-Host "::error::$name`: the game ended with $code"; $failed++; continue }
+            if (-not (Select-String -Path $log -Pattern "swapchain:" -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the game did not go through PushFPS Native"; $failed++; continue }
+            foreach ($line in $r.log) {
+              if (-not (Select-String -Path $log -Pattern $line -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the log does not say '$line'"; $failed++ }
+            }
+            foreach ($line in $r.out) {
+              if (-not (Select-String -Path $out -Pattern $line -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the game did not say '$line'"; $failed++ }
+            }
+            if (Select-String -Path $log -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$name`: a hand-over step was refused"; $failed++ }
+            if (Select-String -Path $log -Pattern "Present1: this program presents parts" -SimpleMatch -Quiet) { Write-Host "::error::$name`: a present of parts could not be put together"; $failed++ }
+            if ($r.told -and -not (Select-String -Path $out -Pattern "the game was told that its device is gone" -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the game was not told that its device is gone"; $failed++ }
+            if (-not $r.told -and -not (Select-String -Path $out -Pattern "frames shown" -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the game did not show its frames to the end"; $failed++ }
+            if ($null -ne $r.frames) {
+              $extra = $r.frames
+              & "$env:TESTS\CheckFrames.exe" $dir 320 184 2 @extra
+              if ($LASTEXITCODE -ne 0) { Write-Host "::error::$name`: the frames shown and made"; $failed++ }
+            }
+          }
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR, Env:PUSHFPS_NATIVE_TEST_FAULT
+          if ($failed) { throw "$failed runs failed" }
+          exit 0
+
       - name: PushFPS Native does nothing where it should not (fail closed)
         shell: pwsh
         run: |

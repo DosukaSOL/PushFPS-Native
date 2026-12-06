@@ -54,7 +54,10 @@ public:
         d.BindFlags = D3D10_BIND_RENDER_TARGET;
         if (d.SampleDesc.Count == 1 || (usage & DXGI_USAGE_SHADER_INPUT)) d.BindFlags |= D3D10_BIND_SHADER_RESOURCE;
         hooks::Internal guard;
-        if (FAILED(device_->CreateTexture2D(&d, nullptr, &buffer_))) { why = "the game's back buffer could not be made"; return false; }
+        // Aside first: the buffer the game has stays until the new one exists.
+        ComPtr<ID3D10Texture2D> made;
+        if (FAILED(device_->CreateTexture2D(&d, nullptr, &made))) { why = "the game's back buffer could not be made"; return false; }
+        buffer_ = made;
         storage_ = storage;
         multisampled_ = d.SampleDesc.Count > 1;
         return true;
@@ -81,6 +84,10 @@ public:
 
     UINT bufferCount() const override { return 1; }
     bool keyed() const override { return true; }
+    bool presentsFrom(IUnknown* queue) override {
+        ComPtr<IUnknown> asked, mine;
+        return queue && device_ && SUCCEEDED(queue->QueryInterface(IID_PPV_ARGS(&asked))) && SUCCEEDED(device_->QueryInterface(IID_PPV_ARGS(&mine))) && asked == mine;
+    }
 
     // The engine's shared textures, opened on the game's device (again after the engine made new ones).
     bool open(Engine& engine, std::string& why) {

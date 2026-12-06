@@ -218,7 +218,10 @@ void afterReset(Front& f, IDirect3DDevice9* device, const D3DPRESENT_PARAMETERS&
     if (storage == DXGI_FORMAT_UNKNOWN) { PFN_LOG("Direct3D 9 reset: the new back buffer cannot be read"); return; }
     f.copier.waitIdle();
     f.storage = storage;
-    f.engine->resize(w, h, storage);
+    // The game's device has its new size already: the old one is of no use, so nothing is put back. When the
+    // frame textures cannot be made for it the game is told its device is lost (Present), resets again, and
+    // this is tried again.
+    f.engine->resize(w, h, storage, false);
     if ((asked.Windowed != FALSE) != f.windowed) {
         f.windowed = asked.Windowed != FALSE;
         f.engine->setFullscreenState(f.windowed ? FALSE : TRUE, nullptr);

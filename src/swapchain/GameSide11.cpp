@@ -2,6 +2,7 @@
 // Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "../core/Log.h"
@@ -140,7 +141,6 @@ public:
 
     bool makeBuffers(UINT, UINT width, UINT height, DXGI_FORMAT format, DXGI_FORMAT storage, UINT usage, DXGI_SAMPLE_DESC samples,
                      std::string& why) override {
-        dropBuffers();
         const DXGI_FORMAT typeless = typelessFormat(format);
         D3D11_TEXTURE2D_DESC d{};
         d.Width = width;
@@ -153,7 +153,11 @@ public:
         if (d.SampleDesc.Count == 1 || (usage & DXGI_USAGE_SHADER_INPUT)) d.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
         if (usage & DXGI_USAGE_UNORDERED_ACCESS) d.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
         hooks::Internal guard;
-        if (FAILED(device_->CreateTexture2D(&d, nullptr, &buffer_))) { why = "the game's back buffer could not be made"; return false; }
+        // Aside first: the buffer the game has stays until the new one exists.
+        ComPtr<ID3D11Texture2D> made;
+        if (FAILED(device_->CreateTexture2D(&d, nullptr, &made))) { why = "the game's back buffer could not be made"; return false; }
+        dropBuffers();
+        buffer_ = made;
         format_ = format;
         storage_ = storage;
         width_ = width;
@@ -172,7 +176,70 @@ public:
         for (auto& t : twins_) t.Reset();
         for (auto& t : twinTargets_) t.Reset();
         buffer_.Reset();
+        shown_.Reset();
+        scratch_.Reset();
         if (ctx_) ctx_->Flush();
+    }
+
+    // Direct3D 11 has one buffer the game draws into, and PushFPS Native never touches it: what the game
+    // did not draw again is still there from the frame before. So a present of dirty rectangles alone needs
+    // nothing: the buffer is the whole frame. A scroll does: Windows would move a part of the frame before,
+    // which the game did not draw at its new place.
+    bool composePartial(UINT, const DXGI_PRESENT_PARAMETERS& parts) override {
+        if (!buffer_) return false;
+        if (multisampled_) return !parts.pScrollRect;
+        D3D11_TEXTURE2D_DESC d{};
+        buffer_->GetDesc(&d);
+        hooks::Internal guard;
+        if (!shown_) {
+            // The first present of parts: from here on the frame shown is kept after every present
+            // (afterPresent), for a scroll to move. For this very present it is not there yet: the buffer as
+            // it is stands in for it, which is the frame before but for this frame's own dirty rectangles.
+            D3D11_TEXTURE2D_DESC sd = d;
+            sd.BindFlags = D3D11_BIND_RENDER_TARGET;
+            sd.MiscFlags = 0;
+            if (FAILED(device_->CreateTexture2D(&sd, nullptr, &shown_)) || FAILED(device_->CreateTexture2D(&sd, nullptr, &scratch_))) {
+                shown_.Reset();
+                scratch_.Reset();
+                return !parts.pScrollRect;
+            }
+            ctx_->CopyResource(shown_.Get(), buffer_.Get());
+        }
+        if (!parts.pScrollRect) return true;
+        // The frame before, its scrolled part moved, then what the game drew for this frame.
+        const LONG w = LONG(d.Width), h = LONG(d.Height);
+        const POINT offset = parts.pScrollOffset ? *parts.pScrollOffset : POINT{0, 0};
+        ctx_->CopyResource(scratch_.Get(), shown_.Get());
+        RECT to = *parts.pScrollRect;                      // where the moved part lands
+        to.left = std::max(to.left, std::max<LONG>(0, offset.x));
+        to.top = std::max(to.top, std::max<LONG>(0, offset.y));
+        to.right = std::min(to.right, std::min(w, w + offset.x));
+        to.bottom = std::min(to.bottom, std::min(h, h + offset.y));
+        if (to.right > to.left && to.bottom > to.top) {
+            const D3D11_BOX from{UINT(to.left - offset.x), UINT(to.top - offset.y), 0, UINT(to.right - offset.x), UINT(to.bottom - offset.y), 1};
+            ctx_->CopySubresourceRegion(scratch_.Get(), 0, UINT(to.left), UINT(to.top), 0, shown_.Get(), 0, &from);
+        }
+        for (UINT i = 0; i < parts.DirtyRectsCount && parts.pDirtyRects; ++i) {
+            RECT r = parts.pDirtyRects[i];
+            r.left = std::max<LONG>(r.left, 0);
+            r.top = std::max<LONG>(r.top, 0);
+            r.right = std::min(r.right, w);
+            r.bottom = std::min(r.bottom, h);
+            if (r.right <= r.left || r.bottom <= r.top) continue;
+            const D3D11_BOX box{UINT(r.left), UINT(r.top), 0, UINT(r.right), UINT(r.bottom), 1};
+            ctx_->CopySubresourceRegion(scratch_.Get(), 0, UINT(r.left), UINT(r.top), 0, buffer_.Get(), 0, &box);
+        }
+        ctx_->CopyResource(buffer_.Get(), scratch_.Get());
+        return true;
+    }
+
+    void afterPresent(UINT) override {
+        if (shown_ && buffer_) ctx_->CopyResource(shown_.Get(), buffer_.Get());
+    }
+
+    bool presentsFrom(IUnknown* queue) override {
+        ComPtr<IUnknown> asked, mine;
+        return queue && SUCCEEDED(queue->QueryInterface(IID_PPV_ARGS(&asked))) && SUCCEEDED(device_.As(&mine)) && asked == mine;
     }
 
     bool buffersInUse() override {
@@ -246,6 +313,7 @@ private:
     ComPtr<ID3D11DeviceContext4> ctx4_;
     ComPtr<ID3D11Fence> ready_, free_;
     ComPtr<ID3D11Texture2D> buffer_;
+    ComPtr<ID3D11Texture2D> shown_, scratch_;           // partial presents: the frame last shown, and one being put together
     using Depth = depth::Capture<depth::Api11>;
     ComPtr<ID3D11Texture2D> slots_[Engine::kSlots];
     ComPtr<ID3D11Texture2D> twins_[Engine::kSlots];     // the engine's depth twins, opened on the game's device

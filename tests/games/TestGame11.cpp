@@ -108,6 +108,7 @@ int main(int argc, char** argv) {
     }
 
     const ULONGLONG started = GetTickCount64();
+    bool failedResize = false, askedAgain = false;
     int shown = 0;
     testgame::Args now = a;         // --stress: the size the buffers have at the moment
     for (int k = 0; k < a.frames || double(GetTickCount64() - started) < a.seconds * 1000.0; ++k, ++shown) {
@@ -125,15 +126,27 @@ int main(int argc, char** argv) {
             static const int sizes[4][2] = {{400, 240}, {256, 144}, {640, 360}, {320, 184}};
             const int* size = sizes[(k / 3) % 4];
             hr = swap->ResizeBuffers(0, UINT(size[0]), UINT(size[1]), DXGI_FORMAT_UNKNOWN, d.Flags);
-            if (FAILED(hr)) return testgame::fail("ResizeBuffers (stress)", hr);
-            now.width = size[0];
-            now.height = size[1];
+            if (FAILED(hr) && !a.resizeMayFail) return testgame::fail("ResizeBuffers (stress)", hr);
+            if (FAILED(hr)) {
+                // The buffers are as they were: the game goes on at the size it had.
+                std::printf("ResizeBuffers to %dx%d failed (0x%08lx): going on at %dx%d\n", size[0], size[1], (unsigned long)hr, now.width, now.height);
+            } else {
+                now.width = size[0];
+                now.height = size[1];
+            }
         }
         if (a.stress && k % 7 == 5) ShowWindow(hwnd, SW_MINIMIZE);
         if (a.stress && k % 7 == 6) ShowWindow(hwnd, SW_RESTORE);
         if (a.resize && !a.stress && k == a.frames / 2 && k < a.frames) {
             hr = swap->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, d.Flags);
-            if (FAILED(hr)) return testgame::fail("ResizeBuffers", hr);
+            if (FAILED(hr) && !a.resizeMayFail) return testgame::fail("ResizeBuffers", hr);
+        }
+        if (a.resize && !a.stress && k == a.frames / 2 && k < a.frames && FAILED(hr)) {
+            // A careful game: the resize failed, its buffers are as they were, it goes on with them.
+            std::printf("ResizeBuffers failed (0x%08lx): going on with the buffers as they were\n", (unsigned long)hr);
+            failedResize = true;
+            if (checkBuffer()) return 1;
+        } else if (a.resize && !a.stress && k == a.frames / 2 && k < a.frames) {
             // Zero sizes mean the window's client area, as with Windows' own swapchain.
             RECT rc{};
             GetClientRect(hwnd, &rc);
@@ -142,7 +155,11 @@ int main(int argc, char** argv) {
             if (checkBuffer()) return 1;
             // The frames are drawn at the size the test started with: put it back for them.
             hr = swap->ResizeBuffers(0, d.Width, d.Height, DXGI_FORMAT_UNKNOWN, d.Flags);
-            if (FAILED(hr)) return testgame::fail("ResizeBuffers back", hr);
+            if (FAILED(hr) && !a.resizeMayFail) return testgame::fail("ResizeBuffers back", hr);
+            if (FAILED(hr)) {
+                std::printf("ResizeBuffers back failed (0x%08lx): going on with the buffers as they were\n", (unsigned long)hr);
+                failedResize = true;
+            }
             expectW = d.Width;
             expectH = d.Height;
             if (checkBuffer()) return 1;
@@ -150,8 +167,18 @@ int main(int argc, char** argv) {
         ComPtr<ID3D11Texture2D> back;
         hr = swap->GetBuffer(0, IID_PPV_ARGS(&back));
         if (FAILED(hr)) return testgame::fail("GetBuffer", hr);
-        const std::vector<unsigned char> px = testgame::frame(now, k);
-        ctx->UpdateSubresource(back.Get(), 0, nullptr, px.data(), UINT(now.width) * 4, 0);
+        const std::vector<unsigned char> px = testgame::drawn(now, k);
+        const testgame::Parts parts = testgame::partsFor(now, k);
+        if (parts.dirtyCount) {
+            // Only the dirty rectangles are drawn; the rest of the buffer is what it was.
+            for (UINT i = 0; i < parts.dirtyCount; ++i) {
+                const RECT& r = parts.dirty[i];
+                const D3D11_BOX box{UINT(r.left), UINT(r.top), 0, UINT(r.right), UINT(r.bottom), 1};
+                ctx->UpdateSubresource(back.Get(), 0, &box, px.data() + (size_t(r.top) * now.width + r.left) * 4, UINT(now.width) * 4, 0);
+            }
+        } else {
+            ctx->UpdateSubresource(back.Get(), 0, nullptr, px.data(), UINT(now.width) * 4, 0);
+        }
         back.Reset();
         if (a.depth) {
             const std::vector<float> dv = testgame::depthValues(a, k);
@@ -169,7 +196,30 @@ int main(int argc, char** argv) {
             ctx->Draw(3, 0);
             ctx->OMSetRenderTargets(0, nullptr, nullptr);
         }
-        hr = swap->Present(UINT(a.sync), 0);
+        if (parts.dirtyCount) {
+            DXGI_PRESENT_PARAMETERS pp{};
+            pp.DirtyRectsCount = parts.dirtyCount;
+            pp.pDirtyRects = const_cast<RECT*>(parts.dirty);
+            RECT scrollRect = parts.scrollRect;
+            POINT offset = parts.offset;
+            if (parts.scroll) {
+                pp.pScrollRect = &scrollRect;
+                pp.pScrollOffset = &offset;
+            }
+            ComPtr<IDXGISwapChain1> swap1;
+            hr = swap.As(&swap1);
+            if (SUCCEEDED(hr)) hr = swap1->Present1(UINT(a.sync), 0, &pp);
+        } else {
+            hr = swap->Present(UINT(a.sync), 0);
+        }
+        if (a.resizeAgain && failedResize && (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) && !askedAgain) {
+            // Told that the device is gone right after a resize that failed: asked once more.
+            askedAgain = true;
+            hr = swap->ResizeBuffers(0, d.Width, d.Height, DXGI_FORMAT_UNKNOWN, d.Flags);
+            std::printf("told the device is gone after the failed resize; ResizeBuffers again: 0x%08lx\n", (unsigned long)hr);
+            if (FAILED(hr)) return testgame::fail("ResizeBuffers again", hr);
+            continue;
+        }
         if (a.expectLost && (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)) return testgame::toldLost(k, hr);
         if (FAILED(hr)) return testgame::fail("Present", hr);
     }

@@ -98,6 +98,55 @@ of them are held at once.
 The engine's device context is used by one thread at a time: by the presenter while it runs, by the
 game's thread only between `pause()` returning true and `resume()`.
 
+## A resize is all or nothing
+
+`Engine::resize` changes everything that depends on the frames' size, format and colour space: the
+swapchain's buffers, the back buffer's view, the three shared frame textures (and their depth twins), the
+made frames' textures, frame generation's own, the menu's texture. `IDXGISwapChain::ResizeBuffers` on the
+game's side adds the game's own back buffers.
+
+1. Everything is checked before anything is changed (the game still holding a buffer, the format, the
+   count, the size, flags PushFPS Native's swapchain cannot have; for `ResizeBuffers1` the node of every
+   buffer and the queue it is presented from).
+2. The presenter is stopped between two frames (`pause`); when it does not stop in five seconds nothing
+   is changed.
+3. The engine makes everything for the new shape (`applyShape`). When a step fails it makes everything
+   for the old shape again. Windows' own `ResizeBuffers` has to let go of the old buffers before it makes
+   new ones, so "as it was" means made again with the same size and format, not the same objects: the
+   game side opens the frame textures again at its next frame (`generation()`), as after any resize.
+4. The game's new buffers are made aside (`GameSide::makeBuffers`) and take the old ones' place only when
+   every one of them exists. When they cannot be made the old ones are still there, and the engine goes
+   back to their size.
+5. Only then is the swapchain's description changed.
+
+So a `ResizeBuffers` that fails leaves the game where it was: the buffers it had, the size it had, frames
+flowing. Where that is impossible (putting back failed too; or Direct3D 9, OpenGL and Vulkan, whose game
+has its new size already, so the old one is of no use) the engine is `unusable()`: it has no frame
+textures at all, so nothing can be copied into a texture of another size; no frame is taken; the game is
+told; and the next resize that works ends it. Nothing half-made is kept.
+
+A change of colour space (`SetColorSpace1`) is the same path. Native HDR going on or off changes only the
+swapchain's own buffers; when that fails they are as they were and it is tried again after five seconds.
+
+### Presents of parts of the picture
+
+`Present1` can name dirty rectangles (what the game drew again) and a scroll (a part of the frame before
+that Windows is to move). The frame Windows shows for it is the frame before, its scrolled part moved,
+with the dirty rectangles over it. The game side brings the game's buffer to exactly that frame before it
+is copied (`GameSide::composePartial`):
+
+- Direct3D 11 has one buffer the game draws into, which PushFPS Native never touches: what the game did
+  not draw again is still there. Dirty rectangles alone need nothing. For a scroll the frame shown is
+  kept after every present, from the first present of parts on, and the scrolled part is taken from it.
+  (A scroll in the very first present of parts has no kept frame yet: the buffer as it is stands in.)
+- Direct3D 12 has several buffers: the frame before is the buffer presented before, and the frame is
+  put together from it on the game's queue.
+- Direct3D 10: not put together. The buffer is shown as it is and the log says so once.
+
+`ResizeBuffers1` with a node mask other than the first graphics card's, or with different queues for
+different buffers, is refused before anything changes; one other direct queue of the same Direct3D 12
+device for all buffers is taken, and frames are presented from it from then on.
+
 ## When something fails
 
 | What | What PushFPS Native does | What the game sees |
@@ -107,6 +156,9 @@ game's thread only between `pause()` returning true and `resume()`.
 | A second exception while showing frames untouched | nothing more is shown, and that is not passed off as a working picture | its present answers "device removed" |
 | The engine's device is removed or reset | nothing more is read, copied or waited for; a recording in progress is finished | Direct3D 10 to 12: `DXGI_ERROR_DEVICE_REMOVED` from Present. Direct3D 8 and 9: `D3DERR_DEVICELOST`. Vulkan: `VK_ERROR_DEVICE_LOST` from `vkQueuePresentKHR`. OpenGL has no way to say it: the picture stops, and the log says why |
 | The presenter does not stop for a resize or a change of fullscreen | nothing is changed | the call answers `DXGI_ERROR_WAS_STILL_DRAWING` |
+| A step of a resize fails (the swapchain's own resize, a frame texture, the game's new buffers) | everything is put back as it was before the call | `ResizeBuffers` answers with the failure; the game's buffers are the ones it had, at the size it had |
+| Putting back fails as well, or the game has changed size already (Direct3D 9 after a Reset, OpenGL, Vulkan) and the frame textures cannot be made for it | no frame textures exist; no frame is taken or shown; the menu closes and a recording ends; the next resize that works ends this | Direct3D 10 to 12: "device removed" from Present, until a `ResizeBuffers` works. Direct3D 9: `D3DERR_DEVICELOST`, and its Reset tries again. Vulkan: `VK_ERROR_OUT_OF_DATE_KHR`, and the swapchain made again tries again. OpenGL: asked again once a second |
+| Native HDR cannot be switched (the swapchain's buffers in the other format) | the picture stays as it was; tried again after five seconds, not at every frame | nothing |
 
 After a lost device the way back is the game's own: a game that makes its device and swapchain again
 gets a new engine with them. PushFPS Native does not make its device again by itself.
@@ -130,7 +182,19 @@ Run by the build on every change, on Windows' software renderer (WARP) and Mesa'
   window is minimised and restored. Each game has 90 seconds to end; each log must hold the right lines
   and no refused step.
 
+- The step "A resize that fails changes nothing; presents of parts of the picture": each step of a resize
+  made to fail in Direct3D 11 and 12 test games (the swapchain's own, the frame textures, the game's
+  buffers, putting back), alone and while sizes change every third frame; the game must go on with the
+  buffers it had, or be told and get its frames back with a resize asked for again. And test games that
+  present only dirty rectangles, or dirty rectangles and a scroll: the frames shown must be the frames
+  Windows would show for them.
+
 Not run anywhere, and so not known:
+
+- **A resize that really fails** (a graphics card out of memory at 4K, a driver that refuses a format):
+  acted out by the test mode only. A failed size change in Direct3D 9, OpenGL and Vulkan, a failed switch
+  of Native HDR (the build machine has no HDR screen), and `ResizeBuffers1` with another queue have no
+  test at all.
 
 - **The keyed-mutex path.** WARP opens no keyed-mutex texture of another device, so on the build machine
   Direct3D 10 always takes the processor path. The keyed path is the same ownership code with the mutex

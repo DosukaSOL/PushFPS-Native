@@ -89,7 +89,18 @@ int main(int argc, char** argv) {
     for (int k = 0; k < a.frames; ++k) {
         testgame::pump();
         if (waitable) WaitForSingleObjectEx(waitable, 1000, TRUE);
-        const std::vector<unsigned char> px = testgame::frame(a, k);
+        // Half way: a resize to the same size, as a game does after alt-tab, with nothing of its own holding a
+        // buffer (the frame before has finished on the graphics card: waited for below).
+        if (a.resize && k == a.frames / 2) {
+            hr = swap->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, d.Flags);
+            if (FAILED(hr) && !a.resizeMayFail) return testgame::fail("ResizeBuffers", hr);
+            if (FAILED(hr)) std::printf("ResizeBuffers failed (0x%08lx): going on with the buffers as they were\n", (unsigned long)hr);
+            DXGI_SWAP_CHAIN_DESC1 after{};
+            swap->GetDesc1(&after);
+            if (after.Width != d.Width || after.Height != d.Height) return testgame::fail("the size after ResizeBuffers", E_FAIL);
+        }
+        const std::vector<unsigned char> px = testgame::drawn(a, k);
+        const testgame::Parts parts = testgame::partsFor(a, k);
         unsigned char* mapped = nullptr;
         upload->Map(0, nullptr, reinterpret_cast<void**>(&mapped));
         for (int y = 0; y < a.height; ++y) memcpy(mapped + size_t(y) * pitch, px.data() + size_t(y) * a.width * 4, size_t(a.width) * 4);
@@ -117,13 +128,35 @@ int main(int argc, char** argv) {
         src.PlacedFootprint.Footprint.Height = UINT(a.height);
         src.PlacedFootprint.Footprint.Depth = 1;
         src.PlacedFootprint.Footprint.RowPitch = pitch;
-        list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        if (parts.dirtyCount) {
+            // Only the dirty rectangles are drawn; the rest of the buffer is what it was.
+            for (UINT r = 0; r < parts.dirtyCount; ++r) {
+                const RECT& rect = parts.dirty[r];
+                const D3D12_BOX box{UINT(rect.left), UINT(rect.top), 0, UINT(rect.right), UINT(rect.bottom), 1};
+                list->CopyTextureRegion(&dst, UINT(rect.left), UINT(rect.top), 0, &src, &box);
+            }
+        } else {
+            list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        }
         std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
         list->ResourceBarrier(1, &b);
         list->Close();
         ID3D12CommandList* lists[] = {list.Get()};
         queue->ExecuteCommandLists(1, lists);
-        hr = swap->Present(UINT(a.sync), 0);
+        if (parts.dirtyCount) {
+            DXGI_PRESENT_PARAMETERS pp{};
+            pp.DirtyRectsCount = parts.dirtyCount;
+            pp.pDirtyRects = const_cast<RECT*>(parts.dirty);
+            RECT scrollRect = parts.scrollRect;
+            POINT offset = parts.offset;
+            if (parts.scroll) {
+                pp.pScrollRect = &scrollRect;
+                pp.pScrollOffset = &offset;
+            }
+            hr = swap->Present1(UINT(a.sync), 0, &pp);
+        } else {
+            hr = swap->Present(UINT(a.sync), 0);
+        }
         if (a.expectLost && (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)) return testgame::toldLost(k, hr);
         if (FAILED(hr)) return testgame::fail("Present", hr);
         queue->Signal(fence.Get(), ++value);

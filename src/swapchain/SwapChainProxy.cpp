@@ -141,7 +141,24 @@ public:
         if (out) *out = nullptr;
         return DXGI_ERROR_INVALID_CALL;
     }
-    HRESULT STDMETHODCALLTYPE Present1(UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS*) override { return present(sync, flags); }
+    // A present of only parts of the picture: dirty rectangles the game drew again, and a part of the frame
+    // before that Windows is to move (a scroll). The frame shown for it is the frame before, scrolled, with
+    // the dirty rectangles over it; the game side brings the game's buffer to exactly that before it is
+    // copied (src/swapchain/GameSide.h composePartial). Where that cannot be done the buffer is shown as it
+    // is, and the log says so once: never silently.
+    HRESULT STDMETHODCALLTYPE Present1(UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* parts) override {
+        if (parts && !(flags & DXGI_PRESENT_TEST) && (parts->DirtyRectsCount || parts->pScrollRect)) {
+            if (parts->DirtyRectsCount && !parts->pDirtyRects) return DXGI_ERROR_INVALID_CALL;
+            partial_ = true;
+            if (!side_->composePartial(index_, *parts) && !partialSaid_) {
+                partialSaid_ = true;
+                PFN_LOG("Present1: this program presents parts of its picture (%u dirty rectangles%s) in a way that cannot be put together for %s here: "
+                        "its buffer is shown as it is, which can show stale parts",
+                        parts->DirtyRectsCount, parts->pScrollRect ? ", a scroll" : "", side_->api());
+            }
+        }
+        return present(sync, flags);
+    }
     BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported() override { return FALSE; }
     HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput** out) override { return real()->GetRestrictToOutput(out); }
     HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA* c) override { return real()->SetBackgroundColor(c); }
@@ -194,7 +211,26 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE cs) override { return engine_->setColorSpace(cs); }
-    HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT count, UINT w, UINT h, DXGI_FORMAT format, UINT flags, const UINT*, IUnknown* const*) override {
+    // The same as ResizeBuffers, with the graphics card (node) each buffer lives on and the queue each is
+    // presented from. PushFPS Native's frames go through one card and one queue: anything else is refused
+    // before anything is changed, never taken and ignored.
+    HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT count, UINT w, UINT h, DXGI_FORMAT format, UINT flags, const UINT* nodes, IUnknown* const* queues) override {
+        const UINT n = count ? count : desc_.BufferCount;
+        if (n > 16) return DXGI_ERROR_INVALID_CALL;
+        for (UINT i = 0; i < n; ++i) {
+            if (nodes && nodes[i] > 1) {
+                PFN_LOG("ResizeBuffers1 refused: buffer %u is asked for on another graphics card (node mask 0x%x)", i, nodes[i]);
+                return DXGI_ERROR_INVALID_CALL;
+            }
+            if (queues && queues[i] && queues[i] != queues[0]) {
+                PFN_LOG("ResizeBuffers1 refused: the buffers are to be presented from different queues");
+                return DXGI_ERROR_INVALID_CALL;
+            }
+        }
+        if (queues && queues[0] && !side_->presentsFrom(queues[0])) {
+            PFN_LOG("ResizeBuffers1 refused: the queue named is not one this swapchain's frames can go through");
+            return DXGI_ERROR_INVALID_CALL;
+        }
         return resize(count, w, h, format, flags);
     }
 
@@ -216,6 +252,7 @@ private:
             return side_->keyed() ? Deliverer::Copied::Keyed : Deliverer::Copied::Gpu;
         });
         if (!handed && doNotWait) return DXGI_ERROR_WAS_STILL_DRAWING;
+        if (partial_) side_->afterPresent(index_);
         if (side_->bufferCount() > 1) index_ = (index_ + 1) % side_->bufferCount();
         ++presents_;
         const HRESULT st = engine_->status();
@@ -223,6 +260,12 @@ private:
         return S_OK;
     }
 
+    // All or nothing. Everything is checked before anything is changed; then the engine changes size (by
+    // itself all or nothing: when it fails it is as it was), then the game's new buffers are made aside and
+    // take the old ones' place only when every one of them exists. When they cannot be made the engine goes
+    // back to the size the game's buffers still have. So after a failure the game goes on as before with the
+    // buffers it had; where even that is impossible no frame is taken any more and the game is told
+    // (Engine::unusable).
     HRESULT resize(UINT count, UINT w, UINT h, DXGI_FORMAT format, UINT flags) {
         if (side_->buffersInUse()) {
             PFN_LOG("ResizeBuffers refused: the game still holds a back buffer");
@@ -238,18 +281,36 @@ private:
             if (w == 0) w = UINT(std::max<LONG>(rc.right - rc.left, 1));
             if (h == 0) h = UINT(std::max<LONG>(rc.bottom - rc.top, 1));
         }
-        side_->dropBuffers();
+        if (w > 16384 || h > 16384) return DXGI_ERROR_INVALID_CALL;
+        // A kind of swapchain PushFPS Native does not stand in for (at creation the game gets Windows' own
+        // for these; a swapchain cannot become one afterwards).
+        const UINT cannot = DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE | DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY | DXGI_SWAP_CHAIN_FLAG_RESTRICTED_CONTENT |
+                            DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED | DXGI_SWAP_CHAIN_FLAG_FOREGROUND_LAYER | DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO |
+                            DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO | DXGI_SWAP_CHAIN_FLAG_RESTRICT_SHARED_RESOURCE_DRIVER;
+        if (flags & cannot) {
+            PFN_LOG("ResizeBuffers refused: swapchain flags 0x%x", flags);
+            return DXGI_ERROR_INVALID_CALL;
+        }
+        ++resizes_;
         HRESULT hr = engine_->resize(w, h, storage);
+        if (FAILED(hr)) {
+            PFN_LOG("ResizeBuffers to %ux%u failed (0x%08lx): the game's buffers are as they were", w, h, static_cast<unsigned long>(hr));
+            return hr;
+        }
         std::string why;
-        if (FAILED(hr) || !side_->makeBuffers(count, w, h, format, storage, desc_.BufferUsage, desc_.SampleDesc, why)) {
-            PFN_LOG("resize failed: %s", why.c_str());
-            return FAILED(hr) ? hr : E_OUTOFMEMORY;
+        if (engine_->actOut("buffers", int(resizes_))) why = "test: the game's back buffers are taken for impossible to make";
+        if (!why.empty() || !side_->makeBuffers(count, w, h, format, storage, desc_.BufferUsage, desc_.SampleDesc, why)) {
+            const HRESULT back = engine_->resize(desc_.Width, desc_.Height, storageFormat(desc_.Format), false);
+            PFN_LOG("ResizeBuffers to %ux%u failed: %s. The game's buffers are as they were%s", w, h, why.c_str(),
+                    SUCCEEDED(back) ? "." : ", but PushFPS Native could not go back to their size: no frame is taken until a resize works.");
+            return E_OUTOFMEMORY;
         }
         desc_.BufferCount = count;
         desc_.Width = w;
         desc_.Height = h;
         desc_.Format = format;
-        desc_.Flags = flags;
+        // The waitable object is there or not as the swapchain was made (Windows does not let that change either).
+        desc_.Flags = (flags & ~UINT(DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)) | (desc_.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
         index_ = 0;
         return S_OK;
     }
@@ -264,6 +325,9 @@ private:
     std::unique_ptr<GameSide> side_;
     UINT index_ = 0;
     UINT presents_ = 0;
+    UINT resizes_ = 0;
+    bool partial_ = false;          // a present of only parts of the picture has come (Present1)
+    bool partialSaid_ = false;
     UINT maxLatency_ = 1;
     HANDLE latency_ = nullptr;
     Deliverer deliverer_;

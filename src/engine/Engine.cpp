@@ -402,8 +402,8 @@ int Engine::acquire(DWORD timeoutMs, UINT64& freeValue) {
         return -1;
     };
     // One frame waits at most: the game never runs further ahead of what is shown than that.
-    const bool ok = cv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return quit_ || lost_.load() || (queue_.empty() && freeSlot() >= 0); });
-    if (!ok || quit_ || lost_.load()) return -1;
+    const bool ok = cv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return quit_ || lost() || (queue_.empty() && freeSlot() >= 0); });
+    if (!ok || quit_ || lost()) return -1;
     const int i = freeSlot();
     if (i < 0 || !own::gameTakes(slots_[i].own, counters_)) return -1;
     freeValue = slots_[i].own.freeValue;
@@ -574,11 +574,45 @@ bool Engine::fallBackToProcessorSync(std::string& why) {
     return ok;
 }
 
-HRESULT Engine::resize(UINT width, UINT height, DXGI_FORMAT storage) {
+// Everything that depends on the frames' size, format and colour space, made for these values: the
+// swapchain's buffers, the back buffer's view, the shared frame textures, the made frames' textures, frame
+// generation's own, the menu's. `failAt` (test mode): 1 fails as the swapchain's own resize would, 2 as the
+// textures after it would.
+HRESULT Engine::applyShape(UINT width, UINT height, DXGI_FORMAT storage, DXGI_COLOR_SPACE_TYPE colorSpace, bool hdr, int failAt) {
+    backRtv_.Reset();
+    ctx_->ClearState();
+    ctx_->Flush();
+    width_ = width;
+    height_ = height;
+    storage_ = storage;
+    gameColorSpace_ = colorSpace;
+    encoding_ = encodingFor(storage_, gameColorSpace_);
+    hdrActive_ = hdr && encoding_ == 0;
+    output_ = outputFormat(hdrActive_);
+    HRESULT hr = failAt == 1 ? E_OUTOFMEMORY
+                             : swap_->ResizeBuffers(3, width_, height_, output_, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0));
+    if (FAILED(hr)) return hr;
+    outputColorSpace_ = output_ == DXGI_FORMAT_R16G16B16A16_FLOAT ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
+                        : encoding_ == 2 ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    swap_->SetColorSpace1(outputColorSpace_);
+    std::string why;
+    dropSlots();
+    if (failAt == 2) why = "test: the frame textures are taken for impossible to make";
+    if (failAt == 2 || !makeBackBufferView() || !makeSlots(why) || !makeGenerated(std::max(generatedCount_, 1), why) || !fg_.resize(width_, height_, why) ||
+        (overlay_ && !overlay_->resize(width_, height_))) {
+        PFN_LOG("resize to %ux%u %s: %s could not be made", width_, height_, formatName(storage_), why.empty() ? "a view or the menu's texture" : why.c_str());
+        return E_OUTOFMEMORY;
+    }
+    return S_OK;
+}
+
+HRESULT Engine::reshape(UINT width, UINT height, DXGI_FORMAT storage, DXGI_COLOR_SPACE_TYPE colorSpace, bool putBack) {
+    if (lost_.load()) return status_.load() == S_OK ? DXGI_ERROR_DEVICE_REMOVED : status_.load();
     if (!pause()) {
         resume();
         return DXGI_ERROR_WAS_STILL_DRAWING;
     }
+    ++resizes_;
     if (held_ >= 0) {               // the frame kept for the next pair goes back first
         const int was = held_;
         held_ = -1;
@@ -588,32 +622,50 @@ HRESULT Engine::resize(UINT width, UINT height, DXGI_FORMAT storage) {
     fg_.forget();
     if (enhancer_) enhancer_->forget();
     pacer_.reset();
-    backRtv_.Reset();
-    ctx_->ClearState();
-    ctx_->Flush();
-    width_ = width;
-    height_ = height;
-    storage_ = storage;
-    encoding_ = encodingFor(storage_, gameColorSpace_);
-    if (encoding_ != 0) hdrActive_ = false;
-    output_ = outputFormat(hdrActive_);
-    HRESULT hr = swap_->ResizeBuffers(3, width_, height_, output_, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0));
+    // What it is now, to put back when a step fails. An engine that is unusable already has nothing to put back.
+    const UINT wasWidth = width_, wasHeight = height_;
+    const DXGI_FORMAT wasStorage = storage_;
+    const DXGI_COLOR_SPACE_TYPE wasColorSpace = gameColorSpace_;
+    const bool wasHdr = hdrActive_, wasUnusable = unusable_.load();
+    const int failAt = testFault("resize", resizes_) ? 1 : testFault("resizetextures", resizes_) ? 2 : 0;
+    HRESULT hr = applyShape(width, height, storage, colorSpace, hdrActive_, failAt);
     if (SUCCEEDED(hr)) {
-        outputColorSpace_ = output_ == DXGI_FORMAT_R16G16B16A16_FLOAT ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
-                            : encoding_ == 2 ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-        swap_->SetColorSpace1(outputColorSpace_);
-        std::string why;
-        dropSlots();
-        if (!makeBackBufferView() || !makeSlots(why) || !makeGenerated(std::max(generatedCount_, 1), why) || !fg_.resize(width_, height_, why)) {
-            PFN_LOG("resize: %s", why.c_str());
-            hr = E_FAIL;
+        if (wasUnusable) {
+            unusable_ = false;
+            status_ = S_OK;
+            PFN_LOG("resize %ux%u %s: frames are taken again", width_, height_, formatName(storage_));
+        } else {
+            PFN_LOG("resize %ux%u %s: 0x%08lx", width_, height_, formatName(storage_), static_cast<unsigned long>(hr));
         }
-        if (overlay_) overlay_->resize(width_, height_);
+    } else if (putBack && !wasUnusable) {
+        const HRESULT back = applyShape(wasWidth, wasHeight, wasStorage, wasColorSpace, wasHdr, testFault("resizeback", resizes_) ? 2 : 0);
+        if (SUCCEEDED(back)) {
+            PFN_LOG("resize to %ux%u %s failed (0x%08lx): everything is as it was, at %ux%u", width, height, formatName(storage), static_cast<unsigned long>(hr), width_, height_);
+        } else {
+            PFN_LOG("resize to %ux%u %s failed (0x%08lx), and what there was could not be made again (0x%08lx): no frame is taken until a resize works; the game is told", width,
+                    height, formatName(storage), static_cast<unsigned long>(hr), static_cast<unsigned long>(back));
+            unusable_ = true;
+        }
+    } else {
+        PFN_LOG("resize to %ux%u %s failed (0x%08lx): no frame is taken until a resize works; the game is told", width, height, formatName(storage),
+                static_cast<unsigned long>(hr));
+        unusable_ = true;
     }
-    PFN_LOG("resize %ux%u %s: 0x%08lx", width_, height_, formatName(storage_), static_cast<unsigned long>(hr));
+    if (unusable_.load()) {
+        // Nothing half-made stays: no frame textures, so nothing can be copied into one of another size.
+        backRtv_.Reset();
+        dropSlots();
+        ++generation_;
+        status_ = DXGI_ERROR_DEVICE_REMOVED;
+        log::flush();
+        stopExtras(false);          // the menu closes and a recording ends; what is switched on stays for when frames come again
+    }
     resume();
+    cv_.notify_all();
     return hr;
 }
+
+HRESULT Engine::resize(UINT width, UINT height, DXGI_FORMAT storage, bool putBack) { return reshape(width, height, storage, gameColorSpace_, putBack); }
 
 HRESULT Engine::setFullscreenState(BOOL fullscreen, IDXGIOutput* target) {
     wantFullscreen_ = fullscreen != FALSE;
@@ -641,9 +693,8 @@ HRESULT Engine::setColorSpace(DXGI_COLOR_SPACE_TYPE cs) {
             return E_INVALIDARG;
     }
     if (cs == gameColorSpace_) return S_OK;
-    gameColorSpace_ = cs;
-    // A change of encoding changes the output format: the same path as a resize.
-    return resize(width_, height_, storage_);
+    // A change of encoding changes the output format: the same path as a resize, and as all or nothing.
+    return reshape(width_, height_, storage_, cs, true);
 }
 
 HRESULT Engine::setHdrMetadata(DXGI_HDR_METADATA_TYPE type, UINT size, void* data) {
@@ -669,7 +720,11 @@ void Engine::maintain() {
         if (!fallBackToProcessorSync(why)) PFN_LOG("Direct3D 10: the other way of handing frames over could not be set up (%s)", why.c_str());
     }
     const bool want = hdrWanted_.load() && encoding_ == 0 && !fullscreen_.load();
-    if (want == hdrActive_ || failed_ || lost_.load()) return;
+    if (want == hdrActive_ || failed_ || lost()) return;
+    // The output's format changes (Native HDR on or off): the swapchain's buffers are made again in the other
+    // format. When that fails they are as they were, and it is not tried again at every frame.
+    const double t = now();
+    if (t - hdrTriedAt_ < 5.0) return;
     if (!pause()) {             // tried again at the next frame
         resume();
         return;
@@ -677,16 +732,31 @@ void Engine::maintain() {
     backRtv_.Reset();
     ctx_->ClearState();
     ctx_->Flush();
-    output_ = outputFormat(want);
-    const HRESULT hr = swap_->ResizeBuffers(3, width_, height_, output_, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0));
+    const DXGI_FORMAT wanted = outputFormat(want);
+    const UINT flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
+    const HRESULT hr = testFault("output", ++outputChanges_) ? E_OUTOFMEMORY : swap_->ResizeBuffers(3, width_, height_, wanted, flags);
     if (SUCCEEDED(hr)) {
+        output_ = wanted;
         hdrActive_ = want;
         outputColorSpace_ = want ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         swap_->SetColorSpace1(outputColorSpace_);
+    } else {
+        hdrTriedAt_ = t;
     }
-    makeBackBufferView();
-    PFN_LOG("Native HDR %s: 0x%08lx", want ? "on" : "off", static_cast<unsigned long>(hr));
+    PFN_LOG("Native HDR %s: 0x%08lx%s", want ? "on" : "off", static_cast<unsigned long>(hr), FAILED(hr) ? " (the picture stays as it was; tried again in a while)" : "");
+    if (!makeBackBufferView()) {
+        // The swapchain has buffers nothing can be drawn into: nothing would be shown, so it is not passed off
+        // as a working picture.
+        PFN_LOG("the back buffer could not be used after a change of the output's format: no frame is taken until a resize works; the game is told");
+        unusable_ = true;
+        dropSlots();
+        ++generation_;
+        status_ = DXGI_ERROR_DEVICE_REMOVED;
+        log::flush();
+        stopExtras(false);
+    }
     resume();
+    cv_.notify_all();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -735,9 +805,9 @@ void Engine::presenterMain() {
 }
 
 // The menu gives the game its keys and mouse back, and a recording in progress is finished and closed.
-void Engine::stopExtras() {
+void Engine::stopExtras(bool forGood) {
     hooks::g_menuOpen.store(false);
-    if (enhancer_) enhancer_->stop();
+    if (forGood && enhancer_) enhancer_->stop();
     if (!recorder_) return;
     const rec::Status st = recorder_->status();
     if (st.recording) recorder_->act(rec::Recorder::Action::ToggleRecording);

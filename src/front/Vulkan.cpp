@@ -579,7 +579,10 @@ Swapchain* makeSwapchain(Device& d, const VkSwapchainCreateInfoKHR& ci, std::str
     if (old && old->hwnd == hwnd && old->engine) {
         // The old one is retired: images already acquired from it may still be presented, and are dropped.
         s->engine = std::move(old->engine);
-        s->engine->resize(ci.imageExtent.width, ci.imageExtent.height, storage);
+        // The game has its new size already: the old one is of no use, so nothing is put back. An engine that
+        // could not make its frame textures takes no frame; the game's presents answer "out of date", it
+        // makes its swapchain again, and this is tried again.
+        s->engine->resize(ci.imageExtent.width, ci.imageExtent.height, storage, false);
     } else {
         Engine::Init init;
         init.luid = luidOf(d, hwnd);
@@ -695,7 +698,7 @@ VkResult present(Queue& q, const VkPresentInfoKHR& info) {
         if (submitted) waited = true;
         s->images[index].acquired = false;
         // PushFPS Native's own graphics device is gone: nothing is shown any more, and the game is told so.
-        const VkResult r = s->engine->lost() ? VK_ERROR_DEVICE_LOST : windowMatches(*s) ? VK_SUCCESS : VK_SUBOPTIMAL_KHR;
+        const VkResult r = s->engine->unusable() ? VK_ERROR_OUT_OF_DATE_KHR : s->engine->lost() ? VK_ERROR_DEVICE_LOST : windowMatches(*s) ? VK_SUCCESS : VK_SUBOPTIMAL_KHR;
         if (info.pResults) info.pResults[i] = r;
         if (r != VK_SUCCESS && overall != VK_ERROR_DEVICE_LOST) overall = r;
     }

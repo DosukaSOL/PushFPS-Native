@@ -151,6 +151,7 @@ struct Front {
     std::unique_ptr<Engine> engine;
     Deliverer deliverer;
     UINT width = 0, height = 0;
+    ULONGLONG resizeTriedAt = 0;      // when the engine was last asked for the window's size
     bool interop = false;
     front::Copier11 copier;
     ComPtr<ID3D11Texture2D> target;       // what OpenGL blits into (WGL_NV_DX_interop2)
@@ -363,12 +364,18 @@ bool swap(HDC dc) {
     UINT w = 0, h = 0;
     clientSize(hwnd, w, h);
     const bool resized = w != f->width || h != f->height;
-    if (resized) {
+    // The window has its new size already: the old one is of no use, so nothing is put back. An engine that
+    // could not make its frame textures for it is asked again, at most once a second; until then no frame
+    // is taken.
+    const bool again = !resized && f->engine->unusable() && GetTickCount64() - f->resizeTriedAt > 1000;
+    if (resized || again) {
         f->width = w;
         f->height = h;
-        f->engine->resize(w, h, f->engine->storage());
+        f->resizeTriedAt = GetTickCount64();
+        f->engine->resize(w, h, f->engine->storage(), false);
     }
-    if (f->context != context || resized) {
+    if (f->engine->unusable()) return true;
+    if (f->context != context || resized || again) {
         if (f->context != context) loadForContext();
         f->context = context;
         if (f->interop && !makeInterop(*f, dc)) {

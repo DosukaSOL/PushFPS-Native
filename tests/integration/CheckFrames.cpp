@@ -90,9 +90,13 @@ int main(int argc, char** argv) {
     // --enhanced: AI picture enhancement was on. Once it runs, the real frames of a pair are its enhanced
     // pictures, not the test game's own: such a pair is checked against the reference alone (the frames made
     // between two enhanced pictures are the reference's frames between those two pictures).
+    // --dirty, --scroll: the game presented only parts of its picture (Present1); the frames it showed are
+    // then the frames Windows would show for those parts (testgame::Shown), not the frames it drew.
     bool wantDepth = false, enhanced = false;
     for (int i = 5; i < argc; ++i) {
         if (std::string(argv[i]) == "--bgra") a.bgra = true;
+        if (std::string(argv[i]) == "--dirty") a.parts = 1;
+        if (std::string(argv[i]) == "--scroll") a.parts = 2;
         if (std::string(argv[i]) == "--depth") wantDepth = true;
         if (std::string(argv[i]) == "--enhanced") enhanced = true;
     }
@@ -100,7 +104,11 @@ int main(int argc, char** argv) {
 
     // The test game's frames, as it stored them (8-bit), to find which ones each pair holds.
     std::vector<Image> frames;
-    for (int k = 0; k < 200; ++k) frames.push_back(from8(testgame::frame(a, k), w, h, a.bgra));
+    testgame::Shown shownFrames;
+    for (int k = 0; k < 200; ++k) {
+        shownFrames.next(a, k);
+        frames.push_back(from8(shownFrames.px, w, h, a.bgra));
+    }
     // A 32-bit test game computes its scene with the 32-bit runtime's float functions, which can differ from
     // this 64-bit program's in the last step of a few pixels: a frame is the closest one within 3 of 255
     // (the scene's frames differ from each other far more than that).
@@ -215,9 +223,12 @@ int main(int argc, char** argv) {
             Image G = fromHalf(rg, w, h);
             const float t = float(j) / float(m);
             const Image ref = haveDepth ? pfn::fg::interpolate(an, A2, B2, t, &still, 0, &depthA, &depthB) : pfn::fg::interpolate(an, A2, B2, t, &still);
-            if (enhancedPair) {
+            if (enhancedPair || a.parts) {
+                // No truth to compare with: these real frames are not the scene at a moment (enhanced
+                // pictures; or frames put together from parts).
                 const double pRef = pfn::fg::psnr(G, ref);
-                std::printf("pair %3d (enhanced pictures) t=%.2f: card vs reference %6.2f dB%s\n", p, t, pRef, an.cut ? " [cut]" : "");
+                std::printf("pair %3d (%s) t=%.2f: card vs reference %6.2f dB%s\n", p, enhancedPair ? "enhanced pictures" : "frames presented in parts", t, pRef,
+                            an.cut ? " [cut]" : "");
                 sumRef += pRef;
                 minRef = std::min(minRef, pRef);
                 ++count;

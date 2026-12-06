@@ -31,6 +31,9 @@ struct Args {
     double seconds = 0;          // Direct3D 11: frames are shown for at least this long (after the --frames it asks for)
     bool expectLost = false;     // the test has PushFPS Native act out a lost graphics device: the game must be told (and then ends well)
     bool stress = false;         // Direct3D 11: a resize to another size every third frame, the window minimised and restored in between
+    int parts = 0;               // Present1 with only parts of the picture: 1 dirty rectangles, 2 dirty rectangles and a scroll
+    bool resizeMayFail = false;  // a ResizeBuffers that fails is not the end: the game goes on with the buffers it had, as a careful game does
+    bool resizeAgain = false;    // told that its device is gone right after a failed resize, the game asks for the resize once more
 };
 
 inline Args parse(int argc, char** argv) {
@@ -51,6 +54,10 @@ inline Args parse(int argc, char** argv) {
         else if (s == "--seconds" && i + 1 < argc) a.seconds = std::atof(argv[++i]);
         else if (s == "--expect-lost") a.expectLost = true;
         else if (s == "--stress") a.stress = true;
+        else if (s == "--dirty") a.parts = 1;
+        else if (s == "--scroll") a.parts = 2;
+        else if (s == "--resize-may-fail") a.resizeMayFail = true;
+        else if (s == "--resize-again") a.resizeMayFail = a.resizeAgain = true;
     }
     return a;
 }
@@ -117,7 +124,8 @@ inline std::vector<float> depthValues(const Args& a, int k) {
     return d;
 }
 
-inline std::vector<unsigned char> frame(const Args& a, int k) {
+// What the game draws for frame k, whole.
+inline std::vector<unsigned char> drawn(const Args& a, int k) {
     const pfn::fg::Image im = a.pretty ? landscape(a.width, a.height, float(k)) : scene::draw(a.width, a.height, spec(), float(k));
     std::vector<unsigned char> px(size_t(a.width) * a.height * 4);
     for (size_t p = 0; p < size_t(a.width) * a.height; ++p) {
@@ -129,6 +137,62 @@ inline std::vector<unsigned char> frame(const Args& a, int k) {
     }
     return px;
 }
+
+inline std::vector<unsigned char> frame(const Args& a, int k) { return drawn(a, k); }
+
+// --dirty and --scroll: from the second frame on the game draws only parts of its picture and presents them
+// with Present1. Frame k's parts: a band across the picture and a box, both wandering; with --scroll also
+// the middle of the frame before, moved by a few pixels.
+struct Parts {
+    RECT dirty[2];
+    UINT dirtyCount = 0;
+    bool scroll = false;
+    RECT scrollRect{};
+    POINT offset{};
+};
+inline Parts partsFor(const Args& a, int k) {
+    Parts p;
+    if (!a.parts || k <= 0) return p;
+    const LONG w = a.width, h = a.height;
+    const LONG bandTop = LONG(k * 23) % (h - 40), boxLeft = LONG(k * 31) % (w - 64), boxTop = LONG(k * 17) % (h - 48);
+    p.dirty[0] = RECT{0, bandTop, w, bandTop + 40};
+    p.dirty[1] = RECT{boxLeft, boxTop, boxLeft + 64, boxTop + 48};
+    p.dirtyCount = 2;
+    // The scroll from the third frame on: the second is the first present of parts, which starts the keeping
+    // of the frame shown that a scroll needs (Direct3D 11 has it exactly from the present after).
+    if (a.parts == 2 && k >= 2) {
+        p.scroll = true;
+        p.scrollRect = RECT{16, 16, w - 16, h - 16};
+        p.offset = POINT{(k % 2) ? 8 : -6, (k % 3) ? -4 : 6};
+    }
+    return p;
+}
+
+// The frames such a game shows, one after the other: what Windows shows for a present of parts is the frame
+// before, its scrolled part moved, with the dirty rectangles as the game drew them over it. (Without --dirty
+// or --scroll every frame is the frame drawn.)
+struct Shown {
+    std::vector<unsigned char> px;
+    void next(const Args& a, int k) {
+        const std::vector<unsigned char> full = drawn(a, k);
+        const Parts p = partsFor(a, k);
+        if (!p.dirtyCount || px.size() != full.size()) {
+            px = full;
+            return;
+        }
+        const LONG w = a.width, h = a.height;
+        const std::vector<unsigned char> before = px;
+        if (p.scroll) {
+            const LONG left = std::max(p.scrollRect.left, std::max<LONG>(0, p.offset.x)), top = std::max(p.scrollRect.top, std::max<LONG>(0, p.offset.y));
+            const LONG right = std::min(p.scrollRect.right, std::min(w, w + p.offset.x)), bottom = std::min(p.scrollRect.bottom, std::min(h, h + p.offset.y));
+            for (LONG y = top; y < bottom; ++y)
+                for (LONG x = left; x < right; ++x) std::memcpy(&px[(size_t(y) * w + x) * 4], &before[(size_t(y - p.offset.y) * w + (x - p.offset.x)) * 4], 4);
+        }
+        for (UINT i = 0; i < p.dirtyCount; ++i)
+            for (LONG y = p.dirty[i].top; y < p.dirty[i].bottom; ++y)
+                std::memcpy(&px[(size_t(y) * w + p.dirty[i].left) * 4], &full[(size_t(y) * w + p.dirty[i].left) * 4], size_t(p.dirty[i].right - p.dirty[i].left) * 4);
+    }
+};
 
 inline LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_CLOSE) { PostQuitMessage(0); return 0; }
