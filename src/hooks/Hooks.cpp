@@ -107,6 +107,7 @@ HRESULT STDMETHODCALLTYPE hookCreateSwapChainForHwnd(IDXGIFactory2* factory, IUn
     DXGI_SWAP_CHAIN_DESC1 d1 = *desc;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC f{};
     f.Windowed = TRUE;
+    f.RefreshRate.Denominator = 1;      // what Windows' own swapchain says it has when none was given: 0/1
     if (fs) f = *fs;
     const HRESULT hr = createSwapChainProxy(factory, device, hwnd, d1, f, output, out);
     if (hr == S_FALSE) return g_createSwapChainForHwnd(factory, device, hwnd, desc, fs, output, out);

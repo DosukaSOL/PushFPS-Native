@@ -2,3 +2,4 @@
 # One a line: the call as tests/games/SwapContract.cpp names it | why. The build holds every other answer
 # to Windows' own (step "The swapchain's answers, held against Windows' own"); docs/DXGI_CONTRACT.md has
 # the same list for people.
+CheckColorSpaceSupport HDR10 (an 8-bit swapchain) | Windows says an 8-bit swapchain can be presented as HDR10. PushFPS Native has a path for HDR10 from a 10-bit picture only: it says no here and refuses SetColorSpace1 for it, because taken it would be shown as plain sRGB.

@@ -68,7 +68,16 @@ static void pump() {
     }
 }
 
+// A fault anywhere (in Windows' own code as well) is said, so the build's log shows after which line.
+static LONG WINAPI died(EXCEPTION_POINTERS* e) {
+    std::printf("THE PROGRAM FAULTED (0x%08lx) after the line above\n", static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode));
+    std::fflush(stdout);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);      // every line is out before the next call is made
+    SetUnhandledExceptionFilter(died);
     bool d3d12 = false, waitable = false, sequential = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -326,9 +335,13 @@ int main(int argc, char** argv) {
         UINT after = 0;
         s0->GetLastPresentCount(&after);
         line("Present as a test only", "%s, counted as a present %s, the buffer moved on %s", code(hr), yes(after != before), yes(s3->GetCurrentBackBufferIndex() != index));
-        DXGI_PRESENT_PARAMETERS parts{};
-        parts.DirtyRectsCount = 1;
-        line("Present1 with dirty rectangles announced and none given", "%s", code(s1->Present1(1, 0, &parts)));
+        // (Not asked of a flip-sequential swapchain: that kind reads the rectangles it is told of, and
+        // Windows' own then reads from nowhere and the program ends. Found in the build's first run.)
+        if (!sequential) {
+            DXGI_PRESENT_PARAMETERS parts{};
+            parts.DirtyRectsCount = 1;
+            line("Present1 with dirty rectangles announced and none given", "%s", code(s1->Present1(1, 0, &parts)));
+        }
         s0->GetLastPresentCount(&before);
         const DXGI_PRESENT_PARAMETERS whole{};
         hr = s1->Present1(1, 0, &whole);

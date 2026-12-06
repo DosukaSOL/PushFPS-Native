@@ -73,19 +73,19 @@ public:
     // IDXGIDeviceSubObject. What the swapchain was made with: a Direct3D 10 or 11 device, or with Direct3D 12
     // the queue it presents from. As Windows' own swapchain does, a Direct3D 12 one also answers for the
     // device the queue belongs to (programs ask it for exactly that).
+    // (Held against Windows' own in the build: a Direct3D 12 swapchain answers for the device its queue
+    // belongs to and for nothing else; asked for the queue itself, Windows says E_NOINTERFACE.)
     HRESULT STDMETHODCALLTYPE GetDevice(REFIID riid, void** out) override {
         if (!out) return E_POINTER;
-        const HRESULT hr = device_->QueryInterface(riid, out);
-        if (hr != E_NOINTERFACE) return hr;
         ComPtr<ID3D12CommandQueue> queue;
         if (SUCCEEDED(device_.As(&queue))) return queue->GetDevice(riid, out);
-        return hr;
+        return device_->QueryInterface(riid, out);
     }
 
     // IDXGISwapChain
     HRESULT STDMETHODCALLTYPE Present(UINT sync, UINT flags) override { return present(sync, flags); }
     HRESULT STDMETHODCALLTYPE GetBuffer(UINT index, REFIID riid, void** out) override {
-        if (!out) return E_POINTER;
+        if (!out) return DXGI_ERROR_INVALID_CALL;      // Windows' own answer for it, not E_POINTER
         *out = nullptr;
         if (index >= desc_.BufferCount) return DXGI_ERROR_INVALID_CALL;
         // With Direct3D 11 the game always draws into buffer 0, as with a real swapchain.
@@ -98,7 +98,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL* fs, IDXGIOutput** target) override { return engine_->getFullscreenState(fs, target); }
     HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC* d) override {
-        if (!d) return E_POINTER;
+        if (!d) return E_INVALIDARG;                   // Windows' own answer for it, not E_POINTER
         *d = DXGI_SWAP_CHAIN_DESC{};
         d->BufferDesc.Width = desc_.Width;
         d->BufferDesc.Height = desc_.Height;
@@ -211,9 +211,12 @@ public:
     HRESULT STDMETHODCALLTYPE GetSourceSize(UINT* w, UINT* h) override { return real()->GetSourceSize(w, h); }
     // Only a swapchain made with the waitable object has a frame latency of its own; Windows refuses these
     // two for any other, and so does this.
+    // (Windows takes more than the sixteen its documentation names; so does this. What is kept waiting for
+    // the game is sixteen frames at most all the same.)
     HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT n) override {
-        if (!latency_ || n < 1 || n > 16) return DXGI_ERROR_INVALID_CALL;
-        if (n > maxLatency_) ReleaseSemaphore(latency_, LONG(n - maxLatency_), nullptr);
+        if (!latency_ || n < 1) return DXGI_ERROR_INVALID_CALL;
+        const UINT held = std::min<UINT>(n, 16), was = std::min<UINT>(maxLatency_, 16);
+        if (held > was) ReleaseSemaphore(latency_, LONG(held - was), nullptr);
         maxLatency_ = n;
         return S_OK;
     }
@@ -317,7 +320,7 @@ private:
         if (count == 0) count = desc_.BufferCount;
         if (format == DXGI_FORMAT_UNKNOWN) format = desc_.Format;
         const DXGI_FORMAT storage = storageFormat(format);
-        if (storage == DXGI_FORMAT_UNKNOWN || count > 16) return DXGI_ERROR_INVALID_CALL;
+        if (storage == DXGI_FORMAT_UNKNOWN || count > 16) return E_INVALIDARG;      // as Windows answers a format or a count it does not take
         if (w == 0 || h == 0) {
             RECT rc{};
             GetClientRect(hwnd_, &rc);

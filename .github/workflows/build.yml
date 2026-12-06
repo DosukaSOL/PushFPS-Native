@@ -2150,9 +2150,12 @@ jobs:
           $exe = "$dir\TestGame11.exe"
           Copy-Item "$env:TESTS\TestGame11.exe" $exe
           # The last output line that begins with { is the answer, and its schema is 1.
-          function Check { $out = @(& $script:NativeApp --check $exe --json); $code = $LASTEXITCODE; $global:LASTEXITCODE = 0
-            $line = @($out | Where-Object { "$_".Trim().StartsWith("{") }) | Select-Object -Last 1
-            if (-not $line) { throw "the check printed no JSON line" }
+          # (Through a pipe, as the other steps ask the app: it is a window program, and PowerShell waits for
+          # one and takes its output only then.)
+          function Check { $text = (& $script:NativeApp --check $exe --json | Out-String); $code = $LASTEXITCODE; $global:LASTEXITCODE = 0
+            $script:checks++
+            $line = @($text -split "`r?`n" | Where-Object { $_.Trim().StartsWith("{") }) | Select-Object -Last 1
+            if (-not $line) { throw "check number $($script:checks) printed no JSON line; it printed: '$text'" }
             $j = $line | ConvertFrom-Json
             if ($j.schema -ne 1) { throw "the check's schema is $($j.schema), and PushFPS reads only schema 1" }
             if ($j.code -ne $code) { throw "the check's code ($($j.code)) is not its exit code ($code)" }

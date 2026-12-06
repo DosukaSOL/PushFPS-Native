@@ -33,7 +33,7 @@ PushFPS Native presents with, which is on the same window and has the same size.
 | `QueryInterface` | Own: `IUnknown`, `IDXGIObject`, `IDXGIDeviceSubObject`, `IDXGISwapChain` to `IDXGISwapChain4`. Anything else `E_NOINTERFACE` |
 | `SetPrivateData`, `SetPrivateDataInterface`, `GetPrivateData` | Windows (kept on the swapchain PushFPS Native presents with; what is set is what is read) |
 | `GetParent` | Own: the factory the game made it with |
-| `GetDevice` | Own: the device the game made it with. A Direct3D 12 swapchain answers for its queue and, as Windows' does, for the queue's device |
+| `GetDevice` | Own: the device the game made it with. A Direct3D 12 swapchain answers for the device its queue belongs to and, as Windows' does, not for the queue itself (`E_NOINTERFACE`) |
 
 ### IDXGISwapChain
 
@@ -66,7 +66,7 @@ PushFPS Native presents with, which is on the same window and has the same size.
 | Call | Answer |
 |---|---|
 | `SetSourceSize`, `GetSourceSize` | Windows. The part of the buffers the game names is the part Windows shows. Frames are made from the whole buffer, and the menu and recordings are of the whole buffer; the log says once that the game uses it |
-| `SetMaximumFrameLatency`, `GetMaximumFrameLatency` | Own, for a swapchain made with the waitable object (1 to 16). `DXGI_ERROR_INVALID_CALL` for any other, as Windows answers |
+| `SetMaximumFrameLatency`, `GetMaximumFrameLatency` | Own, for a swapchain made with the waitable object: 1 or more (Windows takes more than the 16 its documentation names, and so does this; at most 16 frames are kept waiting all the same). `DXGI_ERROR_INVALID_CALL` for 0 and for any other swapchain, as Windows answers |
 | `GetFrameLatencyWaitableObject` | Own: a handle the game closes, signalled once for every frame of the game's that has been shown, and also for a present that handed no frame over (a game that waits before every frame never waits for a frame that will not come). Null for a swapchain made without it |
 | `SetMatrixTransform`, `GetMatrixTransform` | `DXGI_ERROR_INVALID_CALL`: only a composition swapchain has one, and that is never PushFPS Native's |
 
@@ -76,7 +76,7 @@ PushFPS Native presents with, which is on the same window and has the same size.
 |---|---|
 | `GetCurrentBackBufferIndex` | Own: the buffer the game draws into next (Direct3D 12: each in turn; Direct3D 11: 0) |
 | `CheckColorSpaceSupport` | Own: sRGB always; HDR10 for a 10-bit swapchain when the screen is in HDR; scRGB for a 16-bit float swapchain. Nothing else |
-| `SetColorSpace1` | Own: the engine takes the game's colour space as the meaning of its frames |
+| `SetColorSpace1` | Own: the engine takes the game's colour space as the meaning of its frames. Exactly what `CheckColorSpaceSupport` names is taken (HDR10 from a 10-bit swapchain also on a screen that is not in HDR); anything else is `E_INVALIDARG` |
 | `ResizeBuffers1` | Own, as `ResizeBuffers`. Refused with `DXGI_ERROR_INVALID_CALL` when a buffer is asked for on another graphics card, when buffers are to be presented from different queues, or from a queue the frames cannot go through |
 
 ### IDXGISwapChain4
@@ -93,7 +93,20 @@ Native installed for it. Direct3D 11 and 12, with and without the waitable objec
 sequential. Every answer must be Windows', word for word, but for the ones listed here with their reason
 (`tests/ci/swap-contract-allowed.txt` is the same list for the build):
 
-*None so far: filled in from the build's first run.*
+| The call | Windows | PushFPS Native | Why |
+|---|---|---|---|
+| `CheckColorSpaceSupport` for HDR10 on an 8-bit swapchain | can be presented | cannot | PushFPS Native has a path for HDR10 from a 10-bit picture only. Saying yes and then showing the picture as plain sRGB would be taking it and ignoring it, so it says no and refuses `SetColorSpace1` for it |
+
+The first run of the comparison (Windows Server 2022, the software renderer) found seven answers that
+differed without a reason, and they are Windows' now: `GetDesc` and `GetBuffer` with no place for the
+answer (`E_INVALIDARG`, `DXGI_ERROR_INVALID_CALL`), the refresh rate of a swapchain made without a
+fullscreen description (0/1), `ResizeBuffers` to a format or a count Windows does not take
+(`E_INVALIDARG`), `SetMaximumFrameLatency` above 16 (taken), and a Direct3D 12 swapchain asked for its
+queue through `GetDevice` (`E_NOINTERFACE`: Windows answers only for the queue's device).
+
+One thing is not asked of a flip-sequential swapchain: `Present1` with dirty rectangles announced and no
+rectangles given. Windows' own swapchain of that kind reads the rectangles from nowhere and the program
+ends; PushFPS Native answers `DXGI_ERROR_INVALID_CALL`.
 
 ## What this does not cover
 

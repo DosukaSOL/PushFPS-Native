@@ -702,14 +702,14 @@ HRESULT Engine::setFullscreenState(BOOL fullscreen, IDXGIOutput* target) {
 HRESULT Engine::getFullscreenState(BOOL* fullscreen, IDXGIOutput** target) { return swap_->GetFullscreenState(fullscreen, target); }
 
 HRESULT Engine::setColorSpace(DXGI_COLOR_SPACE_TYPE cs) {
-    UINT support = 0;
-    if (FAILED(swap_->CheckColorSpaceSupport(cs, &support)) || !(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)) {
-        // The game's own buffers may be HDR10 while PushFPS Native's are made for Native HDR: say yes
-        // to what the game's format can carry, and follow it.
-        if (!(storage_ == DXGI_FORMAT_R10G10B10A2_UNORM && cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) &&
-            !(storage_ == DXGI_FORMAT_R16G16B16A16_FLOAT && cs == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709) && cs != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
-            return E_INVALIDARG;
-    }
+    // Taken: what PushFPS Native has a path for, and nothing else (encodingFor): sRGB; HDR10 from a 10-bit
+    // picture; scRGB from a 16-bit float one. The game's own buffers may be HDR10 while PushFPS Native's
+    // are made for Native HDR: it says yes to what the game's format can carry, and follows it. Anything
+    // else is refused, also where Windows would take it (an 8-bit picture declared as HDR10, a wide-gamut
+    // SDR space): taken, it would be shown as plain sRGB, which is taking it and ignoring it.
+    if (!(storage_ == DXGI_FORMAT_R10G10B10A2_UNORM && cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) &&
+        !(storage_ == DXGI_FORMAT_R16G16B16A16_FLOAT && cs == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709) && cs != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
+        return E_INVALIDARG;
     if (cs == gameColorSpace_) return S_OK;
     // A change of encoding changes the output format: the same path as a resize, and as all or nothing.
     return reshape(width_, height_, storage_, cs, true);
