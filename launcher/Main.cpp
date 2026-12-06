@@ -83,7 +83,12 @@ std::string jsonText(const std::string& v) {
 }
 
 // What --check finds, for a program to read: every field the app's own window shows.
-std::string checkJson(const Scan& s, int code, bool keepOther) {
+// The game's own settings file, and the app's log of what it changed (both defined further down).
+Settings loadSettings(const std::wstring& exe);
+bool setEnabled(const std::wstring& exe, bool on, std::wstring& message);
+void appLog(const wchar_t* action, const std::wstring& exe, int code, const std::wstring& message);
+
+std::string checkJson(const Scan& s, int code, bool keepOther, bool enabled) {
     const char* dxgi = s.dxgi == Scan::Dxgi::None ? "none" : s.dxgi == Scan::Dxgi::Ours ? "ours" : "other";
     std::string j = "{\"schema\":1";
     j += ",\"code\":" + std::to_string(code);
@@ -109,7 +114,7 @@ std::string checkJson(const Scan& s, int code, bool keepOther) {
     j += ",\"onlineReason\":" + jsonText(s.onlineReason);
     // Added with 1.2 (revision 2). Older fields keep their names and meanings; a reader that does not know
     // these ignores them.
-    j += ",\"revision\":2";
+    j += ",\"revision\":3";
     const char* record = s.record == Scan::Record::Ok ? "ok" : s.record == Scan::Record::Missing ? "missing" : s.record == Scan::Record::Stale ? "stale" : "none";
     j += std::string(",\"record\":\"") + record + "\"";
     j += ",\"target\":" + jsonText(s.oursTarget);
@@ -123,6 +128,9 @@ std::string checkJson(const Scan& s, int code, bool keepOther) {
     j += std::string(",\"playsOffline\":") + (s.playsOffline ? "true" : "false");
     j += std::string(",\"singlePlayer\":") + (s.singlePlayer ? "true" : "false");
     j += ",\"store\":" + jsonText(s.store);
+    // Added with revision 3: whether PushFPS Native is switched on for this game (--disable, --enable, the
+    // app's switch). Off: it stays beside the game and does nothing in it.
+    j += std::string(",\"enabled\":") + (enabled ? "true" : "false");
     j += ",\"plan\":[";
     bool first = true;
     for (const std::string& line : s.plan(keepOther)) {
@@ -213,7 +221,7 @@ int commandLine(int argc, wchar_t** argv) {
         return 0;
     }
     if (argc < 3) {
-        out(L"usage: --check|--install|--remove|--repair <game.exe> [--keep-other] [--offline] [--confirm-single-player] [--as <library>] [--json]");
+        out(L"usage: --check|--install|--remove|--repair|--disable|--enable <game.exe> [--keep-other] [--offline] [--confirm-single-player] [--as <library>] [--json]");
         return 2;
     }
     const std::wstring exe = argv[2];
@@ -232,7 +240,7 @@ int commandLine(int argc, wchar_t** argv) {
     if (cmd == L"--check" && json) {
         const Scan s = scan(exe, as);
         const int code = checkCode(s);
-        out(paths::widen(checkJson(s, code, keep)));
+        out(paths::widen(checkJson(s, code, keep, loadSettings(exe).enabled)));
         return code;
     }
     if (cmd == L"--check") {
@@ -259,6 +267,14 @@ int commandLine(int argc, wchar_t** argv) {
     }
     std::wstring message;
     Result r = Result::Failed;
+    if (cmd == L"--disable" || cmd == L"--enable") {
+        // Switched off, PushFPS Native stays beside the game and does nothing in it: the way out when a game
+        // does not start, without starting it and without touching its folder.
+        const bool ok = setEnabled(exe, cmd == L"--enable", message);
+        appLog(cmd == L"--enable" ? L"switch on" : L"switch off", exe, ok ? 0 : 1, message);
+        out(message);
+        return ok ? 0 : 1;
+    }
     if (cmd == L"--install") {
         out(L"PushFPS Native is only for single-player games without anti-cheat: anti-cheat software cannot tell it from a cheat.");
         r = install(exe, dll64(), dll86(), keep, offline, single, as, message);
@@ -270,6 +286,7 @@ int commandLine(int argc, wchar_t** argv) {
         out(L"unknown command");
         return 2;
     }
+    appLog(cmd.c_str() + 2, exe, resultCode(r), message);
     out(message);
     return resultCode(r);
 }
@@ -318,6 +335,59 @@ Settings loadSettings(const std::wstring& exe) {
 }
 
 void saveSettings(const std::wstring& exe, const Settings& s) { paths::writeFileAtomically(paths::settingsFile(fileOf(exe)), settings_file::write(s)); }
+
+// PushFPS Native switched off or on for one game, in the game's settings file (which the DLL reads before it
+// does anything). Works whatever state that file is in: one that cannot be made sense of is read as the
+// defaults and written anew, with the old one kept beside it. Read back afterwards: the answer is what the
+// file says, not what was meant to be written.
+bool setEnabled(const std::wstring& exe, bool on, std::wstring& message) {
+    const std::wstring file = paths::settingsFile(fileOf(exe));
+    std::string before;
+    const bool had = paths::readFile(file, before, 1024 * 1024);
+    Settings s = settings_file::parse(before);
+    // Not a settings file as PushFPS Native writes one (damaged, cut off, something else's, or too large to
+    // be one): moved aside under a name of its own, not thrown away, and a clean file takes its place.
+    const bool there = GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool damaged = there && (!had || (!before.empty() && !settings_file::looksWritten(before)));
+    const bool kept = damaged && MoveFileExW(file.c_str(), (file + L".damaged").c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+    s.enabled = on;
+    const bool written = paths::writeFileAtomically(file, settings_file::write(s));
+    std::string after;
+    const bool reads = paths::readFile(file, after, 1024 * 1024) && settings_file::looksWritten(after) && settings_file::parse(after).enabled == on;
+    if (!written || !reads) {
+        message = L"The settings of this game could not be written (" + file +
+                  L"): nothing was switched. To take PushFPS Native out of the game without them, use Remove.";
+        return false;
+    }
+    message = on ? L"Switched on for this game."
+                 : L"Switched off for this game: PushFPS Native stays beside it and does nothing in it, and Windows shows the game by itself, until you switch it on again.";
+    message += L" The game reads this when it starts: close it first if it is still running.";
+    if (damaged)
+        message += kept ? L" The game's settings file could not be made sense of: it was kept as " + fileOf(file) + L".damaged, and a new one with the standard settings was written."
+                        : L" The game's settings file could not be made sense of: a new one with the standard settings was written.";
+    return true;
+}
+
+// What the app changed, when, and how it ended: %LOCALAPPDATA%\PushFPS Native\logs\app.log. It stays on this
+// PC. The newest half is kept when it grows past half a megabyte.
+void appLog(const wchar_t* action, const std::wstring& exe, int code, const std::wstring& message) {
+    const std::wstring file = paths::dataFolder() + L"\\logs\\app.log";
+    std::string text;
+    paths::readFile(file, text, 4 * 1024 * 1024);
+    if (text.size() > 512 * 1024) {
+        const size_t cut = text.find('\n', text.size() - 256 * 1024);
+        text = cut == std::string::npos ? std::string() : text.substr(cut + 1);
+    }
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char when[40];
+    std::snprintf(when, sizeof when, "%04u-%02u-%02u %02u:%02u:%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    std::string line = std::string(when) + "  " + PFN_VERSION_STRING + "  " + paths::narrow(action) + "  " + paths::narrow(exe) + "  -> " + std::to_string(code) + "  " +
+                       paths::narrow(message);
+    for (char& c : line)
+        if (c == '\n' || c == '\r') c = ' ';
+    paths::writeFileAtomically(file, text + line + "\n");
+}
 
 // Runs this app again as administrator for one install or removal; returns its exit code.
 int elevated(const std::wstring& args) {
@@ -567,6 +637,16 @@ struct Ui {
             rescan();
         }
         messageBad = r != Result::Ok;
+        appLog(a == Action::Install ? L"install" : a == Action::Remove ? L"remove" : L"repair", exe, resultCode(r), message);
+    }
+
+    // Switched off, PushFPS Native stays beside the game and does nothing in it.
+    void switchOn(bool on) {
+        const std::wstring exe = data.games[size_t(selected)];
+        const bool ok = setEnabled(exe, on, message);
+        messageBad = !ok;
+        settings = loadSettings(exe);
+        appLog(on ? L"switch on" : L"switch off", exe, ok ? 0 : 1, message);
     }
 };
 
@@ -809,9 +889,15 @@ void drawGame(Ui& ui) {
         ImGui::SameLine();
         if (ImGui::Button("Remove")) ui.act(Ui::Action::Remove);
     }
-    if (s.interrupted || (oursHere && s.needsRepair())) {
+    // Always there while PushFPS Native is beside the game, not only when the app sees something wrong: a
+    // game that does not start is reason enough to put its own file and notes back.
+    if (s.interrupted || oursHere) {
         ImGui::SameLine();
         if (ImGui::Button("Repair")) ui.act(Ui::Action::Repair);
+    }
+    if (oursHere) {
+        ImGui::SameLine();
+        if (ImGui::Button(ui.settings.enabled ? "Switch off for this game" : "Switch on again")) ui.switchOn(!ui.settings.enabled);
     }
     ImGui::SameLine();
     if (ImGui::Button("Open folder")) ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + exe + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
@@ -823,6 +909,25 @@ void drawGame(Ui& ui) {
         return;
     }
     if (!ui.message.empty()) wrapped(ui.messageBad ? kBad : kGreen, paths::narrow(ui.message).c_str());
+    if (oursHere) {
+        if (!ui.settings.enabled) wrapped(kWarn, "Switched off for this game: PushFPS Native is beside it and does nothing in it.");
+        if (ImGui::TreeNode("If the game does not start, or does not look right")) {
+            wrapped(kMuted, "None of these starts the game.");
+            ImGui::Bullet();
+            wrapped(kMuted, "Switch off for this game: PushFPS Native stays beside the game and does nothing in it; Windows shows the game by itself. The quickest way to find out whether PushFPS Native is the reason.");
+            ImGui::Bullet();
+            wrapped(kMuted, "Repair: puts PushFPS Native's own file and its notes back as the app wrote them, and finishes or undoes a change that was cut off.");
+            ImGui::Bullet();
+            wrapped(kMuted, "Remove: takes PushFPS Native out of the game's folder and gives a mod it kept its name back. The folder is then as it was before.");
+            ImGui::Bullet();
+            wrapped(kMuted, ("By hand, if the app itself does not start: delete " + s.installAs + ", pushfps-native-target.txt and pushfps-native-install.ini in the game's folder; if " +
+                             keptName + " is there, rename it to " + s.installAs + ".")
+                                .c_str());
+            wrapped(kMuted, "What the app changed, and how each change ended, is in logs\\app.log in PushFPS Native's data folder; what happened inside the game is in the game's own log there.");
+            if (ImGui::SmallButton("Open the logs folder")) ShellExecuteW(nullptr, L"open", (paths::dataFolder() + L"\\logs").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            ImGui::TreePop();
+        }
+    }
     // Before anything is changed: what Install would do in the game's folder.
     const std::vector<std::string> plan = s.dxgi != Scan::Dxgi::Ours ? s.plan(ui.keepOther) : std::vector<std::string>();
     if (!plan.empty() && ImGui::TreeNode("What Install changes in the game's folder")) {

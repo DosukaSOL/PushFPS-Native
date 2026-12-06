@@ -74,6 +74,30 @@ int main() {
         check(big.fgMultiplier == 1, "a huge file without lines is harmless");
     }
     {
+        // What the app keeps a copy of before it writes a clean file: anything write() did not make.
+        Settings s;
+        check(settings_file::looksWritten(settings_file::write(s)), "a file as written is taken for a settings file");
+        s.enabled = false;
+        const std::string off = settings_file::write(s);
+        check(settings_file::looksWritten(off) && !settings_file::parse(off).enabled, "switched off, written and read back: off");
+        check(settings_file::looksWritten("Enabled = 0\nFrameGeneration\t= 2\n"), "a file edited by hand, with spaces before the equals signs, still is one");
+        check(!settings_file::looksWritten(""), "an empty file is not a settings file");
+        check(!settings_file::looksWritten(std::string(4096, 'x')), "noise is not a settings file");
+        check(!settings_file::looksWritten("Enabled=1\n"), "a file cut off after its first line is not one");
+        check(!settings_file::looksWritten("NotEnabled=1\nMyFrameGeneration=2\n"), "a key inside another word does not count");
+        check(!settings_file::looksWritten("Enabled\nFrameGeneration\n"), "keys without values do not count");
+        std::string nul = settings_file::write(Settings{});
+        nul[10] = '\0';
+        check(!settings_file::looksWritten(nul), "a file with a zero byte in it is not one");
+        static const char kBrokenFile[] = "\0\xff\xfe garbage\n=\n==\n[x]\nFrameGeneration\nFrameGeneration=2";
+        const std::string broken(kBrokenFile, sizeof kBrokenFile - 1);
+        Settings fromBroken = settings_file::parse(broken);
+        fromBroken.enabled = false;
+        const std::string clean = settings_file::write(fromBroken);
+        check(!settings_file::looksWritten(broken) && settings_file::looksWritten(clean) && !settings_file::parse(clean).enabled,
+              "a damaged file, read, switched off and written: a clean file that says off");
+    }
+    {
         check(anticheat::fromName("EasyAntiCheat").found, "the Easy Anti-Cheat folder is found");
         check(anticheat::fromName("EasyAntiCheat_EOS_Setup.exe").found, "the Easy Anti-Cheat installer is found");
         check(anticheat::fromName("BEClient_x64.dll").found, "BattlEye's module is found");

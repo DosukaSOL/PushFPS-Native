@@ -91,6 +91,34 @@ A folder that needs administrator rights (Program Files): the app asks Windows f
 second copy of itself with the same request, word for word. That copy checks everything again itself.
 Afterwards the first copy looks at the folder: what the folder shows is what it reports.
 
+## When a game does not start, or does not look right
+
+Three ways out, in the app's panel for the game and on its command line. None of them starts the game,
+and none needs the game to have started.
+
+| In the app | Command line | What it does | What it touches |
+|---|---|---|---|
+| **Switch off for this game** / **Switch on again** | `--disable <game.exe>` / `--enable <game.exe>` | PushFPS Native stays beside the game and does nothing in it: Windows shows the game by itself. The quickest way to find out whether PushFPS Native is the reason. | Only the game's settings file in `%LOCALAPPDATA%\PushFPS Native\games` (`Enabled=`). Nothing in the game's folder, so no administrator rights. |
+| **Repair** | `--repair <game.exe>` | Finishes or undoes a change that was cut off, and puts PushFPS Native's own file and notes back as the app wrote them. Offered whenever PushFPS Native is beside the game, not only when the app sees something wrong. | The game's folder, through the same steps as an installation. |
+| **Remove** | `--remove <game.exe>` | Takes PushFPS Native out and gives a mod it kept its name back: the folder is as it was before. | The game's folder. |
+
+Switching off works whatever state the settings file is in. A file that is not a settings file as
+PushFPS Native writes one (damaged, cut off, written over) is kept beside it as `<game>.exe.ini.damaged`,
+and a new file with the standard settings takes its place. The app reads the file back afterwards and
+reports what the file says: when it could not be written, it says so, and nothing was switched.
+`--check --json` has `"enabled"` (revision 3).
+
+The game reads the switch when it starts. A game that is still running (or hangs) has to be closed
+first; its own menu would otherwise write its settings again.
+
+Every change the app makes is written to `%LOCALAPPDATA%\PushFPS Native\logs\app.log`: the time, the
+app's version, what was asked (install, remove, repair, switch off, switch on), the game, the exit code
+and the message the person was shown. What happened inside a game is in that game's own log in the same
+folder (the log of the session before is kept as `.old.log`). Both stay on the PC.
+
+Not here yet: going back to the version of PushFPS Native that was beside a game before an update (the
+app keeps no older copy of its DLL).
+
 ## Taking it out by hand
 
 When the app is gone, or will not start. Close the game first.
@@ -128,6 +156,12 @@ delete them if you want them gone.
   every operation fail, then runs the app again and compares every file in the folder by its hash; runs
   two copies of the app at the same folder at once; tries to change a folder while the test game is
   running; and tries the places it must refuse.
+
+- The build switches PushFPS Native off and on for a test game from the command line and starts the game
+  after each (off: its log says so and no swapchain is taken; on: it is taken again), does the same over
+  a settings file filled with noise, holds the settings file open so it cannot be replaced (the app must
+  say that nothing was switched), deletes a note and repairs, and reads the app's log for every one of
+  those. The app's own window (the three buttons) is not driven by any test: it calls the same functions.
 
 Not tested: the power going off (a process that dies is the nearest the build can do), a virus scanner
 holding files open, a disk that fills up or fails, and network drives (refused).

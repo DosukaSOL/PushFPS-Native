@@ -850,6 +850,135 @@ jobs:
           Run 3 @("--install", "`"$game\TestGame11.exe`"")
           if (Test-Path "$game\dxgi.dll") { throw "installed beside an anti-cheat" }
 
+      - name: Getting out without starting the game (switch off, repair, a damaged settings file, the app's log)
+        shell: pwsh
+        run: |
+          . .\tests\ci\Native.ps1
+          $app = "build\launcher\Release\PushFPS Native.exe"
+          $game = "$env:RUNNER_TEMP\wayout"
+          New-Item -ItemType Directory -Force $game | Out-Null
+          Copy-Item "$env:TESTS\TestGame11.exe" $game
+          $exe = "$game\TestGame11.exe"
+          $data = "$env:LOCALAPPDATA\PushFPS Native"
+          $ini = "$data\games\TestGame11.exe.ini"
+          $log = "$data\logs\TestGame11.exe.log"
+          $appLog = "$data\logs\app.log"
+          function Run($expect, [string[]]$a) {
+            $p = Start-Process -FilePath $app -ArgumentList $a -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -ne $expect) { throw "'$a' gave $($p.ExitCode), expected $expect" }
+          }
+          # The game is started, and its own log says whether PushFPS Native worked in it.
+          function Plays([bool]$on, [string]$what) {
+            & $exe --frames 20
+            if ($LASTEXITCODE -ne 0) { throw "${what}: the game did not run" }
+            $took = Select-String -Path $log -Pattern "^\[.*\] swapchain:" -Quiet
+            $off = Select-String -Path $log -Pattern "off: switched off for this game in its settings" -SimpleMatch -Quiet
+            if ($on -and (-not $took -or $off)) { Get-Content $log | Write-Host; throw "${what}: PushFPS Native did not work in the game" }
+            if (-not $on -and ($took -or -not $off)) { Get-Content $log | Write-Host; throw "${what}: PushFPS Native was not off in the game" }
+          }
+          function Folder { (Get-ChildItem $game -File | Sort-Object Name | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash)" }) -join "`n" }
+          function Logged([string]$pattern, [string]$what) {
+            $new = @(Get-Content $appLog | Select-Object -Skip $script:logStart)
+            if (-not ($new | Select-String -Pattern $pattern -Quiet)) { $new | Write-Host; throw "the app's log does not say: $what" }
+          }
+          # What an earlier step left of this game's settings is put back at the end.
+          $kept = if (Test-Path $ini) { [System.IO.File]::ReadAllBytes($ini) } else { $null }
+          Remove-Item $ini, "$ini.damaged", "$ini.tmp" -ErrorAction SilentlyContinue
+          $script:logStart = if (Test-Path $appLog) { @(Get-Content $appLog).Count } else { 0 }
+
+          Install-Native $exe
+          $installed = Folder
+          $j = Get-NativeCheck $exe
+          if ($j.revision -ne 3 -or $j.enabled -ne $true) { throw "json after installing: $($j | ConvertTo-Json -Compress)" }
+          Plays $true "installed"
+
+          # Switched off: nothing in the game's folder changes, the game starts and PushFPS Native does nothing in it.
+          Run 0 @("--disable", "`"$exe`"")
+          if ((Folder) -ne $installed) { throw "switching off changed the game's folder" }
+          if ((Get-NativeCheck $exe).enabled -ne $false) { throw "json does not say it is switched off" }
+          Plays $false "switched off"
+          Plays $false "switched off, a second start"
+          Run 0 @("--enable", "`"$exe`"")
+          if ((Get-NativeCheck $exe).enabled -ne $true) { throw "json does not say it is switched on again" }
+          Plays $true "switched on again"
+          if ((Folder) -ne $installed) { throw "switching on changed the game's folder" }
+
+          # A settings file that is noise: the game still runs, with the standard settings; switching off moves
+          # the noise aside under a name of its own and writes a clean file.
+          $noise = New-Object byte[] 3000
+          (New-Object System.Random 7).NextBytes($noise)
+          [System.IO.File]::WriteAllBytes($ini, $noise)
+          $noiseHash = (Get-FileHash $ini).Hash
+          Plays $true "a settings file of noise"
+          Run 0 @("--disable", "`"$exe`"")
+          if (-not (Test-Path "$ini.damaged") -or (Get-FileHash "$ini.damaged").Hash -ne $noiseHash) { throw "the damaged settings file was not kept as it was" }
+          if (-not (Select-String -Path $ini -Pattern "^Enabled=0$" -Quiet) -or -not (Select-String -Path $ini -Pattern "^FrameGeneration=" -Quiet)) { throw "no clean settings file was written over the damaged one" }
+          Plays $false "switched off over a damaged settings file"
+          Run 0 @("--enable", "`"$exe`"")
+          Plays $true "switched on after a damaged settings file"
+          # One that was cut off after its first line, and one far too large to be a settings file.
+          Set-Content -Path $ini -Value "Enabled=1" -NoNewline
+          Run 0 @("--disable", "`"$exe`"")
+          if ((Get-Content "$ini.damaged" -Raw) -ne "Enabled=1") { throw "the cut-off settings file was not kept" }
+          Plays $false "switched off over a cut-off settings file"
+          [System.IO.File]::WriteAllBytes($ini, (New-Object byte[] (3MB)))
+          Plays $true "a settings file far too large"
+          Run 0 @("--disable", "`"$exe`"")
+          if ((Get-Item "$ini.damaged").Length -ne 3MB) { throw "the oversized settings file was not kept" }
+          Plays $false "switched off over an oversized settings file"
+          Run 0 @("--enable", "`"$exe`"")
+          Remove-Item "$ini.damaged"
+
+          # The settings file held by another program, so it cannot be replaced: the app says that nothing was
+          # switched (exit 1), the file is as it was, and nothing is left beside it.
+          $was = (Get-FileHash $ini).Hash
+          $held = [System.IO.File]::Open($ini, 'Open', 'Read', 'Read')
+          try { Run 1 @("--disable", "`"$exe`"") } finally { $held.Close() }
+          if ((Get-FileHash $ini).Hash -ne $was) { throw "a settings file that could not be replaced was changed" }
+          if ((Test-Path "$ini.tmp") -or (Test-Path "$ini.damaged")) { throw "a failed switch left a file behind" }
+          if ((Get-NativeCheck $exe).enabled -ne $true) { throw "json says off after a switch that failed" }
+          Plays $true "after a switch that failed"
+
+          # Repair with nothing wrong changes nothing; with a note gone it puts the note back.
+          Run 0 @("--repair", "`"$exe`"")
+          if ((Folder) -ne $installed) { throw "a repair with nothing to repair changed the game's folder" }
+          Remove-Item "$game\pushfps-native-target.txt"
+          if ((Get-NativeCheck $exe).needsRepair -ne $true) { throw "a missing note was not noticed" }
+          & $exe --frames 10
+          if ($LASTEXITCODE -ne 0) { throw "the game did not run with a note missing" }
+          if (Select-String -Path $log -Pattern "^\[.*\] swapchain:" -Quiet) { throw "PushFPS Native worked in a game whose note is missing" }
+          Run 0 @("--repair", "`"$exe`"")
+          $j = Get-NativeCheck $exe
+          if ($j.needsRepair -ne $false -or $j.record -ne "ok" -or -not (Test-Path "$game\pushfps-native-target.txt")) { throw "not repaired: $($j | ConvertTo-Json -Compress)" }
+          Plays $true "repaired"
+
+          # Remove: the folder is the game alone again. Switched off before it and installed again: still off,
+          # and the app says so.
+          Run 0 @("--disable", "`"$exe`"")
+          Run 0 @("--remove", "`"$exe`"")
+          if ((Get-ChildItem $game -File).Name -join "," -ne "TestGame11.exe") { throw "after removing, the folder holds: $((Get-ChildItem $game -File).Name -join ', ')" }
+          Install-Native $exe
+          if ((Get-NativeCheck $exe).enabled -ne $false) { throw "installing again switched it on without being asked" }
+          Plays $false "installed again while switched off"
+          Run 0 @("--enable", "`"$exe`"")
+          Plays $true "switched on at the end"
+          Run 0 @("--remove", "`"$exe`"")
+
+          # Every one of those is in the app's log, with how it ended.
+          Get-Content $appLog | Select-Object -Skip $script:logStart | Write-Host
+          Logged "  install  .*TestGame11\.exe  -> 0  " "an installation that worked"
+          Logged "  switch off  .*TestGame11\.exe  -> 0  Switched off for this game" "a switch off that worked"
+          Logged "  switch on  .*TestGame11\.exe  -> 0  Switched on for this game" "a switch on that worked"
+          Logged "  switch off  .*TestGame11\.exe  -> 1  The settings of this game could not be written" "a switch off that failed"
+          Logged "could not be made sense of: it was kept as TestGame11\.exe\.ini\.damaged" "a damaged settings file that was kept"
+          Logged "  repair  .*TestGame11\.exe  -> 0  .*are as the app wrote them" "a repair with nothing to repair"
+          Logged "  repair  .*TestGame11\.exe  -> 0  Repaired:" "a repair that repaired"
+          Logged "  remove  .*TestGame11\.exe  -> 0  " "a removal"
+
+          Remove-Item $ini, "$ini.damaged" -ErrorAction SilentlyContinue
+          if ($null -ne $kept) { [System.IO.File]::WriteAllBytes($ini, $kept) }
+          exit 0
+
       - name: Installing and removing, broken at every single step (on a real disk)
         shell: pwsh
         run: |

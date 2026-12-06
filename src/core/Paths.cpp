@@ -95,7 +95,9 @@ bool writeFileAtomically(const std::wstring& path, const std::string& data) {
     const bool ok = WriteFile(f, data.data(), DWORD(data.size()), &written, nullptr) && written == data.size();
     CloseHandle(f);
     if (!ok) { DeleteFileW(tmp.c_str()); return false; }
-    return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    DeleteFileW(tmp.c_str());            // the file it was for is held by something else: leave nothing behind
+    return false;
 }
 
 bool sha256File(const std::wstring& path, std::string& sha256) {

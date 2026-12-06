@@ -324,5 +324,24 @@ inline std::string write(const Settings& in) {
     return std::string(buf) + more + "RecordFolder=" + s.recordFolder + "\n";
 }
 
+// Whether a text is a settings file as write() makes one (it always names these two keys), and not one
+// that was cut off, written over by something else or filled with noise. parse() reads either and falls
+// back to the defaults; the app keeps a copy of a file that is not one before it writes a clean file in
+// its place, so nothing a person might want back is thrown away.
+inline bool looksWritten(const std::string& text) {
+    if (text.find('\0') != std::string::npos) return false;
+    auto names = [&](const char* key) {
+        const size_t n = std::strlen(key);
+        for (size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + 1)) {
+            if (at != 0 && text[at - 1] != '\n') continue;
+            size_t after = at + n;
+            while (after < text.size() && (text[after] == ' ' || text[after] == '\t')) ++after;
+            if (after < text.size() && text[after] == '=') return true;
+        }
+        return false;
+    };
+    return names("Enabled") && names("FrameGeneration");
+}
+
 }  // namespace settings_file
 }  // namespace pfn
