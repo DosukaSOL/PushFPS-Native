@@ -5,9 +5,11 @@
 #include "../../src/core/DepthChooser.h"
 #include "../../src/core/Pacing.h"
 #include "../../src/core/Settings.h"
+#include "../../src/core/Sha256.h"
 #include "../../src/record/AudioTimeline.h"
 #include "../../src/record/RecordPlan.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <tuple>
@@ -217,6 +219,31 @@ int main() {
         check(replayPieces({10, 10, 10, 4}, 30) == 4 && replayPieces({10, 10, 10, 10}, 30) == 3 && replayPieces({5}, 60) == 1 && replayKeep(60, 10) == 7,
               "instant replay: the newest pieces that hold the length asked for");
         check(autoMbps(1920, 1080, 60, false) == 37 && autoMbps(3840, 2160, 120, false) == 160 && autoMbps(1280, 720, 30, false) == 10, "recording bit rate rule");
+    }
+    {
+        // SHA-256: the standard's own examples (FIPS 180-4 / NIST's test vectors), and data fed in pieces.
+        using pfn::Sha256;
+        check(Sha256::of("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "SHA-256 of nothing");
+        check(Sha256::of("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 of abc");
+        check(Sha256::of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+              "SHA-256 of the 448-bit example");
+        check(Sha256::of(std::string(1000000, 'a')) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0", "SHA-256 of a million letters");
+        bool pieces = true;
+        const std::string data = std::string(300, 'x') + "PushFPS Native" + std::string(77, '\0') + "end";
+        for (size_t step = 1; step <= 130; ++step) {
+            Sha256 s;
+            for (size_t at = 0; at < data.size(); at += step) s.add(data.data() + at, std::min(step, data.size() - at));
+            pieces = pieces && s.hex() == Sha256::of(data);
+        }
+        check(pieces, "SHA-256 fed in pieces of every size is the same hash");
+        bool lengths = true;        // every length round a block's edge has its own hash, and each is 64 hex digits
+        std::string before;
+        for (size_t n = 50; n <= 70; ++n) {
+            const std::string h = Sha256::of(std::string(n, 'q'));
+            lengths = lengths && h.size() == 64 && h != before;
+            before = h;
+        }
+        check(lengths, "SHA-256 round the padding's edge");
     }
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

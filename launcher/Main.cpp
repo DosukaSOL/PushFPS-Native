@@ -83,7 +83,7 @@ std::string jsonText(const std::string& v) {
 }
 
 // What --check finds, for a program to read: every field the app's own window shows.
-std::string checkJson(const Scan& s, int code) {
+std::string checkJson(const Scan& s, int code, bool keepOther) {
     const char* dxgi = s.dxgi == Scan::Dxgi::None ? "none" : s.dxgi == Scan::Dxgi::Ours ? "ours" : "other";
     std::string j = "{\"schema\":1";
     j += ",\"code\":" + std::to_string(code);
@@ -107,7 +107,33 @@ std::string checkJson(const Scan& s, int code) {
     j += ",\"steamName\":" + jsonText(s.steamName);
     j += std::string(",\"onlineToo\":") + (s.onlineToo ? "true" : "false");
     j += ",\"onlineReason\":" + jsonText(s.onlineReason);
+    // Added with 1.2 (revision 2). Older fields keep their names and meanings; a reader that does not know
+    // these ignores them.
+    j += ",\"revision\":2";
+    const char* record = s.record == Scan::Record::Ok ? "ok" : s.record == Scan::Record::Missing ? "missing" : s.record == Scan::Record::Stale ? "stale" : "none";
+    j += std::string(",\"record\":\"") + record + "\"";
+    j += ",\"target\":" + jsonText(s.oursTarget);
+    j += std::string(",\"interrupted\":") + (s.interrupted ? "true" : "false");
+    j += std::string(",\"needsRepair\":") + (s.needsRepair() ? "true" : "false");
+    j += ",\"folderProblem\":" + jsonText(paths::narrow(s.folderProblem));
+    j += ",\"plan\":[";
+    bool first = true;
+    for (const std::string& line : s.plan(keepOther)) {
+        j += (first ? "" : ",") + jsonText(line);
+        first = false;
+    }
+    j += "]";
     return j + "}";
+}
+
+// What --check answers with, and --install would refuse with, before anything is tried.
+int checkCode(const Scan& s) {
+    if (!s.antiCheat.empty()) return 3;
+    if (!s.folderProblem.empty()) return 10;
+    if (s.readable && !s.x64 && !s.x86) return 4;
+    if (!s.blocker32.empty()) return 7;
+    if (s.onlineToo) return 8;
+    return 0;
 }
 
 int resultCode(Result r) {
@@ -119,7 +145,28 @@ int resultCode(Result r) {
     case Result::OtherMod: return 6;
     case Result::Folder32: return 7;
     case Result::OfflineOnly: return 8;
+    case Result::Running: return 9;
+    case Result::UnsafeFolder: return 10;
+    case Result::Interrupted: return 11;
+    case Result::Busy: return 12;
     default: return 1;
+    }
+}
+
+Result resultOf(int code) {
+    switch (code) {
+    case 0: return Result::Ok;
+    case 3: return Result::Blocked;
+    case 4: return Result::NotX64;
+    case 5: return Result::AccessDenied;
+    case 6: return Result::OtherMod;
+    case 7: return Result::Folder32;
+    case 8: return Result::OfflineOnly;
+    case 9: return Result::Running;
+    case 10: return Result::UnsafeFolder;
+    case 11: return Result::Interrupted;
+    case 12: return Result::Busy;
+    default: return Result::Failed;
     }
 }
 
@@ -155,7 +202,7 @@ int commandLine(int argc, wchar_t** argv) {
         out(why.empty() ? L"removed" : why);
         return 0;
     }
-    if (argc < 3) { out(L"usage: --check|--install|--remove <game.exe> [--keep-other] [--offline] [--as <library>]"); return 2; }
+    if (argc < 3) { out(L"usage: --check|--install|--remove|--repair <game.exe> [--keep-other] [--offline] [--as <library>] [--json]"); return 2; }
     const std::wstring exe = argv[2];
     bool keep = false, offline = false;
     std::string as;
@@ -168,8 +215,8 @@ int commandLine(int argc, wchar_t** argv) {
     for (int i = 3; i < argc; ++i) json = json || std::wstring(argv[i]) == L"--json";
     if (cmd == L"--check" && json) {
         const Scan s = scan(exe, as);
-        const int code = !s.antiCheat.empty() ? 3 : (s.readable && !s.x64 && !s.x86) ? 4 : !s.blocker32.empty() ? 7 : s.onlineToo ? 8 : 0;
-        out(paths::widen(checkJson(s, code)));
+        const int code = checkCode(s);
+        out(paths::widen(checkJson(s, code, keep)));
         return code;
     }
     if (cmd == L"--check") {
@@ -183,11 +230,13 @@ int commandLine(int argc, wchar_t** argv) {
         if (s.steamGame)
             out(L"Steam: app " + std::to_wstring(s.steamAppId) + (s.steamInfoRead ? L", \"" + paths::widen(s.steamName) + L"\"" : std::wstring(L", no record of it found")) +
                 (s.onlineToo ? L", " + paths::widen(s.onlineReason) : std::wstring()));
-        if (!s.antiCheat.empty()) return 3;
-        if (s.readable && !s.x64 && !s.x86) return 4;
-        if (!s.blocker32.empty()) return 7;
-        if (s.onlineToo) return 8;
-        return 0;
+        if (!s.folderProblem.empty()) out(L"PushFPS Native does not write into this folder: " + s.folderProblem);
+        if (s.interrupted) out(L"a change to this folder was interrupted: --repair finishes or undoes it");
+        if (s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty())
+            out(std::wstring(L"the app's record of the installation: ") +
+                (s.record == Scan::Record::Ok ? L"fits" : s.record == Scan::Record::Missing ? L"missing (--repair writes it)" : L"does not fit what is there (--repair puts it right)"));
+        for (const std::string& line : s.plan(keep)) out(L"install would: " + paths::widen(line));
+        return checkCode(s);
     }
     std::wstring message;
     Result r = Result::Failed;
@@ -196,6 +245,8 @@ int commandLine(int argc, wchar_t** argv) {
         r = install(exe, dll64(), dll86(), keep, offline, as, message);
     } else if (cmd == L"--remove") {
         r = remove(exe, message);
+    } else if (cmd == L"--repair") {
+        r = repair(exe, dll64(), dll86(), PFN_VERSION_STRING, message);
     } else {
         out(L"unknown command");
         return 2;
@@ -439,20 +490,57 @@ struct Ui {
 
     void rescan() { scan = launcher::scan(data.games[size_t(selected)], as()); }
 
-    void act(bool installing) {
+    enum class Action { Install, Remove, Repair };
+
+    // What a copy of the app started as administrator answered, in words (its own text cannot be read here).
+    static std::wstring elevatedMessage(int code, Action a) {
+        switch (code) {
+        case -1: return L"Administrator rights were not given; nothing was changed.";
+        case 0: return a == Action::Install ? L"Installed (with administrator rights)." : a == Action::Remove ? L"Removed (with administrator rights)." : L"Repaired (with administrator rights).";
+        case 3: return L"Not installed: an anti-cheat or online protection was found.";
+        case 5: return L"Windows refused to write into the game's folder, even with administrator rights. Nothing was changed.";
+        case 6: return L"Another mod's file is beside this game. Choose to keep it, or remove it first.";
+        case 7: return L"Not installed: a program of the other architecture in the same folder loads the same library.";
+        case 8: return L"Not installed yet: the game also plays online. Install it only if you play this game offline.";
+        case 9: return L"The game seems to be running: close it and try again. Nothing was changed.";
+        case 10: return L"PushFPS Native does not write into this folder.";
+        case 11: return L"A change to this game's folder was interrupted and could not be finished or undone yet. Close the game if it is running, then use Repair.";
+        case 12: return L"Another copy of the app is changing this game's folder right now: try again in a moment.";
+        default: return L"It did not work, even with administrator rights.";
+        }
+    }
+
+    void act(Action a) {
         const std::wstring exe = data.games[size_t(selected)];
+        const bool installing = a == Action::Install;
         // An update keeps the word given at the first install (the game was installed for offline play).
         const bool offline = playsOffline || scan.dxgi == Scan::Dxgi::Ours;
-        Result r = installing ? install(exe, dll64(), dll86(), keepOther, offline, as(), message) : remove(exe, message);
+        Result r = a == Action::Install  ? install(exe, dll64(), dll86(), keepOther, offline, as(), message)
+                   : a == Action::Remove ? remove(exe, message)
+                                         : repair(exe, dll64(), dll86(), PFN_VERSION_STRING, message);
         if (r == Result::AccessDenied) {
-            const int code = elevated((installing ? L"--install \"" : L"--remove \"") + exe + L"\"" + (keepOther ? L" --keep-other" : L"") +
-                                      (installing && offline ? L" --offline" : L"") + (installing && installAs > 0 ? L" --as " + paths::widen(as()) : L""));
-            r = code == 0 ? Result::Ok : Result::Failed;
-            message = code == 0 ? (installing ? L"Installed (with administrator rights)." : L"Removed (with administrator rights).")
-                                : code == -1 ? L"Administrator rights were not given; nothing was changed." : L"It did not work, even with administrator rights.";
+            // The same request, word for word, to a copy of the app with administrator rights; it checks
+            // everything again itself, and what the folder shows afterwards is what counts here.
+            const wchar_t* verb = a == Action::Install ? L"--install \"" : a == Action::Remove ? L"--remove \"" : L"--repair \"";
+            const int code = elevated(verb + exe + L"\"" + (installing && keepOther ? L" --keep-other" : L"") + (installing && offline ? L" --offline" : L"") +
+                                      (installing && installAs > 0 ? L" --as " + paths::widen(as()) : L""));
+            r = resultOf(code);
+            message = elevatedMessage(code, a);
+            rescan();
+            if (r == Result::Ok) {
+                const bool ours = scan.dxgi == Scan::Dxgi::Ours || !scan.oursElsewhere.empty();
+                const bool shows = a == Action::Install ? (scan.dxgi == Scan::Dxgi::Ours && scan.record == Scan::Record::Ok)
+                                   : a == Action::Remove ? (!ours && !scan.interrupted)
+                                                         : !scan.needsRepair();
+                if (!shows) {
+                    r = Result::Failed;
+                    message = L"The copy of the app with administrator rights reported success, but the game's folder does not show it. Use Repair.";
+                }
+            }
+        } else {
+            rescan();
         }
         messageBad = r != Result::Ok;
-        rescan();
     }
 };
 
@@ -601,7 +689,11 @@ void drawGame(Ui& ui) {
         if (s.steamInfoRead) ImGui::TextColored(kMuted, "Steam: %s (app %u), checked against Steam's record on this PC", s.steamName.c_str(), s.steamAppId);
         else ImGui::TextColored(kMuted, "Steam game%s: Steam's record of it was not found on this PC", s.steamAppId ? (" " + std::to_string(s.steamAppId)).c_str() : "");
     }
-    if (!s.antiCheat.empty()) {
+    const std::string keptName = s.installAs.substr(0, s.installAs.size() - 4) + ".chain.dll";
+    if (!s.folderProblem.empty()) {
+        ImGui::TextColored(kBad, "PushFPS Native does not write into this folder");
+        wrapped(kMuted, (paths::narrow(s.folderProblem) + ".").c_str());
+    } else if (!s.antiCheat.empty()) {
         const bool bySteam = s.antiCheatWhere == L"Steam's record of the game";
         if (bySteam) ImGui::TextColored(kBad, "Blocked: %s", s.antiCheat.c_str());
         else ImGui::TextColored(kBad, "Blocked: %s found", s.antiCheat.c_str());
@@ -620,28 +712,45 @@ void drawGame(Ui& ui) {
         ImGui::TextColored(kGreen, "Installed as %s (PushFPS Native %s)", s.installAs.c_str(), s.oursVersion.c_str());
     } else if (s.dxgi == Scan::Dxgi::Other) {
         ImGui::TextColored(kWarn, "Another mod's %s is here (ReShade, for example).", s.installAs.c_str());
-        const std::string chainName = s.installAs.substr(0, s.installAs.size() - 4) + ".chain.dll";
-        ImGui::Checkbox(("Keep it: PushFPS Native loads it after itself (" + chainName + ")").c_str(), &ui.keepOther);
+        if (s.chain) wrapped(kWarn, ("A mod kept before (" + keptName + ") is here as well. PushFPS Native keeps one mod, not two: take one of them away first.").c_str());
+        else ImGui::Checkbox(("Keep it: PushFPS Native loads it after itself (" + keptName + ")").c_str(), &ui.keepOther);
+    } else if (s.chain) {
+        ImGui::TextColored(kWarn, "Not installed. A mod kept before (%s) is here.", keptName.c_str());
+        ImGui::Checkbox("Keep it: PushFPS Native loads it after itself", &ui.keepOther);
     } else {
         ImGui::TextColored(kMuted, "Not installed");
     }
+    if (s.interrupted) wrapped(kWarn, "A change to this game's folder was interrupted (the app was closed, or the PC went off, in the middle of it). Repair finishes it or undoes it; nothing of another mod's is deleted.");
+    else if (s.needsRepair())
+        wrapped(kWarn, s.record == Scan::Record::Missing ? "The app's record of this installation is missing (a version before 1.2 installed it, or the record was deleted). Repair writes it."
+                                                         : "The app's record of this installation does not fit the file that is there. Repair puts PushFPS Native's own file and its notes back.");
     if (!s.likelySupported()) wrapped(kWarn, "This program is not one PushFPS Native can run in.");
     if (s.installAs == "d3d8.dll") wrapped(kMuted, "Direct3D 8 goes through Direct3D 9 (d3d8to9). Games with shaders need D3DX 9 (the DirectX End-User Runtime many games install) or Windows' own D3DCompiler; without them PushFPS Native leaves the game alone.");
-    const bool blocked = !s.antiCheat.empty() || (s.readable && !s.x64 && !s.x86) || !s.blocker32.empty() || !s.oursElsewhere.empty();
+    const bool blocked = !s.folderProblem.empty() || !s.antiCheat.empty() || (s.readable && !s.x64 && !s.x86) || !s.blocker32.empty() || !s.oursElsewhere.empty();
     if (!blocked && s.onlineToo) {
         wrapped(kWarn, (s.onlineReason + ". Online, the game's servers can ban a changed game: play it offline while PushFPS Native is installed, or remove it before you go online.").c_str());
         if (s.dxgi != Scan::Dxgi::Ours) ImGui::Checkbox("I play this game offline", &ui.playsOffline);
     }
     ImGui::Spacing();
+    const bool oursHere = s.dxgi == Scan::Dxgi::Ours || !s.oursElsewhere.empty();
     if (s.dxgi != Scan::Dxgi::Ours) {
-        const bool waiting = blocked || (s.onlineToo && !ui.playsOffline);
+        const bool twoMods = s.dxgi == Scan::Dxgi::Other && s.chain;
+        const bool waiting = blocked || twoMods || (s.onlineToo && !ui.playsOffline) || ((s.dxgi == Scan::Dxgi::Other || s.chain) && !ui.keepOther);
         if (waiting) ImGui::BeginDisabled();
-        if (primary("Install")) ui.act(true);
+        if (primary("Install")) ui.act(Ui::Action::Install);
         if (waiting) ImGui::EndDisabled();
+        if (!s.oursElsewhere.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Remove")) ui.act(Ui::Action::Remove);
+        }
     } else {
-        if (primary("Update")) ui.act(true);
+        if (primary("Update")) ui.act(Ui::Action::Install);
         ImGui::SameLine();
-        if (ImGui::Button("Remove")) ui.act(false);
+        if (ImGui::Button("Remove")) ui.act(Ui::Action::Remove);
+    }
+    if (s.interrupted || (oursHere && s.needsRepair())) {
+        ImGui::SameLine();
+        if (ImGui::Button("Repair")) ui.act(Ui::Action::Repair);
     }
     ImGui::SameLine();
     if (ImGui::Button("Open folder")) ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + exe + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
@@ -653,6 +762,15 @@ void drawGame(Ui& ui) {
         return;
     }
     if (!ui.message.empty()) wrapped(ui.messageBad ? kBad : kGreen, paths::narrow(ui.message).c_str());
+    // Before anything is changed: what Install would do in the game's folder.
+    const std::vector<std::string> plan = s.dxgi != Scan::Dxgi::Ours ? s.plan(ui.keepOther) : std::vector<std::string>();
+    if (!plan.empty() && ImGui::TreeNode("What Install changes in the game's folder")) {
+        for (const std::string& line : plan) {
+            ImGui::Bullet();
+            wrapped(kMuted, line.c_str());
+        }
+        ImGui::TreePop();
+    }
     ImGui::Spacing();
     if (!blocked) drawSettings(ui);
 }
@@ -841,6 +959,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         for (const auto& g : ui.data.games) refreshed += refresh(g, dll64(), dll86(), PFN_VERSION_STRING) ? 1 : 0;
         if (refreshed > 0) ui.message = L"PushFPS Native " PFN_VERSION_STRING_W L" is now in " + std::to_wstring(refreshed) + (refreshed == 1 ? L" game." : L" games.");
         if (checkDue()) ui.updater.check();
+    } else {
+        // A copy that leaves the games' files to another (PushFPS's own, or one that is not installed) still
+        // finishes or undoes a change to a game's folder that was interrupted.
+        for (const auto& g : ui.data.games) settleInterrupted(g);
     }
     if (!ui.data.games.empty()) ui.select(0);
     bool running = true;

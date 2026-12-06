@@ -64,7 +64,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -432,6 +432,181 @@ jobs:
           Remove-Item "$game\dxgi.dll"
           Run 3 @("--install", "`"$game\TestGame11.exe`"")
           if (Test-Path "$game\dxgi.dll") { throw "installed beside an anti-cheat" }
+
+      - name: Installing and removing, broken at every single step (on a real disk)
+        shell: pwsh
+        run: |
+          # The transaction's own test breaks it at every step on a folder in memory. Here the app itself is
+          # stopped dead after every file operation, and made to fail at every one, on a real disk; then the
+          # next run of the app has to finish the job or put the folder back, and another mod's file has to
+          # be there, byte for byte, at every moment.
+          $app = (Resolve-Path "build\launcher\Release\PushFPS Native.exe").Path
+          $env:PUSHFPS_NATIVE_TEST_DIR = "$env:RUNNER_TEMP\install-faults"       # switches the app's test faults on
+          New-Item -ItemType Directory -Force $env:PUSHFPS_NATIVE_TEST_DIR | Out-Null
+          $modHash = (Get-FileHash "$env:TESTS\OtherMod.dll").Hash
+          function Go([string[]]$a) { (Start-Process -FilePath $app -ArgumentList $a -Wait -PassThru -NoNewWindow).ExitCode }
+          function Snap($dir) { (Get-ChildItem $dir -File | Sort-Object Name | ForEach-Object { "$($_.Name)=$((Get-FileHash $_.FullName).Hash)" }) -join "; " }
+          function Fresh($dir, $template) {
+            if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Copy-Item "$template\*" $dir
+          }
+          function ModSafe($dir, $when) {
+            foreach ($n in "dxgi.dll", "dxgi.chain.dll") { if ((Test-Path "$dir\$n") -and (Get-FileHash "$dir\$n").Hash -eq $modHash) { return } }
+            Get-ChildItem $dir | Format-Table Name, Length | Out-String | Write-Host
+            throw "$when`: the other mod's file is under neither of its two names"
+          }
+          $root = "$env:RUNNER_TEMP\installfaults"
+          $t = @{ fresh = "$root\t-fresh"; mod = "$root\t-mod"; ours = "$root\t-ours"; oursmod = "$root\t-oursmod" }
+          foreach ($k in $t.Keys) { New-Item -ItemType Directory -Force $t[$k] | Out-Null; Copy-Item "$env:TESTS\TestGame11.exe" $t[$k] }
+          Copy-Item "$env:TESTS\OtherMod.dll" "$($t.mod)\dxgi.dll"
+          Copy-Item "$env:TESTS\OtherMod.dll" "$($t.oursmod)\dxgi.dll"
+          if ((Go @("--install", "`"$($t.ours)\TestGame11.exe`"")) -ne 0) { throw "the template with PushFPS Native could not be made" }
+          if ((Go @("--install", "`"$($t.oursmod)\TestGame11.exe`"", "--keep-other")) -ne 0) { throw "the template with a kept mod could not be made" }
+          $j = (& $app --check "$($t.oursmod)\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+          if ($j.revision -lt 2 -or $j.record -ne "ok" -or $j.target -ne "TestGame11.exe" -or $j.interrupted -or $j.needsRepair -or -not $j.chain) { throw "json after an install with a kept mod: $($j | ConvertTo-Json -Compress)" }
+          $j = (& $app --check "$($t.mod)\TestGame11.exe" --keep-other --json | Out-String | ConvertFrom-Json)
+          if ($j.plan.Count -lt 3 -or -not ($j.plan[0] -like "Rename the other mod's dxgi.dll to dxgi.chain.dll*")) { throw "the plan for keeping a mod: $($j | ConvertTo-Json -Compress)" }
+          $j = (& $app --check "$($t.mod)\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+          if ($j.plan.Count -ne 0) { throw "a plan without the word to keep the mod: $($j | ConvertTo-Json -Compress)" }
+          $jobs = @(
+            @{ name = "a first install"; from = "fresh"; args = @("--install"); mod = $false },
+            @{ name = "an install that keeps another mod"; from = "mod"; args = @("--install", "--keep-other"); mod = $true },
+            @{ name = "an install over PushFPS Native"; from = "ours"; args = @("--install"); mod = $false },
+            @{ name = "an install over PushFPS Native with a kept mod"; from = "oursmod"; args = @("--install"); mod = $true },
+            @{ name = "a removal"; from = "ours"; args = @("--remove"); mod = $false },
+            @{ name = "a removal that gives a kept mod its name back"; from = "oursmod"; args = @("--remove"); mod = $true })
+          $dir = "$root\game"
+          $runs = 0
+          foreach ($job in $jobs) {
+            $exe = "`"$dir\TestGame11.exe`""
+            $cmd = @($job.args[0], $exe) + @($job.args | Select-Object -Skip 1)
+            $before = Snap $t[$job.from]
+            Fresh $dir $t[$job.from]
+            if ((Go $cmd) -ne 0) { throw "$($job.name) does not work with nothing broken" }
+            $after = Snap $dir
+            if ($after -eq $before -and $job.name -notlike "*over PushFPS Native*") { throw "$($job.name) changed nothing" }
+            # The app is gone after operation n; the next run repairs.
+            $steps = -1
+            for ($n = 0; $n -lt 80; $n++) {
+              Fresh $dir $t[$job.from]
+              $env:PUSHFPS_NATIVE_TEST_INSTALL_DIE = "$n"
+              $code = Go $cmd
+              Remove-Item Env:PUSHFPS_NATIVE_TEST_INSTALL_DIE
+              $runs++
+              if ($code -ne 99) {
+                if ($code -ne 0 -or (Snap $dir) -ne $after) { throw "$($job.name), nothing left to break at step $n`: exit $code, $(Snap $dir)" }
+                $steps = $n
+                break
+              }
+              if ($job.mod) { ModSafe $dir "$($job.name), gone after step $n" }
+              # Gone again in the middle of the repair, for the first few of its steps (where a mod is kept).
+              $half = Snap $dir
+              for ($m = 0; $job.mod -and $m -lt 4; $m++) {
+                $env:PUSHFPS_NATIVE_TEST_INSTALL_DIE = "$m"
+                $again = Go @("--repair", $exe)
+                Remove-Item Env:PUSHFPS_NATIVE_TEST_INSTALL_DIE
+                $runs++
+                if ($job.mod) { ModSafe $dir "$($job.name), gone after step $n and after step $m of the repair" }
+                if ($again -ne 99) { break }
+              }
+              $code = Go @("--repair", $exe)
+              $now = Snap $dir
+              if ($code -ne 0 -or ($now -ne $before -and $now -ne $after)) { throw "$($job.name), gone after step $n`: the repair gave $code and left $now (it was $half)" }
+              if ($job.mod) { ModSafe $dir "$($job.name), repaired after step $n" }
+              if ((Go @("--repair", $exe)) -ne 0 -or (Snap $dir) -ne $now) { throw "$($job.name), gone after step $n`: a second repair changed something" }
+            }
+            if ($steps -lt 4) { throw "$($job.name): only $steps steps were found to break" }
+            # Operation n fails; the app itself has to put the folder back, or to have finished.
+            for ($n = 0; $n -lt $steps; $n++) {
+              Fresh $dir $t[$job.from]
+              $env:PUSHFPS_NATIVE_TEST_INSTALL_FAIL = "$n"
+              $code = Go $cmd
+              Remove-Item Env:PUSHFPS_NATIVE_TEST_INSTALL_FAIL
+              $runs++
+              if ($job.mod) { ModSafe $dir "$($job.name), step $n failed" }
+              $now = Snap $dir
+              if ($code -eq 0) {
+                if ((Go @("--repair", $exe)) -ne 0 -or (Snap $dir) -ne $after) { throw "$($job.name), step $n failed and it said done: $now" }
+              } elseif ($now -ne $before) { throw "$($job.name), step $n failed (exit $code): the folder is not as before: $now" }
+            }
+            Write-Host "$($job.name): $steps steps, each one broken both ways"
+          }
+          Write-Host "$runs runs of the app"
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
+
+          # Two copies of the app at the same folder at once: one after the other, never mixed.
+          for ($round = 0; $round -lt 8; $round++) {
+            Fresh $dir $t.mod
+            $a = Start-Process -FilePath $app -ArgumentList @("--install", "`"$dir\TestGame11.exe`"", "--keep-other") -PassThru -NoNewWindow
+            $b = Start-Process -FilePath $app -ArgumentList @("--install", "`"$dir\TestGame11.exe`"", "--keep-other") -PassThru -NoNewWindow
+            $a.WaitForExit(); $b.WaitForExit()
+            ModSafe $dir "two installs at once"
+            $j = (& $app --check "$dir\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+            if ($j.dxgi -ne "ours" -or $j.record -ne "ok" -or $j.interrupted -or -not $j.chain) { throw "two installs at once (exit $($a.ExitCode), $($b.ExitCode)): $($j | ConvertTo-Json -Compress)" }
+            $a = Start-Process -FilePath $app -ArgumentList @("--remove", "`"$dir\TestGame11.exe`"") -PassThru -NoNewWindow
+            $b = Start-Process -FilePath $app -ArgumentList @("--install", "`"$dir\TestGame11.exe`"", "--keep-other") -PassThru -NoNewWindow
+            $a.WaitForExit(); $b.WaitForExit()
+            ModSafe $dir "a removal and an install at once"
+            $now = Snap $dir
+            if ($now -ne (Snap $t.mod) -and $now -ne (Snap $t.oursmod)) { throw "a removal and an install at once left a mixture: $now" }
+          }
+
+          # A game that is running keeps its files: nothing is changed under it.
+          Fresh $dir $t.ours
+          $before = Snap $dir
+          $game = Start-Process -FilePath "$dir\TestGame11.exe" -ArgumentList @("--frames", "100000") -PassThru
+          Start-Sleep -Seconds 4
+          if ($game.HasExited) { throw "the test game ended before the test" }
+          $code = Go @("--remove", "`"$dir\TestGame11.exe`"")
+          $during = Snap $dir
+          $again = Go @("--install", "`"$dir\TestGame11.exe`"")
+          Stop-Process -Id $game.Id -Force
+          $game.WaitForExit()
+          if ($code -ne 9 -or $again -ne 9 -or $during -ne $before -or (Snap $dir) -ne $before) { throw "with the game running: remove gave $code, install $again, and the folder is $(Snap $dir)" }
+          if ((Go @("--remove", "`"$dir\TestGame11.exe`"")) -ne 0 -or (Snap $dir) -ne (Snap $t.fresh)) { throw "after the game ended it could not be removed" }
+
+          # Places PushFPS Native does not write to.
+          $inWindows = "$env:WINDIR\Temp\pushfps-native-test"
+          New-Item -ItemType Directory -Force $inWindows | Out-Null
+          Copy-Item "$env:TESTS\TestGame11.exe" $inWindows
+          $j = (& $app --check "$inWindows\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+          if ($j.code -ne 10 -or -not $j.folderProblem -or $j.plan.Count -ne 0) { throw "one of Windows' own folders was not refused: $($j | ConvertTo-Json -Compress)" }
+          if ((Go @("--install", "`"$inWindows\TestGame11.exe`"")) -ne 10 -or (Snap $inWindows) -ne (Snap $t.fresh)) { throw "an install into one of Windows' own folders was not refused: $(Snap $inWindows)" }
+          Remove-Item $inWindows -Recurse -Force
+          Fresh $dir $t.fresh
+          $share = "\\localhost\" + $dir.Replace(":", "$")
+          if (Test-Path "$share\TestGame11.exe") {
+            if ((Go @("--install", "`"$share\TestGame11.exe`"")) -ne 10 -or (Snap $dir) -ne (Snap $t.fresh)) { throw "a network share was not refused" }
+          } else { Write-Host "(no administrative share on this machine: the network share is not tried)" }
+          New-Item -ItemType SymbolicLink -Path "$dir\dxgi.dll" -Target "$env:TESTS\OtherMod.dll" | Out-Null
+          if ((Go @("--install", "`"$dir\TestGame11.exe`"", "--keep-other")) -ne 10) { throw "a link under the library's name was not refused" }
+          if (-not ((Get-Item "$dir\dxgi.dll").Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Test-Path "$dir\dxgi.chain.dll")) { throw "the link was touched" }
+          if ((Get-FileHash "$env:TESTS\OtherMod.dll").Hash -ne $modHash) { throw "the file behind the link was changed" }
+          Remove-Item "$dir\dxgi.dll"
+          # A game folder reached through a link to a folder is the real folder: it works, and in the real one.
+          $link = "$root\linked"
+          if (Test-Path $link) { (Get-Item $link).Delete() }
+          New-Item -ItemType Junction -Path $link -Target $dir | Out-Null
+          if ((Go @("--install", "`"$link\TestGame11.exe`"")) -ne 0 -or (Snap $dir) -ne (Snap $t.ours)) { throw "through a link to the game's folder: $(Snap $dir)" }
+          if ((Go @("--remove", "`"$link\TestGame11.exe`"")) -ne 0 -or (Snap $dir) -ne (Snap $t.fresh)) { throw "removing through a link to the game's folder: $(Snap $dir)" }
+          (Get-Item $link).Delete()
+
+          # An installation by a version before 1.2 (its file and the note of the program, no record): seen,
+          # repaired, removed. And notes left without a file go.
+          Fresh $dir $t.fresh
+          Copy-Item build\Release\pushfps-native.dll "$dir\dxgi.dll"
+          Set-Content -Path "$dir\pushfps-native-target.txt" -Value "TestGame11.exe" -Encoding ascii
+          $j = (& $app --check "$dir\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+          if ($j.dxgi -ne "ours" -or $j.record -ne "missing" -or -not $j.needsRepair) { throw "an older installation: $($j | ConvertTo-Json -Compress)" }
+          if ((Go @("--repair", "`"$dir\TestGame11.exe`"")) -ne 0 -or (Snap $dir) -ne (Snap $t.ours)) { throw "an older installation was not repaired: $(Snap $dir)" }
+          (Get-Content "$dir\pushfps-native-install.ini") -replace "^DllSha256=.*", ("DllSha256=" + ("0" * 64)) | Set-Content "$dir\pushfps-native-install.ini"
+          $j = (& $app --check "$dir\TestGame11.exe" --json | Out-String | ConvertFrom-Json)
+          if ($j.record -ne "stale" -or -not $j.needsRepair) { throw "a record that does not fit: $($j | ConvertTo-Json -Compress)" }
+          if ((Go @("--repair", "`"$dir\TestGame11.exe`"")) -ne 0 -or (Snap $dir) -ne (Snap $t.ours)) { throw "a record that does not fit was not repaired: $(Snap $dir)" }
+          Remove-Item "$dir\dxgi.dll"
+          if ((Go @("--remove", "`"$dir\TestGame11.exe`"")) -ne 0 -or (Snap $dir) -ne (Snap $t.fresh)) { throw "notes without a file were left: $(Snap $dir)" }
+          exit 0
 
       - name: Steam's record of a game (Valve Anti-Cheat refused, online play needs the player's word)
         shell: pwsh

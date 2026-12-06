@@ -238,7 +238,10 @@ feature in purpose, and it works on every graphics card.
   Windows feature) is left to Windows untouched, so the game still runs.
 - Turn it off for a game in its menu or in the app, put an empty file called `pushfps-native.off` beside
   the game, or set the environment variable `PUSHFPS_NATIVE_DISABLE=1`.
-- **Remove** in the app (or deleting the one file it put there) leaves the game exactly as it was.
+- **Remove** in the app takes its file and its two small notes out of the game's folder again, and gives
+  a mod it kept its own name back. A change to a game's folder that fails is undone, and one that was
+  interrupted is finished or undone the next time; another mod's file is only ever renamed
+  ([how it works, and how to take it out by hand](docs/SECURITY_AND_INSTALL_RECOVERY.md)).
 
 More in [SECURITY.md](SECURITY.md), including how to check a download's signature yourself.
 

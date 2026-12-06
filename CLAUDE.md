@@ -22,8 +22,9 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
    secret `UPDATE_SIGNING_KEY`, never in the repository or a log) and every file matches it. Never download
    a third-party component (the DLSS Swapper lesson: it fetched someone else's installer, which was
    compromised). No telemetry. Links open in the browser. Written outside `%LOCALAPPDATA%\PushFPS Native`:
-   the one DLL beside a game when the user asks (under one of the five names, with
-   `pushfps-native-target.txt`) and a kept mod's rename to `<name>.chain.dll`; the installed app in
+   the one DLL beside a game when the user asks (under one of the five names, with its two notes
+   `pushfps-native-target.txt` and `pushfps-native-install.ini`, and for the length of a change the journal
+   and its own `.tmp` files) and a kept mod's rename to `<name>.chain.dll`; the installed app in
    `%LOCALAPPDATA%\Programs\PushFPS Native` (never PushFPS's folder; a copy inside PushFPS's folder never
    installs or updates itself), its Start menu shortcut and its entry under
    `HKCU\...\Uninstall\PushFPSNative`; recordings in Videos\PushFPS Native or the folder the user chose
@@ -57,7 +58,8 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
 | Recording, instant replay, comparison clips (the owner's request: PushFPS's options) | plan `src/record/RecordPlan.h` and sound timeline `AudioTimeline.h` (pure, tested in `CoreTests`), `Encoder.cpp` (Media Foundation looked up at run time, never linked: an "N" Windows still starts games; H.264/HEVC + AAC, fragmented MP4 made standard at the end, no B-frames so pieces join), `SoundCapture.cpp` (process loopback = the game's own sound only; microphone), `Labels.cpp` (GDI badges), `Recorder.cpp` (presenter side: targets and the `rec_compose.hlsl` NV12 pass; writer thread: encoding, sound, replay pieces; file thread: closing, joining); the engine draws each shown frame into it in `Engine::show`; menu tab and keys (menu modifiers + R/S/C/M) in `Ui.cpp`/`Overlay.cpp`; CI records through the D3D11 test game on WARP and checks each file with `tests/integration/CheckRecording.cpp` |
 | The app's installer and signed updates | rules `src/core/UpdateRules.h` (pure, `tests/unit/UpdateTests.cpp`), `launcher/Update.cpp` (WinHTTP with GitHub's hosts only and redirects checked by hand, CNG signature and SHA-256, install/uninstall), key `launcher/UpdateKey.h`; releases publish `PushFPS-Native.exe` (GitHub renames spaces), both DLLs, the zip, `SHA256SUMS.txt` and its `.sig`; a test signature in `tests/data/update` (`-text` in `.gitattributes`) proves Windows accepts the release key's signatures |
 | The menu and readout (Dear ImGui into their own texture) | `src/engine/Overlay.cpp`, `Ui.cpp`, `Input.cpp`; settings `src/core/Settings.h` (INI, pure), `src/engine/Store.cpp` |
-| The app | `launcher/Main.cpp` (window and command line), `launcher/Install.cpp` (scan, install, remove) |
+| The app | `launcher/Main.cpp` (window and command line), `launcher/Install.cpp` (scan, install, remove, repair, refresh) |
+| A change to a game's folder is a transaction | the steps `src/core/InstallTransaction.h` (pure, over an abstract `Fs`: `install`, `remove`, `recover`, `tidy`, the record `pushfps-native-install.ini` and the journal; `tests/unit/InstallTests.cpp` breaks every operation), on a real folder `launcher/InstallFs.cpp` (true path, refused places, the lock per folder, `inUse`, SHA-256 `src/core/Sha256.h`; test faults `PUSHFPS_NATIVE_TEST_INSTALL_FAIL` / `_DIE`, only with `PUSHFPS_NATIVE_TEST_DIR`); what it does and how to get out by hand: `docs/SECURITY_AND_INSTALL_RECOVERY.md` |
 | Steam's record of a game (VAC, MMO, multiplayer only refused; online play too = the player's word to play offline, `--offline`, exit 8) | rules and readers `src/core/SteamInfo.h` (pure: app manifest, `appinfo.vdf` v39-41 and the v42 shards of November 2026, `judge`), files `src/core/SteamLookup.cpp` (registry, manifests, the shard `appinfo_XX.vdf`), used in `Hooks.cpp` `start()` and `Install.cpp` `scan()`; reminder `src/core/Session.h` `onlineToo`; tests `tests/unit/SteamInfoTests.cpp` (g++ too, ASan/UBSan) and the CI step with `scripts/make_steam_fixture.py` (a second writer of the formats). Category 8 = VAC; the v42 layout is SteamDB's description (ValveResourceFormat/SteamAppInfo, MIT): re-check it when Steam changes the magic |
 | Tests | `tests/unit` (pure, also g++), `tests/games` (test games for D3D8, 9, 10, 11 (`--depth`), 12, OpenGL and Vulkan, `OtherMod` as another mod's dxgi), `tests/integration/CheckFrames.cpp` (GPU frames vs reference and vs truth, `--depth`); test mode in `src/engine/TestDump.cpp` (only with `PUSHFPS_NATIVE_TEST_DIR`) |
 | Brand | `scripts/brand/make_logo.py` (icon: PushFPS chevrons in corner marks; wordmark: PushFPS logo with "Native"), `make_og.py` |
@@ -71,6 +73,11 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
 - A second PushFPS Native in the same process (a game that loads two of the libraries) is passed on by the
   first (`calledByDriverImpl`: the caller module exports `PushFPSNativeVersion`).
 - Swapchains made by a graphics driver for itself (callers in the driver store) are passed on.
+- A file in a game's folder that is not PushFPS Native's own is only ever renamed: never deleted, never
+  written over (`Fs::move` has no "replace"), never written through a link. PushFPS Native's own file is
+  deleted only where its hash says it is that file; a file that cannot be read stops a recovery (the
+  journal stays), it is never taken for "not ours".
+- Every `--check --json` field keeps its name and meaning; new ones are added (`revision` counts up).
 
 ## Lessons (do not relearn)
 

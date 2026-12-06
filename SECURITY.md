@@ -2,9 +2,10 @@
 
 ## What PushFPS Native does on your PC
 
-- **In a game:** one file, placed beside the game's program by the PushFPS Native app and named after
+- **In a game:** its DLL, placed beside the game's program by the PushFPS Native app and named after
   the graphics library the game uses (`dxgi.dll`, `d3d9.dll`, `d3d8.dll`, `opengl32.dll` or
-  `vulkan-1.dll`). Windows loads it into that game only. It passes every graphics call on to Windows'
+  `vulkan-1.dll`), with two small text notes beside it (`pushfps-native-target.txt`: the program it is
+  for; `pushfps-native-install.ini`: what exactly was installed). Windows loads the DLL into that game only. It passes every graphics call on to Windows'
   own library and takes over a few functions (where the game's frames are shown, the depth buffer of a
   Direct3D 11 game, and raw mouse input only while its menu is open).
 - **The DLL never connects to the internet.** It writes only to `%LOCALAPPDATA%\PushFPS Native` (each
@@ -31,8 +32,11 @@
 - It stays out of games where it finds an anti-cheat (and the app refuses to install there), and it
   can be switched off for a game at any time: in its menu, in the app, with a file called
   `pushfps-native.off` beside the game, or with the environment variable `PUSHFPS_NATIVE_DISABLE=1`.
-- Removing it from a game (the app's Remove button, or deleting the one file it put there) leaves the
-  game exactly as it was. Removing the app (Windows' list of apps) removes it from every game first,
+- Removing it from a game (the app's Remove button) takes its DLL and its two notes away again and
+  gives a mod it kept its own name back; the app says what it did. A file that is not PushFPS Native's
+  own is only ever renamed, never deleted or written over. A change that fails is undone, and one that
+  was interrupted is finished or undone the next time
+  ([how, and how to take it out by hand](docs/SECURITY_AND_INSTALL_RECOVERY.md)). Removing the app (Windows' list of apps) removes it from every game first,
   unless PushFPS's Native mode still uses it (then the games keep it; remove it from a game there).
 
 ## Checking a download yourself
