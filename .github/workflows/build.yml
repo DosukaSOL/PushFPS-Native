@@ -169,6 +169,7 @@ jobs:
             Remove-Item Env:PUSHFPS_NATIVE_TEST_MISSING, Env:PUSHFPS_NATIVE_TEST_DIR
           }
           if ($failed) { throw "$failed proxy checks failed" }
+          exit 0      # the last program run above was stopped on purpose, and its exit code is not this step's
 
       - name: Test games run on their own
         shell: pwsh
