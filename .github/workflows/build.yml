@@ -561,6 +561,30 @@ jobs:
       version: ${{ steps.version.outputs.version }}
 
   # The menu screenshots, kept on the `screenshots` branch for the README and the website.
+  checks:
+    # Checks that need no Windows: the pure tests under AddressSanitizer and UndefinedBehaviorSanitizer (every
+    # reader of a file someone else wrote is among them: settings, Steam's files, GitHub's answer to the
+    # updater), the generated proxy files against exports.txt, and the shaders' constants against the reference.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pure tests under ASan and UBSan
+        run: |
+          set -euo pipefail
+          for t in $(ls tests/unit/*Tests.cpp | xargs -n1 basename | sed 's/\.cpp$//'); do
+            echo "=== $t"
+            g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc "tests/unit/$t.cpp" -o "/tmp/$t"
+            "/tmp/$t" | tail -2
+          done
+      - name: The generated proxy files match exports.txt
+        run: |
+          python3 scripts/gen_proxy.py
+          git diff --exit-code -- src/proxy
+      - name: Shader constants match the reference
+        run: python3 scripts/check_shader_constants.py
+
   signing-key:
     # Says whether the secret UPDATE_SIGNING_KEY is set and is the key whose public half is in the app (by its
     # fingerprint). It never signs anything and never prints the key.
@@ -605,7 +629,7 @@ jobs:
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots
 
   release:
-    needs: build
+    needs: [build, checks]
     if: needs.build.outputs.tag != ''
     runs-on: ubuntu-latest
     permissions:

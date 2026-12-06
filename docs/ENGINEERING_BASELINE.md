@@ -1,0 +1,95 @@
+# Engineering baseline
+
+The state of PushFPS Native before the stability programme of December 2026, and how each finding of
+the code audit that started it stands. Written first, changed only to add what later work settled.
+
+## Snapshot
+
+| | |
+|---|---|
+| Audited commit | `efbedbb03e41d7af0c95c173fac5824ec4204a5a` (`main` and `dev` alike on 6 December 2026) |
+| Release | v1.1.0, published 6 December 2026, signed (key fingerprint `01a5c79c632e7296`) |
+| Tracked files | 241 |
+| Open issues and pull requests | none |
+| Branches | `main`, `dev`, `screenshots` (pictures from the build), `video/fetch` (a scratch branch, safe to delete) |
+
+Release files of v1.1.0 (SHA-256, from its signed `SHA256SUMS.txt`):
+
+| File | SHA-256 |
+|---|---|
+| `PushFPS-Native-1.1.0-win64.zip` | `231fbde16ea066fb8eaf1685fae68fe5fc041e0c85cf0cf12f358faf426e21de` |
+| `PushFPS-Native.exe` | `0ff6edd09bcbb521ef67729bf98e6e5c4aa46023ff20964e148a92ef3147f4bd` |
+| `pushfps-native-dxgi.dll` (64-bit) | `c730fc9f4701c0918b3a2b90c984729c0d12ac0e54607a501ecf608a827e7a15` |
+| `pushfps-native-x86.dll` (32-bit) | `44fb0825914926c11ee7a9172e644fb9fd8ec65c3086aa18b907ee876dbd2ca0` |
+
+## What was run, and where
+
+Nothing in this baseline ran on a real graphics card or in a real game. That is the evidence boundary
+for every row of `FEATURE_PARITY_MATRIX.csv`.
+
+| Check | Where it ran | Result at the baseline |
+|---|---|---|
+| Release build, 64-bit and 32-bit, MSVC, real `fxc` shaders | GitHub's `windows-2022` runner (run 47657143779) | built |
+| Unit tests (frame generation and HDR references, settings, anti-cheat lists, pacing, Steam's files, update rules) | the same run, and locally with g++ under AddressSanitizer and UndefinedBehaviorSanitizer | all passed |
+| Exports of the five libraries against the runner's own | the same run (`scripts/check_exports.py`, both architectures) | none missing |
+| Frame generation through the DLL: Direct3D 11 and 12 at 2X, 3X, 4X, depth | the same run, on WARP (Windows' software renderer) | frames match the reference |
+| Direct3D 8, 9, 9Ex, 10, OpenGL, Vulkan through the DLL | the same run: WARP; Vulkan on Mesa's lavapipe; OpenGL and Vulkan by the processor copy | frames match the reference |
+| Recording, comparison clips, instant replay | the same run, WARP, Windows' software encoder, no sound device | files open and hold the scene |
+| The app: install, keep another mod, remove, refuse; install itself; signature check | the same run | passed |
+| Debug builds | not built | |
+| MSVC `/analyze`, clang-tidy, Cppcheck, Application Verifier | not run | |
+| Real graphics cards, real drivers, real games, HDR screens, sound in recordings | not run | |
+
+Local checks without Windows: `scripts/local_check.sh` compiles and links both architectures with
+llvm-mingw (shaders as stubs), and the pure tests build with g++. No Windows program can be run there.
+
+Start-up of the DLL was read for objects whose construction runs code while Windows loads it (its loader
+lock is held then): there is no namespace-scope object that loads a library, starts COM or starts a thread.
+
+## The audit's findings
+
+Status words: **CONFIRMED PATH** the code does what the finding says, read at the audited commit, with no
+failure witnessed in a game; **REPRODUCED** shown to fail by a test; **FIXED** with the pull request that
+did it; **INCONCLUSIVE** not settled.
+
+| Finding | Status at the baseline | Where |
+|---|---|---|
+| P0-01 `DllMain` loads the real library and a kept mod under the loader lock | CONFIRMED PATH | `src/proxy/Proxy.cpp` `DllMain` → `loadReal()` → `LoadLibraryExW` twice |
+| P0-01 one stub answers every missing function with `E_NOTIMPL` | CONFIRMED PATH: wrong for functions that return a pointer or nothing, and in 32-bit it leaves a stdcall caller's arguments on the stack | `pfn_missing_export` |
+| P0-02 another mod's file is renamed before PushFPS Native's own file is known to be there and copied | CONFIRMED PATH: a failed copy leaves the mod under `<name>.chain.dll` with nothing under its own name | `launcher/Install.cpp` `install()` |
+| P0-02 removal says "exactly as it was" without checking | CONFIRMED PATH | `remove()` |
+| P0-03 a missing or unreadable `pushfps-native-target.txt` does not switch the DLL off | CONFIRMED PATH | `src/hooks/Hooks.cpp` `allowed()` |
+| P0-03 no Steam record of a game counts as "fine" | CONFIRMED PATH (by design until now: a game that is not Steam's has no record) | `src/core/SteamInfo.h` `judge()` |
+| P0-04 a keyed mutex not handed over in 2 s is logged and the texture is read anyway; `ReleaseSync` without having it | CONFIRMED PATH | `src/engine/Engine.cpp` `process()`, `releaseSlot()` |
+| P0-05 the game's buffers are dropped before the new ones are known to exist | CONFIRMED PATH | `src/swapchain/SwapChainProxy.cpp` `resize()` |
+| P0-06 no repair or restore without starting the game | CONFIRMED PATH (the app has Remove only) | `launcher/Main.cpp` |
+| P1-01 a recording is reported saved when its file could not be moved | CONFIRMED PATH | `src/record/Recorder.cpp` `close()` |
+| P1-02 two games whose programs share a name share settings and log | CONFIRMED PATH | `src/core/Paths.cpp` |
+| P1-03 the files of the version before are deleted at the next start, healthy or not | CONFIRMED PATH | `launcher/Update.cpp` `cleanUpAfterUpdate()` |
+| P1-04 `Present1` ignores its parameters; `ResizeBuffers1` ignores queues and node masks | CONFIRMED PATH | `SwapChainProxy.cpp` |
+| Direct3D 10's keyed-mutex path has run on no machine | CONFIRMED (CI's software renderer has no keyed mutexes; it runs the processor-sync path) | `CLAUDE.md`, lessons |
+
+Later sections of this file are added by the pull requests that change a status.
+
+## The contract other programs rely on
+
+`"PushFPS Native.exe" --check <game.exe> --json` prints one line, schema 1, which PushFPS's Native mode
+reads. Its keys are never renamed or removed, only added to: `schema`, `code`, `readable`, `x64`, `arch`,
+`installAs`, `oursElsewhere`, `graphics`, `likelySupported`, `antiCheat`, `antiCheatWhere`, `bySteam`, `dxgi`,
+`version`, `chain`, `blocker32`, `steamGame`, `steamAppId`, `steamInfoRead`, `steamName`, `onlineToo`,
+`onlineReason`. Exit codes: 0 fine, 1 failed, 2 usage, 3 blocked (anti-cheat or Steam's record), 4 not an
+x64 or x86 program, 5 the folder needs administrator rights, 6 another mod's file is there, 7 a program of
+the other architecture beside it loads the same library, 8 online play too (needs `--offline`).
+
+Files beside a game: PushFPS Native's DLL under one of `dxgi.dll`, `d3d9.dll`, `d3d8.dll`,
+`opengl32.dll`, `vulkan-1.dll`; `pushfps-native-target.txt`; a kept mod as `<name>.chain.dll`.
+Per-user data: `%LOCALAPPDATA%\PushFPS Native` (`app.ini`, `games\<exe>.ini`, `logs\<exe>.log`, `replay\`,
+`update.ini`).
+
+## Third-party code
+
+`THIRD_PARTY_NOTICES.md` lists it: Dear ImGui 1.92.9b (MIT), MinHook 1.3 series (BSD 2-clause), d3d8to9
+at commit 3017d01 (BSD 2-clause), Vulkan-Headers 1.4.370 (Apache 2.0 or MIT, headers only). All are
+compatible with the GPL 3.0 and ship their licence texts. Nothing is downloaded at build time except, in
+CI only, the Vulkan loader's source and Mesa's software Vulkan for the test of Vulkan games (neither is
+shipped).
