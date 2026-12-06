@@ -101,6 +101,12 @@ bool Overlay::resize(UINT w, UINT h) {
            SUCCEEDED(device_->CreateShaderResourceView(tex_.Get(), nullptr, &srv_));
 }
 
+void Overlay::toast(const std::string& text, unsigned ms) {
+    if (text.empty()) return;
+    std::snprintf(toast_, sizeof toast_, "%s", text.c_str());
+    toastUntil_ = GetTickCount64() + ms;
+}
+
 void Overlay::pollInput(const Settings& s) {
     const bool fg = isForeground(hwnd_);
     const bool combo = fg && down(s.menuKey) && down(VK_CONTROL) == s.menuCtrl && down(VK_SHIFT) == s.menuShift && down(VK_MENU) == s.menuAlt;
@@ -136,9 +142,27 @@ bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) 
         }
         toggleWasDown_ = combo;
     }
+    // The recording keys: the menu's modifiers with R (record), S (save the replay), C (comparison clip)
+    // and M (marker), as the G above.
+    {
+        const bool fg = isForeground(hwnd_);
+        const bool mods = fg && down(VK_CONTROL) == settings.menuCtrl && down(VK_SHIFT) == settings.menuShift && down(VK_MENU) == settings.menuAlt &&
+                          (settings.menuCtrl || settings.menuShift || settings.menuAlt) && !ui_->capturingKey;
+        const int keys[4] = {'R', 'S', 'C', 'M'};
+        for (int k = 0; k < 4; ++k) {
+            const bool d = mods && down(keys[k]);
+            if (d && !actionKeyDown_[k]) action_ = k;
+            actionKeyDown_[k] = d;
+        }
+        if (ui_->action >= 0) {
+            action_ = ui_->action;
+            ui_->action = -1;
+        }
+    }
+    const bool recIndicator = info.record.recording || info.record.comparing;
     const bool notice = (settings.startupNotice || session::onlineToo.load()) && now - startTick_ < 9000;
     const bool toast = now < toastUntil_;
-    if (!menuOpen_ && !settings.perfOverlay && !notice && !toast) { lastTick_ = now; return false; }
+    if (!menuOpen_ && !settings.perfOverlay && !notice && !toast && !recIndicator) { lastTick_ = now; return false; }
     if (!rtv_) return false;
 
     std::lock_guard<std::mutex> lock(g_imguiMutex);
@@ -179,6 +203,7 @@ bool Overlay::frame(const OverlayInfo& info, Settings& settings, bool& changed) 
     ImGui::NewFrame();
     if (notice && !menuOpen_) ui::drawNotice(settings, float(now - startTick_) / 1000.0f);
     if (toast) ui::drawToast(toast_);
+    if (recIndicator) ui::drawRecording(info.record);
     if (settings.perfOverlay) ui::drawPerformance(info, settings);
     if (menuOpen_) {
         bool open = true;

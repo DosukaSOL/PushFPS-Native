@@ -11,6 +11,7 @@
 #include <string>
 
 #include "../core/Settings.h"
+#include "../record/Recorder.h"
 
 struct ImGuiContext;
 
@@ -23,6 +24,7 @@ struct OverlayInfo {
     bool adaptive = false;           // adaptive mode in use: `ratio` frames shown per game frame
     float ratio = 0;
     bool depth = false;              // the game's depth buffer is used for this pair
+    rec::Status record;              // recording, replay and comparison clips
     const char* fgWhyNot = "";
     bool displayHdr = false;
     float displayPeak = 0;
@@ -50,6 +52,13 @@ public:
     bool frame(const OverlayInfo& info, Settings& settings, bool& changed);
     ID3D11ShaderResourceView* srv() const { return srv_.Get(); }
     bool menuOpen() const { return menuOpen_; }
+    // A recording action asked for by its key or the menu since the last call (rec::Recorder::Action), or -1.
+    int takeAction() {
+        const int a = action_;
+        action_ = -1;
+        return a;
+    }
+    void toast(const std::string& text, unsigned ms = 2500);
 
 private:
     template <class T> using Com = Microsoft::WRL::ComPtr<T>;
@@ -71,7 +80,9 @@ private:
     bool toggleWasDown_ = false;
     int lastMultiplier_ = 2;
     unsigned long long toastUntil_ = 0;
-    char toast_[96] = {};
+    char toast_[160] = {};
+    int action_ = -1;
+    bool actionKeyDown_[4] = {};
     struct UiState* ui_ = nullptr;
 };
 

@@ -9,7 +9,7 @@ archs=${ARCHS:-"x86_64 i686"}
 srcs=(src/core/Log.cpp src/core/Paths.cpp src/core/SteamLookup.cpp src/proxy/Proxy.cpp src/hooks/Hooks.cpp src/engine/Engine.cpp src/engine/FgPipeline.cpp
       src/engine/PresentPass.cpp src/engine/Overlay.cpp src/engine/Ui.cpp src/engine/Input.cpp src/engine/Store.cpp src/engine/TestDump.cpp
       src/swapchain/SwapChainProxy.cpp src/swapchain/GameSide11.cpp src/swapchain/GameSide12.cpp
-      $(cd "$here" && ls src/front/*.cpp src/swapchain/GameSide10.cpp third_party/d3d8to9/*.cpp 2>/dev/null || true)
+      $(cd "$here" && ls src/front/*.cpp src/record/*.cpp src/swapchain/GameSide10.cpp third_party/d3d8to9/*.cpp 2>/dev/null || true)
       third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
       third_party/imgui/backends/imgui_impl_dx11.cpp)
 for arch in $archs; do
@@ -41,7 +41,7 @@ for arch in $archs; do
   thunks=thunks_x64.S; [ "$arch" = i686 ] && thunks=thunks_x86.S
   "$CC" -c "$here/src/proxy/$thunks" -o "$out/thunks.o"; objs+=("$out/thunks.o")
   "$CXX" -shared -o "$out/pushfps-native.dll" "${objs[@]}" "$here/src/proxy/exports.def" -static -ld3d11 -ld3dcompiler_47 -luser32 -lshell32 -lole32 \
-         -lgdi32 -ladvapi32 -Wl,--kill-at
+         -lgdi32 -ladvapi32 -lmfuuid -luuid -Wl,--kill-at
   "$CXX" -std=c++20 -fsyntax-only "$here/tests/unit/WindowsHeadersTest.cpp"
   if [ "$arch" = x86_64 ]; then
     # The app, compiled and linked (a declared function nobody wrote is a link error, not a compile one).
@@ -52,7 +52,7 @@ for arch in $archs; do
     done
     for o in "${objs[@]}"; do case "$o" in *third_party_imgui_imgui*|*imgui_impl_dx11*|*_core_Paths.cpp.o|*_core_SteamLookup.cpp.o|*_core_Log.cpp.o) app+=("$o");; esac; done
     "$CXX" -mwindows -municode -o "$out/app.exe" "${app[@]}" -static -ld3d11 -ld3dcompiler_47 -ldxgi -luser32 -lshell32 -lcomdlg32 -lversion -ldwmapi -ladvapi32 \
-           -lole32 -lgdi32 -limm32
+           -lole32 -luuid -lgdi32 -limm32
   fi
   echo "linked $out/pushfps-native.dll"
 done

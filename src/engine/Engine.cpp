@@ -2,6 +2,8 @@
 // Copyright (C) 2026 DosukaSOL and the PushFPS contributors. Part of PushFPS Native.
 #include "Engine.h"
 
+#include "../record/SoundCapture.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -109,6 +111,9 @@ bool Engine::start(const Init& init, std::string& why) {
     if (!makeSwapChain(init, why)) return false;
     if (!makeSlots(why) || !makeGenerated(1, why) || !fg_.resize(width_, height_, why)) return false;
     test_ = TestDump::fromEnvironment(device_.Get());
+    recorder_ = rec::Recorder::create(device_.Get(), ctx_.Get());
+    if (!recorder_) PFN_LOG("recording unavailable: its shader could not be made");
+    else if (test_) recorder_->setTest(test_->folder(), test_->pieceSeconds());
     overlay_ = std::make_unique<Overlay>();
     if (!overlay_->init(device_.Get(), ctx_.Get(), hwnd_, why) || !overlay_->resize(width_, height_)) {
         PFN_LOG("menu unavailable: %s", why.c_str());
@@ -137,6 +142,7 @@ Engine::~Engine() {
     }
     cv_.notify_all();
     if (thread_.joinable()) thread_.join();
+    recorder_.reset();           // finishes every file being written
     overlay_.reset();
     if (ctx_) { ctx_->ClearState(); ctx_->Flush(); }
     if (swap_) {
@@ -229,90 +235,69 @@ bool Engine::makeSlots(std::string& why) {
         s.state = Slot::Free;
         s.freeValue = freeCounter_;
     }
-    if (depthFormat_ != DXGI_FORMAT_UNKNOWN) {
+    if (depthOn_) {
         std::string depthWhy;
         if (!makeDepth(depthWhy)) {          // frames go on without depth
             PFN_LOG("depth: %s", depthWhy.c_str());
-            depthFormat_ = DXGI_FORMAT_UNKNOWN;
+            depthOn_ = false;
         }
     }
     ++generation_;
     return true;
 }
 
-namespace {
-DXGI_FORMAT depthViewFormat(DXGI_FORMAT typeless) {
-    switch (typeless) {
-    case DXGI_FORMAT_R24G8_TYPELESS: return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
-    case DXGI_FORMAT_R32_TYPELESS: return DXGI_FORMAT_R32_FLOAT;
-    case DXGI_FORMAT_R16_TYPELESS: return DXGI_FORMAT_R16_UNORM;
-    case DXGI_FORMAT_R32G8X24_TYPELESS: return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
-    default: return DXGI_FORMAT_UNKNOWN;
-    }
-}
-}  // namespace
-
-// The depth twins: the depth format's typeless form, read as one float. Not every card shares such a
-// texture; then there is no depth, and nothing else changes.
+// The depth twins: 32-bit floats the game side draws the game's depth into (every card shares R32_FLOAT;
+// not every card shares a depth format). Made aside first, so a card that refuses changes nothing.
 bool Engine::makeDepth(std::string& why) {
-    const DXGI_FORMAT view = depthViewFormat(depthFormat_);
-    if (view == DXGI_FORMAT_UNKNOWN || keyed_) { why = "not for this depth format or library"; return false; }
-    for (Slot& s : slots_) {
-        if (s.depthShared) CloseHandle(s.depthShared);
-        s.depthShared = nullptr;
-        s.depth.Reset();
-        s.depthSrv.Reset();
-    }
-    for (Slot& s : slots_) {
+    if (keyed_) { why = "not for this library"; return false; }
+    Com<ID3D11Texture2D> tex[kSlots];
+    Com<ID3D11ShaderResourceView> srv[kSlots];
+    HANDLE shared[kSlots] = {};
+    bool ok = true;
+    for (int i = 0; i < kSlots && ok; ++i) {
         D3D11_TEXTURE2D_DESC d{};
         d.Width = width_;
         d.Height = height_;
         d.MipLevels = d.ArraySize = 1;
-        d.Format = depthFormat_;
+        d.Format = DXGI_FORMAT_R32_FLOAT;
         d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_DEFAULT;
-        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
         d.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
-        D3D11_SHADER_RESOURCE_VIEW_DESC v{};
-        v.Format = view;
-        v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-        v.Texture2D.MipLevels = 1;
         Com<IDXGIResource1> r;
-        if (FAILED(device_->CreateTexture2D(&d, nullptr, &s.depth)) || FAILED(device_->CreateShaderResourceView(s.depth.Get(), &v, &s.depthSrv)) ||
-            FAILED(s.depth.As(&r)) || FAILED(r->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &s.depthShared))) {
-            for (Slot& t : slots_) {
-                if (t.depthShared) CloseHandle(t.depthShared);
-                t.depthShared = nullptr;
-                t.depth.Reset();
-                t.depthSrv.Reset();
-            }
-            why = std::string("the card does not share depth textures of format ") + std::to_string(int(depthFormat_));
-            return false;
-        }
+        ok = SUCCEEDED(device_->CreateTexture2D(&d, nullptr, &tex[i])) && SUCCEEDED(device_->CreateShaderResourceView(tex[i].Get(), nullptr, &srv[i])) &&
+             SUCCEEDED(tex[i].As(&r)) && SUCCEEDED(r->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &shared[i]));
+    }
+    if (!ok) {
+        for (HANDLE h : shared)
+            if (h) CloseHandle(h);
+        why = "shared depth textures";
+        return false;
+    }
+    for (int i = 0; i < kSlots; ++i) {
+        if (slots_[i].depthShared) CloseHandle(slots_[i].depthShared);
+        slots_[i].depth = tex[i];
+        slots_[i].depthSrv = srv[i];
+        slots_[i].depthShared = shared[i];
     }
     return true;
 }
 
-bool Engine::enableDepth(DXGI_FORMAT typeless) {
-    if (typeless == depthFormat_ && slots_[0].depth) return true;
-    if (depthViewFormat(typeless) == DXGI_FORMAT_UNKNOWN || keyed_ || typeless == depthRefused_) return false;
-    pause();
-    held_ = -1;
-    heldDepth_ = 0;
-    fg_.forget();
-    depthFormat_ = typeless;
+bool Engine::enableDepth() {
+    if (depthOn_ && slots_[0].depth) return true;
+    if (keyed_ || depthRefused_) return false;
+    // No pause: until this returns no frame carries depth (submit() is on this same thread), so the
+    // presenter never reads the twins being put in place.
     std::string why;
-    const bool ok = makeDepth(why);
-    if (!ok) {
+    if (!makeDepth(why)) {
         PFN_LOG("depth: %s", why.c_str());
-        depthFormat_ = DXGI_FORMAT_UNKNOWN;
-        depthRefused_ = typeless;          // not asked again every frame
-    } else {
-        PFN_LOG("depth: the game's depth buffer is used (format %d)", int(typeless));
+        depthRefused_ = true;           // not asked again every frame
+        return false;
     }
+    depthOn_ = true;
     ++generation_;
-    resume();
-    return ok;
+    PFN_LOG("depth: the game's depth buffer is used");
+    return true;
 }
 
 void Engine::dropSlots() {
@@ -768,10 +753,32 @@ void Engine::process(const Frame& f, const Settings& sIn) {
             frameTimesOrdered_[k] = frameTimes_[(frameTimeNext_ - frameTimeCount_ + k + kFrameTimes) % kFrameTimes];
         info.frameTimes = frameTimesOrdered_;
         info.frameTimeCount = frameTimeCount_;
+        if (recorder_) info.record = recorder_->status();
         bool changed = false;
         Settings edit = s;
         overlay = overlay_->frame(info, edit, changed);
         if (changed && !test_) { Store::get().set(edit); s = Store::get().settings(); }
+    }
+    // Recording: the settings once a real frame, the keys and buttons, test mode's script.
+    if (recorder_) {
+        ++realFrames_;
+        recorder_->update(s, width_, height_, gameFps_, shownFps_);
+        auto act = [&](int a) {
+            const std::string t = recorder_->act(rec::Recorder::Action(a));
+            PFN_LOG("recording action %d: %s", a, t.c_str());
+            if (overlay_) overlay_->toast(t);
+        };
+        if (overlay_) {
+            const int a = overlay_->takeAction();
+            if (a >= 0) act(a);
+        }
+        if (test_)
+            for (int a : test_->recordActions(realFrames_)) act(a);
+        const rec::Status st = recorder_->status();
+        if (!st.lastSaved.empty() && st.lastSaved != lastSaved_) {
+            lastSaved_ = st.lastSaved;
+            if (overlay_) overlay_->toast("Saved: " + st.lastSaved, 4000);
+        }
     }
 
     const bool vrr = s.pacing == 1;
@@ -782,20 +789,20 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         const double first = ticks[0];
         for (int k = 0; k < tickCount; ++k) {
             waitUntil(base + (ticks[k] - first) * interval);
-            show(ticks[k] > 0 ? generatedSrv_[k].Get() : slots_[held_].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0);
+            show(ticks[k] > 0 ? generatedSrv_[k].Get() : slots_[held_].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, ticks[k] <= 0);
         }
         clock_.next();
     } else if (pair) {
         for (int k = 1; k < m; ++k) {
             if (vrr) waitUntil(base + pacer_.dueAfter(k, m));
-            show(generatedSrv_[k - 1].Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0);
+            show(generatedSrv_[k - 1].Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, false);
         }
         if (vrr) waitUntil(base + pacer_.dueAfter(m, m));
-        show(slots_[f.slot].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0);
+        show(slots_[f.slot].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, true);
     } else if (wanted > 1) {
-        show(slots_[f.slot].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0);
+        show(slots_[f.slot].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, true);
     } else {
-        show(slots_[f.slot].srv.Get(), s, overlay, std::min(f.sync, 4u), (f.flags & DXGI_PRESENT_ALLOW_TEARING) ? tear : 0);
+        show(slots_[f.slot].srv.Get(), s, overlay, std::min(f.sync, 4u), (f.flags & DXGI_PRESENT_ALLOW_TEARING) ? tear : 0, true);
     }
     if (test_) test_->onRealShown();
 
@@ -826,7 +833,7 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     }
 }
 
-void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags) {
+void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags, bool real) {
     // Bounded: a minimised or covered window may not signal for a long time.
     if (realWaitable_) WaitForSingleObjectEx(realWaitable_, 100, FALSE);
     if (!backRtv_) return;
@@ -854,6 +861,22 @@ void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay
     if (test_ && overlay) test_->beforePresent(ctx_.Get(), swap_.Get());
     HRESULT hr = swap_->Present(sync, flags);
     if (hr == DXGI_ERROR_INVALID_CALL && flags) hr = swap_->Present(sync, 0);
+    // A recording gets the frame as shown (SDR, without the menu) and, for a comparison clip, the
+    // game's own frame (every real one, without sharpening or colour).
+    if (recorder_ && recorder_->wantsFrames() && recorder_->madeTarget()) {
+        PresentConstants rc = c;
+        rc.outMode = 0;
+        rc.hdrConvert = 0;
+        rc.compareSplit = 0;
+        present_.draw(ctx_.Get(), src, recorder_->madeTarget(), width_, height_, rc);
+        if (real && recorder_->wantsOriginal() && recorder_->originalTarget()) {
+            PresentConstants oc = rc;
+            oc.sharpen = 0;
+            oc.brightness = oc.contrast = oc.saturation = 1;
+            present_.draw(ctx_.Get(), src, recorder_->originalTarget(), width_, height_, oc);
+        }
+        recorder_->frameShown(rec::now100ns());
+    }
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) PFN_LOG("present: device removed (0x%08lx, reason 0x%08lx)", static_cast<unsigned long>(hr), static_cast<unsigned long>(device_->GetDeviceRemovedReason()));
     status_ = hr;
     ++presents_;

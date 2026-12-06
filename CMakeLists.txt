@@ -64,6 +64,9 @@ pfn_shader(fg_interp.hlsl main cs_5_0 fg_interp_cs g_fg_interp)
 pfn_shader(present.hlsl VSMain vs_5_0 present_vs g_present_vs)
 pfn_shader(present.hlsl PSMain ps_5_0 present_ps g_present_ps)
 pfn_shader(present.hlsl PSOverlay ps_5_0 present_overlay_ps g_present_overlay_ps)
+pfn_shader(rec_compose.hlsl main cs_5_0 rec_compose_cs g_rec_compose)
+pfn_shader(depth_copy.hlsl VSMain vs_4_0 depth_copy_vs g_depth_copy_vs)
+pfn_shader(depth_copy.hlsl PSMain ps_4_0 depth_copy_ps g_depth_copy_ps)
 add_custom_target(pfn_shaders DEPENDS ${PFN_SHADER_HEADERS})
 
 # ---------------------------------------------------------------------------------------------
@@ -100,6 +103,10 @@ set(PFN_DLL_SOURCES
     src/front/Vulkan.cpp
     src/front/Common.cpp
     src/front/Copier12.cpp
+    src/record/Encoder.cpp
+    src/record/SoundCapture.cpp
+    src/record/Labels.cpp
+    src/record/Recorder.cpp
     src/hooks/Hooks.cpp
     src/engine/Engine.cpp
     src/engine/FgPipeline.cpp
@@ -155,7 +162,7 @@ target_compile_definitions(pushfps_native PRIVATE PFN_VERSION_STRING="${PFN_VERS
                            PFN_VERSION_COMMA=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0)
 # Never dxgi.lib, d3d9.lib, opengl32.lib or vulkan-1.lib: this DLL stands in for them, and an import of
 # itself would resolve to itself. Their functions are looked up in System32's own files at run time.
-target_link_libraries(pushfps_native PRIVATE pfn_minhook pfn_imgui d3d11 d3dcompiler user32 shell32 ole32 gdi32 advapi32)
+target_link_libraries(pushfps_native PRIVATE pfn_minhook pfn_imgui d3d11 d3dcompiler user32 shell32 ole32 gdi32 advapi32 mfuuid uuid)
 if(MSVC)
     target_compile_options(pushfps_native PRIVATE /W4 /permissive- /guard:cf /Zi /EHsc /utf-8)
     target_link_options(pushfps_native PRIVATE /GUARD:CF /DEBUG /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT)

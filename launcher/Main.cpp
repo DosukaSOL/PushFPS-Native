@@ -16,6 +16,8 @@
 #include <commdlg.h>
 #include <d3d11.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #include <wrl/client.h>
 
 #include <imgui.h>
@@ -245,6 +247,37 @@ std::wstring pickExe(HWND owner) {
 
 void openUrl(const wchar_t* url) { ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL); }
 
+// Where recordings go: the folder chosen, or Videos\PushFPS Native (as the DLL decides it).
+std::wstring recordingsFolder(const Settings& s) {
+    if (!s.recordFolder.empty()) return paths::widen(s.recordFolder);
+    PWSTR videos = nullptr;
+    std::wstring f;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos, KF_FLAG_CREATE, nullptr, &videos)) && videos) f = std::wstring(videos) + L"\\PushFPS Native";
+    if (videos) CoTaskMemFree(videos);
+    return f;
+}
+
+// A folder picker (Windows' own dialog); empty when cancelled.
+std::wstring pickFolder(HWND owner) {
+    std::wstring out;
+    IFileOpenDialog* d = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d))) && d) {
+        DWORD o = 0;
+        d->GetOptions(&o);
+        d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        d->SetTitle(L"Where PushFPS Native saves recordings");
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(d->Show(owner)) && SUCCEEDED(d->GetResult(&item)) && item) {
+            PWSTR path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) out = path;
+            if (path) CoTaskMemFree(path);
+            item->Release();
+        }
+        d->Release();
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Window and Direct3D 11 for Dear ImGui
 
@@ -414,6 +447,63 @@ void drawSettings(Ui& ui) {
     int fps = s.fpsLimit;
     ImGui::SetNextItemWidth(260);
     if (ImGui::SliderInt("Frame rate limit", &fps, 0, 240, fps == 0 ? "Off" : "%d FPS")) { s.fpsLimit = fps > 0 && fps < 20 ? 20 : fps; changed = true; }
+    ImGui::SeparatorText("Recording");
+    {
+        const std::wstring folder = recordingsFolder(s);
+        wrapped(kMuted, ("Saved in " + paths::narrow(folder)).c_str());
+        if (ImGui::Button("Choose folder...")) {
+            const std::wstring f = pickFolder(ui.hwnd);
+            if (!f.empty()) { s.recordFolder = paths::narrow(f); changed = true; }
+        }
+        ImGui::SameLine();
+        if (!s.recordFolder.empty() && ImGui::Button("Videos folder")) { s.recordFolder.clear(); changed = true; }
+        if (!s.recordFolder.empty()) ImGui::SameLine();
+        if (ImGui::Button("Open folder##rec")) {
+            SHCreateDirectoryExW(nullptr, folder.c_str(), nullptr);
+            ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        const char* sizes[] = {"The game's own", "2160p (4K)", "1440p", "1080p", "720p"};
+        const int sizeValues[] = {0, 2160, 1440, 1080, 720};
+        int si = 0;
+        for (int k = 0; k < 5; ++k)
+            if (s.recordSize == sizeValues[k]) si = k;
+        ImGui::SetNextItemWidth(220);
+        if (ImGui::Combo("Size", &si, sizes, 5)) { s.recordSize = sizeValues[si]; changed = true; }
+        int shape = s.recordTall ? 1 : 0;
+        const char* shapes[] = {"Wide, as the game", "Tall 9:16 (TikTok, Shorts, Reels)"};
+        ImGui::SetNextItemWidth(260);
+        if (ImGui::Combo("Shape", &shape, shapes, 2)) { s.recordTall = shape == 1; changed = true; }
+        if (s.recordTall) changed |= ImGui::Checkbox("Fill the tall picture (cut at the sides)", &s.recordFill);
+        const char* qualities[] = {"Best", "High", "Smaller files"};
+        ImGui::SetNextItemWidth(180);
+        if (ImGui::Combo("Quality##rec", &s.recordQuality, qualities, 3)) changed = true;
+        const char* rates[] = {"30 FPS", "60 FPS", "120 FPS", "Every frame shown"};
+        const int rateValues[] = {30, 60, 120, 0};
+        int ri = 1;
+        for (int k = 0; k < 4; ++k)
+            if (s.recordFps == rateValues[k]) ri = k;
+        ImGui::SetNextItemWidth(180);
+        if (ImGui::Combo("Frame rate", &ri, rates, 4)) { s.recordFps = rateValues[ri]; changed = true; }
+        changed |= ImGui::Checkbox("HEVC (where the graphics card encodes it)", &s.recordHevc);
+        changed |= ImGui::Checkbox("The game's sound", &s.recordGameSound);
+        changed |= ImGui::Checkbox("Microphone (a second track)", &s.recordMic);
+        changed |= ImGui::Checkbox("Instant replay", &s.replay);
+        if (s.replay) {
+            ImGui::SetNextItemWidth(260);
+            changed |= ImGui::SliderInt("Replay length", &s.replaySeconds, 10, 600, "%d s");
+        }
+        const char* layouts[] = {"Split", "Side by side", "Vertical 9:16", "Reveal"};
+        ImGui::SetNextItemWidth(180);
+        if (ImGui::Combo("Comparison layout", &s.compareLayout, layouts, 4)) changed = true;
+        int len = s.compareSeconds;
+        ImGui::SetNextItemWidth(260);
+        if (ImGui::SliderInt("Comparison length", &len, 0, 120, len < 10 ? "Until stopped" : "%d s")) { s.compareSeconds = len < 10 ? 0 : len; changed = true; }
+        const char* pictures[] = {"Standard", "High", "Near lossless"};
+        ImGui::SetNextItemWidth(180);
+        if (ImGui::Combo("Comparison quality", &s.comparePicture, pictures, 3)) changed = true;
+        wrapped(kMuted, "In the game: Ctrl+Shift+R records, Ctrl+Shift+S saves the replay, Ctrl+Shift+C makes a comparison clip, Ctrl+Shift+M sets a marker "
+                        "(with the menu's own modifiers if you changed them).");
+    }
     ImGui::SeparatorText("Native HDR");
     changed |= ImGui::Checkbox("Show this SDR game in HDR (Windows HDR must be on)", &s.hdr);
     ImGui::SetNextItemWidth(260);
@@ -608,6 +698,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     }
     if (argv) LocalFree(argv);
 
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);    // Windows' folder picker
     ImGui_ImplWin32_EnableDpiAwareness();
     WNDCLASSEXW wc{sizeof wc};
     wc.style = CS_CLASSDC;

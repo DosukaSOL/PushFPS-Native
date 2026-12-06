@@ -146,6 +146,125 @@ void tabFrameGeneration(const OverlayInfo& info, Settings& s, bool& changed) {
          "multiplier gives the steadiest picture.");
 }
 
+std::string clock(double seconds) {
+    const int t = int(std::max(seconds, 0.0));
+    char b[24];
+    std::snprintf(b, sizeof b, "%d:%02d", t / 60, t % 60);
+    return b;
+}
+
+void tabRecording(const OverlayInfo& info, Settings& s, bool& changed, UiState& state) {
+    const rec::Status& r = info.record;
+    heading("Record");
+    if (!r.available) {
+        ImGui::TextColored(kWarn, "Recording is not available: %s", r.unavailable.c_str());
+        return;
+    }
+    const std::string combo = comboText(s);
+    const size_t plus = combo.rfind('+');
+    const std::string mods = plus == std::string::npos ? std::string() : combo.substr(0, plus + 1);
+    if (r.recording) {
+        if (ImGui::Button(("Stop recording  " + clock(r.recordingSeconds)).c_str())) state.action = int(rec::Recorder::Action::ToggleRecording);
+        ImGui::SameLine();
+        if (ImGui::Button("Marker")) state.action = int(rec::Recorder::Action::Marker);
+    } else if (ImGui::Button("Start recording")) {
+        state.action = int(rec::Recorder::Action::ToggleRecording);
+    }
+    ImGui::SameLine();
+    if (r.comparing) {
+        std::string t = "Stop the clip  " + clock(r.compareSeconds);
+        if (r.compareLength > 0) t += " / " + clock(r.compareLength);
+        if (ImGui::Button(t.c_str())) state.action = int(rec::Recorder::Action::ToggleCompare);
+    } else if (ImGui::Button("Comparison clip")) {
+        state.action = int(rec::Recorder::Action::ToggleCompare);
+    }
+    if (s.replay) {
+        ImGui::SameLine();
+        if (ImGui::Button("Save the replay")) state.action = int(rec::Recorder::Action::SaveReplay);
+    }
+    if (mods.empty())
+        ImGui::TextColored(kMuted, "The recording keys use the menu key's Ctrl, Shift or Alt: give it one in the Overlay tab.");
+    else
+        ImGui::TextColored(kMuted, "%sR records, %sS saves the replay, %sC makes a comparison clip, %sM sets a marker.", mods.c_str(), mods.c_str(), mods.c_str(),
+                           mods.c_str());
+    if (!r.lastSaved.empty()) ImGui::TextColored(kGreen, "Saved: %s", r.lastSaved.c_str());
+    if (!r.note.empty()) ImGui::TextColored(kWarn, "%s", r.note.c_str());
+    if (r.dropped > 0) ImGui::TextColored(kWarn, "%u frames were left out: the encoder could not keep up (a smaller size or frame rate helps).", r.dropped);
+    hint("Videos go to your Videos folder, in PushFPS Native (the app can choose another). They show the game as you see it, "
+         "made frames, sharpening and colour included, without this menu.");
+
+    heading("Picture");
+    const char* sizes[] = {"The game's own", "2160p (4K)", "1440p", "1080p", "720p"};
+    const int sizeValues[] = {0, 2160, 1440, 1080, 720};
+    int si = 0;
+    for (int k = 0; k < 5; ++k)
+        if (s.recordSize == sizeValues[k]) si = k;
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::Combo("Size", &si, sizes, 5)) { s.recordSize = sizeValues[si]; changed = true; }
+    int shape = s.recordTall ? 1 : 0;
+    const char* shapes[] = {"Wide, as the game", "Tall 9:16 (TikTok, Shorts, Reels)"};
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::Combo("Shape", &shape, shapes, 2)) { s.recordTall = shape == 1; changed = true; }
+    if (s.recordTall) {
+        int fill = s.recordFill ? 0 : 1;
+        const char* fills[] = {"Fill (the middle of the picture)", "Fit (the whole picture, with bars)"};
+        ImGui::SetNextItemWidth(220);
+        if (ImGui::Combo("Tall picture", &fill, fills, 2)) { s.recordFill = fill == 0; changed = true; }
+    }
+    const char* qualities[] = {"Best", "High", "Smaller files"};
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::Combo("Quality", &s.recordQuality, qualities, 3)) changed = true;
+    const char* rates[] = {"30 FPS", "60 FPS", "120 FPS", "Every frame shown"};
+    const int rateValues[] = {30, 60, 120, 0};
+    int ri = 1;
+    for (int k = 0; k < 4; ++k)
+        if (s.recordFps == rateValues[k]) ri = k;
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::Combo("Frame rate", &ri, rates, 4)) { s.recordFps = rateValues[ri]; changed = true; }
+    if (ImGui::Checkbox("HEVC (smaller files, where the graphics card encodes it)", &s.recordHevc)) changed = true;
+
+    heading("Sound");
+    if (ImGui::Checkbox("The game's sound", &s.recordGameSound)) changed = true;
+    help("Only what this game plays, never other programs. Needs Windows 10 version 2004 or newer.");
+    if (ImGui::Checkbox("Microphone (a second sound track)", &s.recordMic)) changed = true;
+
+    heading("Instant replay");
+    if (ImGui::Checkbox("Keep the last moments, to save with a key", &s.replay)) changed = true;
+    if (s.replay) {
+        int secs = s.replaySeconds;
+        ImGui::SetNextItemWidth(-90);
+        if (ImGui::SliderInt("##replay", &secs, 10, 600, "%d s")) { s.replaySeconds = secs; changed = true; }
+        if (r.replay) ImGui::TextColored(kMuted, "Holds %s now.", clock(r.replaySeconds).c_str());
+    }
+    help("The game is recorded all the time into pieces on your drive (in PushFPS Native's own folder); saving joins the newest into "
+         "one video. Turning it off deletes the pieces.");
+
+    heading("Comparison clips");
+    const char* layouts[] = {"Split (original left)", "Side by side", "Vertical 9:16", "Reveal (a line sweeps across)"};
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::Combo("Layout", &s.compareLayout, layouts, 4)) changed = true;
+    int len = s.compareSeconds;
+    ImGui::SetNextItemWidth(-90);
+    if (ImGui::SliderInt("##cmplen", &len, 0, 120, len < 10 ? "Until stopped" : "%d s")) { s.compareSeconds = len < 10 ? 0 : len; changed = true; }
+    if (s.compareLayout == 0 || s.compareLayout == 3) {
+        const char* heights[] = {"Automatic (up to 1440p)", "1080p", "1440p", "2160p"};
+        const int hv[] = {0, 1080, 1440, 2160};
+        int hi = 0;
+        for (int k = 0; k < 4; ++k)
+            if (s.compareHeight == hv[k]) hi = k;
+        ImGui::SetNextItemWidth(220);
+        if (ImGui::Combo("Clip size", &hi, heights, 4)) { s.compareHeight = hv[hi]; changed = true; }
+    }
+    const char* pictures[] = {"Standard", "High", "Near lossless (large files)"};
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::Combo("Picture quality", &s.comparePicture, pictures, 3)) changed = true;
+    if (s.compareLayout == 3) {
+        ImGui::SetNextItemWidth(220);
+        if (ImGui::SliderFloat("Sweep every", &s.compareRevealEvery, 1.0f, 30.0f, "%.0f s")) changed = true;
+    }
+    hint("The game's own frames (at its own frame rate) beside PushFPS Native's, with labels and the game's sound.");
+}
+
 void tabHdr(const OverlayInfo& info, Settings& s, bool& changed) {
     heading("Native HDR");
     const bool possible = info.displayHdr && !info.gameHdr;
@@ -348,6 +467,26 @@ void drawToast(const char* text) {
     ImGui::End();
 }
 
+void drawRecording(const rec::Status& r) {
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(size.x - 16, 16), ImGuiCond_Always, ImVec2(1, 0));
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    ImGui::Begin("##rec", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                                       ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    const ImVec4 red(0.95f, 0.25f, 0.25f, 1.0f);
+    // A red dot drawn, not typed: the menu's font has only Latin letters.
+    auto line = [&](const std::string& text) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = ImGui::GetTextLineHeight();
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + h * 0.35f, p.y + h * 0.5f), h * 0.28f, ImGui::GetColorU32(red));
+        ImGui::SetCursorScreenPos(ImVec2(p.x + h * 0.85f, p.y));
+        ImGui::TextColored(red, "%s", text.c_str());
+    };
+    if (r.recording) line("REC " + clock(r.recordingSeconds));
+    if (r.comparing) line("Comparison clip " + clock(r.compareSeconds) + (r.compareLength > 0 ? " / " + clock(r.compareLength) : std::string()));
+    ImGui::End();
+}
+
 void drawPerformance(const OverlayInfo& info, const Settings& s) {
     const ImVec2 size = ImGui::GetIO().DisplaySize;
     const float pad = 16.0f;
@@ -387,6 +526,7 @@ void drawMenu(const OverlayInfo& info, Settings& s, bool& changed, UiState& stat
         if (ImGui::BeginTabItem("Frame generation", nullptr, flags(0))) { tabFrameGeneration(info, s, changed); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("HDR", nullptr, flags(1))) { tabHdr(info, s, changed); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Picture", nullptr, flags(2))) { tabPicture(s, changed); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Recording", nullptr, flags(5))) { tabRecording(info, s, changed, state); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Overlay", nullptr, flags(3))) { tabOverlay(s, changed, state); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("About", nullptr, flags(4))) { tabAbout(info, s, changed); ImGui::EndTabItem(); }
         if (info.testTab >= 0) state.testTabSet = true;

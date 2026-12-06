@@ -38,6 +38,13 @@ bool TestDump::environmentSettings(Settings& s) {
     s.startupNotice = envFloat(L"PUSHFPS_NATIVE_TEST_NOTICE", 0) != 0;
     s.perfOverlay = envFloat(L"PUSHFPS_NATIVE_TEST_PERF", 0) != 0;
     s.sharpen = envFloat(L"PUSHFPS_NATIVE_TEST_SHARPEN", 0);
+    s.recordSize = 0;
+    s.recordFps = int(envFloat(L"PUSHFPS_NATIVE_TEST_RECORD_FPS", 0));
+    s.recordGameSound = envFloat(L"PUSHFPS_NATIVE_TEST_RECORD_SOUND", 1) != 0;
+    s.replay = envFloat(L"PUSHFPS_NATIVE_TEST_REPLAY", 0) != 0;
+    s.replaySeconds = 10;
+    s.compareLayout = int(envFloat(L"PUSHFPS_NATIVE_TEST_COMPARE_LAYOUT", 0));
+    s.compareSeconds = 0;
     s.clamp();
     return true;
 }
@@ -52,6 +59,18 @@ std::unique_ptr<TestDump> TestDump::fromEnvironment(ID3D11Device* device) {
     Settings s;
     environmentSettings(s);
     t->settings_ = s;
+    t->piece_ = envFloat(L"PUSHFPS_NATIVE_TEST_PIECE", 0.5f);
+    const std::wstring script = env(L"PUSHFPS_NATIVE_TEST_RECORD");
+    for (size_t i = 0; i < script.size();) {
+        const wchar_t c = script[i];
+        const int action = c == L'R' ? 0 : c == L'S' ? 1 : c == L'C' ? 2 : c == L'M' ? 3 : -1;
+        size_t j = i + 1;
+        int frame = 0;
+        while (j < script.size() && script[j] >= L'0' && script[j] <= L'9') frame = frame * 10 + int(script[j++] - L'0');
+        if (action >= 0 && frame > 0) t->script_.push_back({frame, action});
+        i = j;
+        while (i < script.size() && script[i] == L',') ++i;
+    }
     t->menu_ = envFloat(L"PUSHFPS_NATIVE_TEST_MENU", 0) != 0;
     t->tab_ = int(envFloat(L"PUSHFPS_NATIVE_TEST_TAB", -1));
     PFN_LOG("test mode: frames go to the test folder, frame generation %dX", s.fgMultiplier);
@@ -59,6 +78,13 @@ std::unique_ptr<TestDump> TestDump::fromEnvironment(ID3D11Device* device) {
 }
 
 void TestDump::override(Settings& s) const { s = settings_; }
+
+std::vector<int> TestDump::recordActions(int realFrame) const {
+    std::vector<int> a;
+    for (const auto& [frame, action] : script_)
+        if (frame == realFrame) a.push_back(action);
+    return a;
+}
 
 void TestDump::write(const std::wstring& name, const void* data, size_t bytes) {
     const std::wstring path = dir_ + L"\\" + name;

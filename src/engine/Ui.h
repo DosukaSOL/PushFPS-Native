@@ -10,6 +10,7 @@ namespace pfn {
 struct UiState {
     bool capturingKey = false;
     bool testTabSet = false;
+    int action = -1;                  // a recording button pressed (rec::Recorder::Action)
 };
 
 namespace ui {
@@ -17,6 +18,7 @@ namespace ui {
 void applyStyle();
 void drawNotice(const Settings& s, float seconds);
 void drawToast(const char* text);
+void drawRecording(const rec::Status& r);
 void drawPerformance(const OverlayInfo& info, const Settings& s);
 void drawMenu(const OverlayInfo& info, Settings& s, bool& changed, UiState& state, bool& open);
 const char* keyName(int vk);

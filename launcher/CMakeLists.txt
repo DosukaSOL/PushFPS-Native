@@ -7,7 +7,7 @@ set_target_properties(pushfps_native_app PROPERTIES OUTPUT_NAME "PushFPS Native"
 target_include_directories(pushfps_native_app PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(pushfps_native_app PRIVATE PFN_VERSION_STRING="${PFN_VERSION_STRING}" UNICODE _UNICODE NOMINMAX
                            PFN_VERSION_COMMA=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0)
-target_link_libraries(pushfps_native_app PRIVATE pfn_imgui_win32 d3d11 d3dcompiler dxgi user32 shell32 comdlg32 version dwmapi advapi32)
+target_link_libraries(pushfps_native_app PRIVATE pfn_imgui_win32 d3d11 d3dcompiler dxgi user32 shell32 comdlg32 version dwmapi advapi32 ole32 uuid)
 if(MSVC)
     target_compile_options(pushfps_native_app PRIVATE /W4 /permissive- /utf-8 /guard:cf /EHsc)
     target_link_options(pushfps_native_app PRIVATE /GUARD:CF /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT /MANIFEST:NO)

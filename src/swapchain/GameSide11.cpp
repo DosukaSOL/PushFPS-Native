@@ -11,6 +11,8 @@
 #include "../hooks/Hooks.h"
 #include "DepthCapture.h"
 #include "GameSide.h"
+#include "depth_copy_ps.h"
+#include "depth_copy_vs.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -35,6 +37,86 @@ DXGI_FORMAT typelessFormat(DXGI_FORMAT f) {
 }
 
 namespace {
+
+// The game's depth into the engine's twin, on the game's device: a copy into a texture of its own that
+// can be read (the game's depth buffer may not be), then one triangle that writes it as floats. The
+// game's whole pipeline state is put aside for it and given back exactly (SwapDeviceContextState).
+class DepthCopier {
+public:
+    bool init(ID3D11Device* device, ID3D11DeviceContext* ctx) {
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(&device1_))) || FAILED(ctx->QueryInterface(IID_PPV_ARGS(&ctx1_)))) return false;
+        hooks::Internal guard;
+        if (FAILED(device->CreateVertexShader(g_depth_copy_vs, sizeof g_depth_copy_vs, nullptr, &vs_)) ||
+            FAILED(device->CreatePixelShader(g_depth_copy_ps, sizeof g_depth_copy_ps, nullptr, &ps_)))
+            return false;
+        const D3D_FEATURE_LEVEL level = device->GetFeatureLevel();
+        const UINT flags = (device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED) ? D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED : 0;
+        return SUCCEEDED(device1_->CreateDeviceContextState(flags, &level, 1, D3D11_SDK_VERSION, __uuidof(ID3D11Device), nullptr, &state_));
+    }
+    bool copy(ID3D11Texture2D* source, DXGI_FORMAT typeless, ID3D11RenderTargetView* target, UINT w, UINT h) {
+        DXGI_FORMAT view = DXGI_FORMAT_UNKNOWN;
+        switch (typeless) {
+        case DXGI_FORMAT_R24G8_TYPELESS: view = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; break;
+        case DXGI_FORMAT_R32_TYPELESS: view = DXGI_FORMAT_R32_FLOAT; break;
+        case DXGI_FORMAT_R16_TYPELESS: view = DXGI_FORMAT_R16_UNORM; break;
+        case DXGI_FORMAT_R32G8X24_TYPELESS: view = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS; break;
+        default: return false;
+        }
+        hooks::Internal guard;
+        if (!readable_ || format_ != typeless || w_ != w || h_ != h) {
+            readable_.Reset();
+            srv_.Reset();
+            D3D11_TEXTURE2D_DESC d{};
+            d.Width = w;
+            d.Height = h;
+            d.MipLevels = d.ArraySize = 1;
+            d.Format = typeless;
+            d.SampleDesc.Count = 1;
+            d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            D3D11_SHADER_RESOURCE_VIEW_DESC v{};
+            v.Format = view;
+            v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            v.Texture2D.MipLevels = 1;
+            ComPtr<ID3D11Device> device;
+            ctx1_->GetDevice(&device);
+            if (FAILED(device->CreateTexture2D(&d, nullptr, &readable_)) || FAILED(device->CreateShaderResourceView(readable_.Get(), &v, &srv_))) {
+                readable_.Reset();
+                return false;
+            }
+            format_ = typeless;
+            w_ = w;
+            h_ = h;
+        }
+        ctx1_->CopyResource(readable_.Get(), source);
+        ComPtr<ID3DDeviceContextState> game;
+        ctx1_->SwapDeviceContextState(state_.Get(), &game);
+        ctx1_->IASetInputLayout(nullptr);
+        ctx1_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx1_->VSSetShader(vs_.Get(), nullptr, 0);
+        ctx1_->PSSetShader(ps_.Get(), nullptr, 0);
+        ctx1_->PSSetShaderResources(0, 1, srv_.GetAddressOf());
+        ctx1_->OMSetRenderTargets(1, &target, nullptr);
+        const D3D11_VIEWPORT vp{0, 0, float(w), float(h), 0, 1};
+        ctx1_->RSSetViewports(1, &vp);
+        ctx1_->Draw(3, 0);
+        ID3D11ShaderResourceView* none = nullptr;
+        ctx1_->PSSetShaderResources(0, 1, &none);
+        ctx1_->OMSetRenderTargets(0, nullptr, nullptr);
+        ctx1_->SwapDeviceContextState(game.Get(), nullptr);
+        return true;
+    }
+
+private:
+    ComPtr<ID3D11Device1> device1_;
+    ComPtr<ID3D11DeviceContext1> ctx1_;
+    ComPtr<ID3D11VertexShader> vs_;
+    ComPtr<ID3D11PixelShader> ps_;
+    ComPtr<ID3DDeviceContextState> state_;
+    ComPtr<ID3D11Texture2D> readable_;
+    ComPtr<ID3D11ShaderResourceView> srv_;
+    DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
+    UINT w_ = 0, h_ = 0;
+};
 
 class GameSide11 final : public GameSide {
 public:
@@ -88,6 +170,7 @@ public:
         slotsGeneration_ = ~0u;
         for (auto& s : slots_) s.Reset();
         for (auto& t : twins_) t.Reset();
+        for (auto& t : twinTargets_) t.Reset();
         buffer_.Reset();
         if (ctx_) ctx_->Flush();
     }
@@ -115,7 +198,12 @@ public:
         Depth::Frame depth;
         if (wantDepth && Depth::follow(ctx_.Get(), width_, height_)) {
             depth = Depth::atPresent(ctx_.Get());
-            if (depth.source && engine.depthFormat() != depth.format && !engine.enableDepth(depth.format)) depth = Depth::Frame{};
+            if (depth.source && !copierTried_) {
+                copierTried_ = true;
+                copierOk_ = copier_.init(device_.Get(), ctx_.Get());
+                if (!copierOk_) PFN_LOG("depth: the game's device cannot copy its depth (no Direct3D 11.1 context state)");
+            }
+            if (depth.source && (!copierOk_ || !engine.enableDepth())) depth = Depth::Frame{};
         }
         if (slotsGeneration_ != engine.generation()) {
             ComPtr<ID3D11Device1> d1;
@@ -127,18 +215,20 @@ public:
                     return false;
                 }
                 twins_[i].Reset();
-                if (engine.depthHandle(i) && FAILED(d1->OpenSharedResource1(engine.depthHandle(i), IID_PPV_ARGS(&twins_[i]))))
+                twinTargets_[i].Reset();
+                if (engine.depthHandle(i) && (FAILED(d1->OpenSharedResource1(engine.depthHandle(i), IID_PPV_ARGS(&twins_[i]))) ||
+                                              FAILED(device_->CreateRenderTargetView(twins_[i].Get(), nullptr, &twinTargets_[i])))) {
+                    twins_[i].Reset();
+                    twinTargets_[i].Reset();
                     PFN_LOG("game side: depth texture %d could not be opened (frames go without depth)", i);
+                }
             }
             slotsGeneration_ = engine.generation();
         }
         ctx4_->Wait(free_.Get(), waitFree);
         if (multisampled_) ctx_->ResolveSubresource(slots_[slot].Get(), 0, buffer_.Get(), 0, storage_);
         else ctx_->CopyResource(slots_[slot].Get(), buffer_.Get());
-        if (depth.source && twins_[slot] && engine.depthFormat() == depth.format) {
-            ctx_->CopyResource(twins_[slot].Get(), depth.source);
-            depthCopied_ = depth.convention;
-        }
+        if (depth.source && twinTargets_[slot] && copier_.copy(depth.source, depth.format, twinTargets_[slot].Get(), width_, height_)) depthCopied_ = depth.convention;
         ctx4_->Signal(ready_.Get(), signalReady);
         ctx_->Flush();
         if (wantDepth) Depth::endFrame(ctx_.Get());
@@ -159,6 +249,9 @@ private:
     using Depth = depth::Capture<depth::Api11>;
     ComPtr<ID3D11Texture2D> slots_[Engine::kSlots];
     ComPtr<ID3D11Texture2D> twins_[Engine::kSlots];     // the engine's depth twins, opened on the game's device
+    ComPtr<ID3D11RenderTargetView> twinTargets_[Engine::kSlots];
+    DepthCopier copier_;
+    bool copierTried_ = false, copierOk_ = false;
     UINT width_ = 0, height_ = 0;
     int depthCopied_ = 0;
     int testMode_ = -1;

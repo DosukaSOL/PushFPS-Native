@@ -25,6 +25,7 @@
 
 #include "../core/Pacing.h"
 #include "../core/Settings.h"
+#include "../record/Recorder.h"
 #include "FgPipeline.h"
 #include "Overlay.h"
 #include "PresentPass.h"
@@ -61,13 +62,12 @@ public:
     HANDLE readyFenceHandle() const { return readyShared_; }
     HANDLE freeFenceHandle() const { return freeShared_; }
     unsigned generation() const { return generation_; }
-    // The game's depth buffer (when the game side found one): each shared texture gets a twin of this
-    // typeless depth format (R24G8, R32, R16 or R32G8X24), which the game copies its depth into beside
-    // the colour. Returns false when the card cannot share such a texture (frames then go without depth).
-    // The game's thread; changes generation() when it makes new ones.
-    bool enableDepth(DXGI_FORMAT typeless);
+    // The game's depth buffer (when the game side found one): each shared texture gets a twin, 32-bit
+    // floats, which the game side draws the game's depth into beside the colour. False when they cannot
+    // be made (frames then go without depth). The game's thread; changes generation() when it makes them.
+    bool enableDepth();
+    bool depthEnabled() const { return depthOn_; }
     HANDLE depthHandle(int i) const { return slots_[i].depthShared; }
-    DXGI_FORMAT depthFormat() const { return depthFormat_; }
 
     // The game's thread. acquire() gives a texture no longer in use (and the `free` value its copy must
     // wait for), or -1 after `timeoutMs`; submit() hands it over with the `ready` value signalled after the copy.
@@ -141,7 +141,8 @@ private:
     bool guardedLoop(unsigned long& code);
     void presenterLoop();
     void process(const Frame& f, const Settings& s);
-    void show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags);
+    // `real`: one of the game's frames (a comparison clip takes those as its original side).
+    void show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags, bool real);
     void releaseSlot(int slot);
     void dropQueued(const Frame& f);
     void updateDisplay();
@@ -163,6 +164,9 @@ private:
     FgPipeline fg_;
     PresentPass present_;
     std::unique_ptr<Overlay> overlay_;
+    std::unique_ptr<rec::Recorder> recorder_;
+    std::string lastSaved_;
+    int realFrames_ = 0;
     std::unique_ptr<TestDump> test_;
     HWND hwnd_ = nullptr;
     HANDLE realWaitable_ = nullptr;
@@ -171,8 +175,8 @@ private:
     UINT width_ = 0, height_ = 0;
     DXGI_FORMAT storage_ = DXGI_FORMAT_UNKNOWN;
     DXGI_FORMAT output_ = DXGI_FORMAT_UNKNOWN;
-    DXGI_FORMAT depthFormat_ = DXGI_FORMAT_UNKNOWN;
-    DXGI_FORMAT depthRefused_ = DXGI_FORMAT_UNKNOWN;
+    bool depthOn_ = false;
+    bool depthRefused_ = false;
     DXGI_COLOR_SPACE_TYPE gameColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     DXGI_COLOR_SPACE_TYPE outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     UINT encoding_ = 0;

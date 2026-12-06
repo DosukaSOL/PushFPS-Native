@@ -12,6 +12,8 @@
 
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "../core/Settings.h"
 
@@ -23,6 +25,11 @@ public:
     static bool environmentSettings(Settings& s);
     static std::unique_ptr<TestDump> fromEnvironment(ID3D11Device* device);
     void override(Settings& s) const;
+    // Recording in test mode: files go to the test folder; PUSHFPS_NATIVE_TEST_RECORD is a script such as
+    // "R3,C3,S30" (at real frame 3 toggle recording and a comparison clip, at 30 save the replay; M a marker).
+    const std::wstring& folder() const { return dir_; }
+    double pieceSeconds() const { return piece_; }
+    std::vector<int> recordActions(int realFrame) const;
     bool menu() const { return menu_; }
     int tab() const { return tab_; }
     void onGenerated(ID3D11DeviceContext* ctx, Microsoft::WRL::ComPtr<ID3D11Texture2D>* frames, int count, ID3D11Buffer* stats,
@@ -38,6 +45,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::wstring dir_;
     Settings settings_;
+    double piece_ = 0.5;
+    std::vector<std::pair<int, int>> script_;     // (real frame, rec::Recorder::Action)
     bool menu_ = false;
     int tab_ = -1;
     int pairs_ = 0;

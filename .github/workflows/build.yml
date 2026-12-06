@@ -165,6 +165,54 @@ jobs:
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           if ($failed) { throw "$failed runs failed" }
 
+      - name: Recording through PushFPS Native (WARP, Windows' own encoder)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:WINDIR\System32\mfplat.dll")) {
+            Write-Host "Media Foundation is not on this runner: installing it"
+            Install-WindowsFeature Server-Media-Foundation | Format-List
+          }
+          if (-not (Test-Path "$env:WINDIR\System32\mfplat.dll")) { throw "Media Foundation could not be installed, so recording cannot be tested" }
+          Copy-Item build\Release\dxgi.dll "$env:TESTS\dxgi.dll" -Force
+          $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          $runs = @(
+            @{ frames = 60; script = "R3,M20,C3"; layout = 0; replay = 0; checks = @(@{ p = "*comparison.mp4"; k = "split" }, @{ p = "PushFPS Native * TestGame11.mp4"; k = "record" }) },
+            @{ frames = 40; script = "C3"; layout = 1; replay = 0; checks = @(@{ p = "*side by side.mp4"; k = "sidebyside" }) },
+            @{ frames = 40; script = "C3"; layout = 2; replay = 0; checks = @(@{ p = "*vertical.mp4"; k = "vertical" }) },
+            @{ frames = 60; script = "C3"; layout = 3; replay = 0; checks = @(@{ p = "*reveal.mp4"; k = "reveal" }) },
+            @{ frames = 130; script = "S110"; layout = 0; replay = 1; checks = @(@{ p = "*replay.mp4"; k = "replay" }) }
+          )
+          $failed = 0
+          foreach ($r in $runs) {
+            $dir = "$env:RUNNER_TEMP\rec-$($r.layout)-$($r.replay)-$($r.frames)"
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+            $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+            $env:PUSHFPS_NATIVE_TEST_FG = "2"
+            $env:PUSHFPS_NATIVE_TEST_RECORD = $r.script
+            $env:PUSHFPS_NATIVE_TEST_COMPARE_LAYOUT = "$($r.layout)"
+            $env:PUSHFPS_NATIVE_TEST_REPLAY = "$($r.replay)"
+            $env:PUSHFPS_NATIVE_TEST_PIECE = "0.5"
+            Write-Host "=== recording: $($r.script), layout $($r.layout), replay $($r.replay)"
+            & "$env:TESTS\TestGame11.exe" --frames $r.frames --no-resize
+            $code = $LASTEXITCODE
+            Get-Content "$logs\TestGame11.exe.log" -ErrorAction SilentlyContinue | Select-String "record|replay|sound|Media"
+            if ($code -ne 0) { Write-Host "::error::the test game failed while recording"; $failed++; continue }
+            Get-ChildItem $dir -Filter *.mp4 | Format-Table Name, Length
+            foreach ($c in $r.checks) {
+              $f = Get-ChildItem $dir -Filter $c.p | Select-Object -First 1
+              if (-not $f) { Write-Host "::error::no file '$($c.p)' was saved"; $failed++; continue }
+              & "$env:TESTS\CheckRecording.exe" $f.FullName $c.k 320 184
+              if ($LASTEXITCODE -ne 0) { Write-Host "::error::$($f.Name) ($($c.k))"; $failed++ }
+            }
+            if (Get-ChildItem $dir -Filter "*(recording).mp4") { Write-Host "::error::a recording was left as its fragmented working file"; $failed++ }
+            if ($r.script -match "M") {
+              $m = Get-ChildItem $dir -Filter "*markers.txt" | Select-Object -First 1
+              if (-not $m -or -not (Select-String -Path $m.FullName -Pattern "Marker 1" -Quiet)) { Write-Host "::error::the marker was not written"; $failed++ }
+            }
+          }
+          foreach ($v in @("DIR", "FG", "RECORD", "COMPARE_LAYOUT", "REPLAY", "PIECE")) { Remove-Item "Env:PUSHFPS_NATIVE_TEST_$v" -ErrorAction SilentlyContinue }
+          if ($failed) { throw "$failed recording checks failed" }
+
       - name: Older games and other libraries through PushFPS Native (WARP, Mesa's software Vulkan)
         shell: pwsh
         run: |
