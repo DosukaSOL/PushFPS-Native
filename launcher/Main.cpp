@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include "../src/core/Redact.h"
 #include "../src/core/Paths.h"
 #include "../src/core/Settings.h"
 #include "Discover.h"
@@ -453,6 +454,10 @@ void appLog(const wchar_t* action, const std::wstring& exe, int code, const std:
                        paths::narrow(message);
     for (char& c : line)
         if (c == '\n' || c == '\r') c = ' ';
+    // The user's own folder is named %USERPROFILE%: its name is the user's name, and logs get sent to others.
+    wchar_t profile[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) line = redact::withoutUserFolder(line, paths::narrow(profile));
     paths::writeFileAtomically(file, text + line + "\n");
 }
 

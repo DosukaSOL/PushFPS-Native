@@ -4,6 +4,7 @@
 #include "../../src/core/AntiCheat.h"
 #include "../../src/core/DepthChooser.h"
 #include "../../src/core/Pacing.h"
+#include "../../src/core/Redact.h"
 #include "../../src/core/Settings.h"
 #include "../../src/core/Sha256.h"
 #include "../../src/record/AudioTimeline.h"
@@ -284,6 +285,27 @@ int main() {
             before = h;
         }
         check(lengths, "SHA-256 round the padding's edge");
+    }
+    // ---- A log line never holds the Windows user's name (Redact.h) ----
+    {
+        using pfn::redact::withoutUserFolder;
+        const std::string profile = "C:\\Users\\Ann Example";
+        check(withoutUserFolder("PushFPS in C:\\Users\\Ann Example\\AppData\\Local\\Programs\\PushFPS, RTX 50", profile) ==
+                  "PushFPS in %USERPROFILE%\\AppData\\Local\\Programs\\PushFPS, RTX 50",
+              "the user's folder is written as %USERPROFILE%");
+        check(withoutUserFolder("a c:\\users\\ANN EXAMPLE\\x and C:/Users/Ann Example/y", profile) == "a %USERPROFILE%\\x and %USERPROFILE%/y",
+              "whatever the case of its letters and whichever slash, every time it stands in the line");
+        check(withoutUserFolder("\\\\?\\C:\\Users\\Ann Example\\Videos\\clip.mp4", profile) == "\\\\?\\%USERPROFILE%\\Videos\\clip.mp4", "behind the long-path prefix too");
+        check(withoutUserFolder("the folder C:\\Users\\Ann Example", profile) == "the folder %USERPROFILE%" &&
+                  withoutUserFolder("\"C:\\Users\\Ann Example\"", profile) == "\"%USERPROFILE%\"",
+              "at the end of the line and before a quote");
+        check(withoutUserFolder("C:\\Users\\Ann Examples\\x", profile) == "C:\\Users\\Ann Examples\\x", "another user's folder that only begins the same is left alone");
+        check(withoutUserFolder("D:\\Games\\Some Game\\game.exe", profile) == "D:\\Games\\Some Game\\game.exe", "a path elsewhere is left as it is");
+        check(withoutUserFolder("x C:\\Users\\Ann Example\\y", "C:\\Users\\Ann Example\\") == "x %USERPROFILE%\\y", "a folder given with its last slash");
+        check(withoutUserFolder("C:\\x", "C:\\") == "C:\\x" && withoutUserFolder("anything", "") == "anything", "no folder, or a drive's root: nothing changes");
+        const std::string accented = "C:\\Users\\Zo\xc3\xab";
+        check(withoutUserFolder("at C:\\Users\\Zo\xc3\xab\\Saved Games", accented) == "at %USERPROFILE%\\Saved Games", "a name with letters outside ASCII");
+        check(withoutUserFolder("at C:\\Users\\Zo\xc3\xab\xc3\xab\\x", accented) == "at C:\\Users\\Zo\xc3\xab\xc3\xab\\x", "and a longer name of that kind is another folder");
     }
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

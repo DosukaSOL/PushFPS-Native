@@ -114,6 +114,11 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
   names is still there is asked only of a path on a drive of this PC that is plugged in
   (`programStillThere` in `src/core/Paths.cpp`); everything else counts as still there.
 - Every `--check --json` field keeps its name and meaning; new ones are added (`revision` counts up).
+- No log line holds the Windows user's name: every line of a game's log and of the app's log goes through
+  `redact::withoutUserFolder` (`src/core/Redact.h`), which writes the user's own folder as `%USERPROFILE%`.
+  A new log, or a new way of writing one, goes through it too. Nothing that names a person, their PC or
+  what they play goes into the repository, a commit message or a pull request: what a tester's log shows
+  is recorded as the kind of card and the kind of game, never as theirs.
 - The presenter reads a shared texture only while it owns it (`own::mayRead`), and with a keyed mutex only
   after `AcquireSync` returned `S_OK` (a timeout and an abandoned mutex are success codes, and are not
   ownership). `ReleaseSync` only for a key that was given, once (`own::keyGoesBack`). A hand-over that

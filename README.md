@@ -256,6 +256,9 @@ feature in purpose, and it works on every graphics card.
   matches the signed checksums. It never downloads anything made by anyone else. No account, no analytics.
 - It writes to `%LOCALAPPDATA%\PushFPS Native` (each game's settings, a log, the replay's pieces), to
   `%LOCALAPPDATA%\Programs\PushFPS Native` when you install the app, and to your recordings folder.
+- Its logs stay on your PC, and they never hold your Windows user name: your own folder
+  (`C:\Users\<you>`) is written as `%USERPROFILE%` in every line, so a log you send to someone or post
+  with a report does not say who you are.
 - It stays out of games with anti-cheat, and anything it cannot handle (an unusual swapchain, a missing
   Windows feature) is left to Windows untouched, so the game still runs.
 - Turn it off for a game in its menu or in the app, put an empty file called `pushfps-native.off` beside

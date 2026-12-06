@@ -44,6 +44,12 @@ installs PushFPS Native for that game, or when that game first saves a setting.
   another computer.
 - A game with files of its own keeps them.
 
+**A log never holds the Windows user's name.** The user's own folder (`C:\Users\<name>`) is in most
+paths a log has, its name is the user's name, and a log is what people send or post when something goes
+wrong. Every line of a game's log and of the app's `logs\app.log` is written with that folder as
+`%USERPROFILE%` (`src/core/Redact.h`, pure; its checks are in `tests/unit/CoreTests.cpp`). A path outside
+that folder is written as it is: a game installed on another drive keeps its folder's name in the log.
+
 PushFPS's Native mode writes `games\<exe>.ini` by the program's name and keeps the lines it does not
 show. That is the first game's file, as before; `--check --json` says which file is a game's
 (`settingsFile`, `logFile`), for a reader that wants the right one for a second game.
