@@ -158,6 +158,89 @@ void tabFrameGeneration(const OverlayInfo& info, Settings& s, bool& changed) {
          "multiplier gives the steadiest picture.");
 }
 
+// A percentage slider over a whole-number setting. `neutral`: the value that changes nothing (shown as such).
+bool percent(const char* label, int& value, int low, int high, int neutral, const char* neutralText) {
+    ImGui::SetNextItemWidth(-170);
+    return ImGui::SliderInt(label, &value, low, high, value == neutral && neutralText ? neutralText : "%d %%", ImGuiSliderFlags_AlwaysClamp);
+}
+
+void tabEnhance(const OverlayInfo& info, Settings& s, bool& changed) {
+    using enhance::Why;
+    const enhance::Status& e = info.enhance;
+    heading("AI picture enhancement");
+    const bool never = e.why == Why::Not64Bit;
+    if (never) ImGui::BeginDisabled();
+    if (ImGui::Checkbox("Re-light the game's picture with a neural model", &s.enhance)) changed = true;
+    if (never) ImGui::EndDisabled();
+    if (never) {
+        wrapColored(kWarn, "%s", enhance::text(e.why));
+    } else if (s.enhance && e.why == Why::Ok) {
+        wrapColored(kGreen, "Running: the model works at %ux%u, %.1f ms a frame (%s).", e.modelW, e.modelH, e.ms,
+                    e.runtime == enhance::Runtime::Original ? "NVIDIA's own file" : "the copy for RTX 20, 30 and 40");
+    } else if (s.enhance && e.why == Why::Starting) {
+        wrapColored(kMuted, "%s", enhance::text(e.why));
+    } else if (s.enhance && e.why != Why::Off) {
+        wrapColored(kWarn, "%s", enhance::text(e.why));
+    }
+    hint("A neural model goes over every frame the game makes: light, materials and skin come out closer to a "
+         "filmed picture. The model is NVIDIA's and runs on RTX graphics cards. PushFPS Native brings no copy of it "
+         "and downloads none: it uses the one an installed PushFPS has. It costs frame rate, most at high resolutions.");
+
+    heading("Look");
+    const int look = enhance::lookOf(s.look.tone, s.look.detail);
+    for (int k = 0; k < enhance::kLookCount; ++k) {
+        if (k) ImGui::SameLine();
+        if (ImGui::RadioButton(enhance::kLooks[k].label, look == k)) {
+            s.look.tone = enhance::kLooks[k].tone;
+            s.look.detail = enhance::kLooks[k].detail;
+            changed = true;
+        }
+    }
+    if (percent("Tone", s.look.tone, 0, 100, -1, nullptr)) changed = true;
+    help("How far the model may change light and contrast from place to place.");
+    if (percent("Detail", s.look.detail, 0, 100, -1, nullptr)) changed = true;
+    help("How far the model may change fine structure: surfaces, skin, edges.");
+
+    heading("Model");
+    const char* sizes[] = {"Up to 1080p (fastest)", "Up to 1440p", "The game's own size"};
+    ImGui::SetNextItemWidth(-170);
+    if (ImGui::Combo("Works at", &s.enhanceSize, sizes, 3)) changed = true;
+    help("The size the model sees the picture at. Its change is then laid over the full-size picture along the picture's own "
+         "edges, so the game stays as sharp as it was. Larger sizes cost much more.");
+    if (e.runtime != enhance::Runtime::Original) {
+        const char* models[] = {"Faster", "Fuller"};
+        ImGui::SetNextItemWidth(-170);
+        if (ImGui::Combo("Model", &s.enhanceModel, models, 2)) changed = true;
+        help("On RTX 20, 30 and 40 the model's file holds two: a faster one and a fuller one. Changing it takes a moment.");
+    }
+
+    heading("Fine-tuning");
+    if (percent("Strength", s.look.total, 0, 200, 100, "As the model made it")) changed = true;
+    help("How much of the model's change is kept. 0 shows the game's own picture.");
+    if (percent("Brightening", s.look.brighten, 0, 200, 100, "100 %")) changed = true;
+    if (percent("Darkening", s.look.darken, 0, 200, 100, "100 %")) changed = true;
+    if (percent("Colour", s.look.color, 0, 200, 100, "100 %")) changed = true;
+    help("How far the model may change how strong colours are. Above 100 % small changes are strengthened and large ones held back.");
+    if (percent("Shadows", s.look.shadows, 0, 200, 100, "100 %")) changed = true;
+    if (percent("Midtones", s.look.midtones, 0, 200, 100, "100 %")) changed = true;
+    if (percent("Highlights", s.look.highlights, 0, 200, 100, "100 %")) changed = true;
+    help("How much of the change is kept in the dark, middle and bright parts of the picture.");
+    if (percent("Hue", s.look.hue, 0, 200, 100, "100 %")) changed = true;
+    help("How far the model may turn a colour towards another (0 keeps every hue the game's).");
+    if (percent("Brightening limit", s.look.maxBrighten, 0, 100, 0, "None")) changed = true;
+    if (percent("Darkening limit", s.look.maxDarken, 0, 100, 0, "None")) changed = true;
+    help("The most any place may be brightened or darkened, as a share of the way from black to white. The limit is soft.");
+    if (ImGui::Button("Reset fine-tuning")) {
+        const int tone = s.look.tone, detail = s.look.detail;
+        s.look = enhance::Controls{};
+        s.look.tone = tone;
+        s.look.detail = detail;
+        changed = true;
+    }
+    if (ImGui::Checkbox("Split view: the left half as the game made it", &s.compare)) changed = true;
+    help("For comparing while you tune. Only for this session.");
+}
+
 std::string clock(double seconds) {
     const int t = int(std::max(seconds, 0.0));
     char b[24];
@@ -526,6 +609,7 @@ void drawPerformance(const OverlayInfo& info, const Settings& s) {
     } else {
         ImGui::TextColored(kGreen, "%.0f FPS", info.gameFps);
     }
+    if (info.enhance.why == enhance::Why::Ok && info.enhance.ms > 0) ImGui::TextColored(kMuted, "AI picture enhancement %.1f ms", info.enhance.ms);
     if (info.frameTimes && info.frameTimeCount > 8) {
         float top = 0;
         for (int k = 0; k < info.frameTimeCount; ++k) top = std::max(top, info.frameTimes[k]);
@@ -541,12 +625,13 @@ void drawPerformance(const OverlayInfo& info, const Settings& s) {
 void drawMenu(const OverlayInfo& info, Settings& s, bool& changed, UiState& state, bool& open) {
     const ImVec2 size = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(size.x * 0.5f, size.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(560, 600), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(660, 600), ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(ImVec2(420, 300), ImVec2(size.x, size.y));
     if (!ImGui::Begin("PushFPS Native", &open, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     if (ImGui::BeginTabBar("tabs")) {
         auto flags = [&](int tab) { return info.testTab == tab && !state.testTabSet ? ImGuiTabItemFlags_SetSelected : 0; };
         if (ImGui::BeginTabItem("Frame generation", nullptr, flags(0))) { tabFrameGeneration(info, s, changed); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("AI enhancement", nullptr, flags(6))) { tabEnhance(info, s, changed); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("HDR", nullptr, flags(1))) { tabHdr(info, s, changed); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Picture", nullptr, flags(2))) { tabPicture(s, changed); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Recording", nullptr, flags(5))) { tabRecording(info, s, changed, state); ImGui::EndTabItem(); }

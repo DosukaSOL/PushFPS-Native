@@ -68,7 +68,7 @@ jobs:
       - name: Unit tests (the references, the settings file, the anti-cheat lists, pacing, Steam's files)
         shell: pwsh
         run: |
-          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests") {
+          foreach ($t in "FgReferenceTests", "HdrReferenceTests", "CoreTests", "SteamInfoTests", "UpdateTests", "InstallTests", "EligibilityTests", "OwnershipTests", "EnhanceTests") {
             & "$env:TESTS\$t.exe"
             if ($LASTEXITCODE -ne 0) { throw "$t failed" }
           }
@@ -225,6 +225,129 @@ jobs:
           }
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           if ($failed) { throw "$failed runs failed" }
+
+      - name: AI picture enhancement through PushFPS Native (WARP, with stand-ins for NVIDIA's two files)
+        shell: pwsh
+        run: |
+          . .\tests\ci\Native.ps1
+          $logs = "$env:LOCALAPPDATA\PushFPS Native\logs"
+          # The build machine has no NVIDIA card and none of NVIDIA's files. build\tests\fake-ngx holds stand-ins
+          # for the two that AI picture enhancement calls, under their real names (tests\games\FakeNgxCore.cpp,
+          # FakeNgxModel.cpp): the model's stand-in refuses a caller that is not "nvngx.dll" and a parameter of
+          # the wrong type as the real file does, and answers with a picture that can be worked out. So
+          # everything of PushFPS Native's own runs here: loading, the caller's name, the parameters, the two
+          # devices sharing pictures, the deadline, the passes before and after the model, the controls.
+          # What this cannot say: anything about NVIDIA's real model on a real card.
+          $fake = (Resolve-Path "build\tests\fake-ngx").Path
+          Get-ChildItem $fake | Format-Table Name, Length
+          $empty = "$env:RUNNER_TEMP\no-ngx"
+          New-Item -ItemType Directory -Force $empty | Out-Null
+          $vars = "PUSHFPS_NATIVE_TEST_ENHANCE_LINES", "PUSHFPS_NATIVE_TEST_ENHANCE_LOOK", "PUSHFPS_NATIVE_TEST_SPLIT", "PUSHFPS_NATIVE_TEST_ENHANCE_FAULT", "PUSHFPS_NATIVE_TEST_ENHANCE_MODEL"
+          $ready = "AI picture enhancement: ready for pictures of"
+          $clean = "Shutdown1: clean"
+          $runs = @(
+            # The pictures, and the frames made between enhanced pictures.
+            @{ name = "the model at the picture's size, 2X"; arch = "x64"; game = "TestGame11"; args = @("--frames", "60"); fg = 2; env = @{};
+               pictures = 4; frames = @("--enhanced"); log = @("$ready 320x184"); model = @("CreateFeature: 320x184, model 2", "reset 1, tone 1.00, structure 1.00", $clean) },
+            @{ name = "the model at half the picture's size"; arch = "x64"; game = "TestGame11"; args = @("--frames", "40"); fg = 1; env = @{ PUSHFPS_NATIVE_TEST_ENHANCE_LINES = "92" };
+               pictures = 4; log = @("$ready 160x92"); model = @("CreateFeature: 160x92, model 2", $clean) },
+            @{ name = "every control in use, the fuller model"; arch = "x64"; game = "TestGame11"; args = @("--frames", "40"); fg = 1;
+               env = @{ PUSHFPS_NATIVE_TEST_ENHANCE_LINES = "92"; PUSHFPS_NATIVE_TEST_ENHANCE_LOOK = "70,80,150,120,80,160,60,110,140,50,30,20"; PUSHFPS_NATIVE_TEST_ENHANCE_MODEL = "1" };
+               pictures = 4; log = @("$ready 160x92"); model = @("CreateFeature: 160x92, model 1", "tone 0.70, structure 0.80", $clean) },
+            @{ name = "strength above and limits, at the picture's size"; arch = "x64"; game = "TestGame11"; args = @("--frames", "40"); fg = 1;
+               env = @{ PUSHFPS_NATIVE_TEST_ENHANCE_LOOK = "100,100,200,100,200,200,100,100,100,200,10,10" }; pictures = 4; log = @("$ready 320x184"); model = @($clean) },
+            @{ name = "the split view"; arch = "x64"; game = "TestGame11"; args = @("--frames", "40"); fg = 1; env = @{ PUSHFPS_NATIVE_TEST_SPLIT = "1"; PUSHFPS_NATIVE_TEST_ENHANCE_LINES = "92" };
+               pictures = 4; log = @("$ready 160x92"); model = @($clean) },
+            @{ name = "a Direct3D 12 game in BGRA, 3X"; arch = "x64"; game = "TestGame12"; args = @("--frames", "60", "--bgra"); fg = 3; env = @{};
+               pictures = 4; frames = @("--enhanced", "--bgra"); log = @("$ready 320x184"); model = @($clean) },
+            # Sizes changing every third frame (one of them too small to enhance), the window minimised and restored.
+            @{ name = "sizes changing all the time"; arch = "x64"; game = "TestGame11"; args = @("--stress", "--frames", "90"); fg = 2; env = @{}; pictures = 0; log = @(); model = @() },
+            # Where it cannot be: a 32-bit game, and a PC without the files. The game is shown as it is.
+            @{ name = "a 32-bit game"; arch = "x86"; game = "TestGame11"; args = @("--frames", "40"); fg = 2; env = @{}; pictures = -1; frames = @(); log = @(); none = $true },
+            @{ name = "the files are not there"; arch = "x64"; game = "TestGame11"; args = @("--frames", "40"); fg = 2; env = @{}; folder = $empty; pictures = -1; frames = @();
+               log = @("AI picture enhancement: test stand-ins in"); none = $true },
+            # What can go wrong inside NVIDIA's files, acted out by the stand-in. Every time: the feature ends,
+            # the game's frames are shown to the end, and nothing waits for ever.
+            @{ name = "the feature cannot be made"; arch = "x64"; game = "TestGame11"; args = @("--frames", "40"); fg = 2; env = @{ PUSHFPS_NATIVE_TEST_ENHANCE_FAULT = "create" };
+               pictures = -1; frames = @(); log = @("AI picture enhancement: making the feature: answered 0xbad0000b") },
+            @{ name = "a frame fails"; arch = "x64"; game = "TestGame11"; args = @("--frames", "40"); fg = 2; env = @{ PUSHFPS_NATIVE_TEST_ENHANCE_FAULT = "evaluate@6" };
+               pictures = 4; log = @("AI picture enhancement: the model's work on a frame: answered 0xbad00000") },
+            @{ name = "a fault inside the model's file"; arch = "x64"; game = "TestGame11"; args = @("--frames", "40"); fg = 2; env = @{ PUSHFPS_NATIVE_TEST_ENHANCE_FAULT = "crash@6" };
+               pictures = 4; log = @("the model's work on a frame: stopped by exception 0xc0000005 inside NVIDIA's file") },
+            @{ name = "a frame that takes two seconds"; arch = "x64"; game = "TestGame11"; args = @("--frames", "40"); fg = 2; env = @{ PUSHFPS_NATIVE_TEST_ENHANCE_FAULT = "slow@6" };
+               pictures = 4; log = @("AI picture enhancement: the model did not answer within 1000 ms") },
+            @{ name = "a call that never comes back"; arch = "x64"; game = "TestGame11"; args = @("--frames", "40"); fg = 2; env = @{ PUSHFPS_NATIVE_TEST_ENHANCE_FAULT = "hang@6" };
+               pictures = 4; log = @("AI picture enhancement: the model did not answer within 1000 ms", "its thread did not end within 5 s and is left behind") },
+            @{ name = "a fault inside the model's file, Direct3D 12 game"; arch = "x64"; game = "TestGame12"; args = @("--frames", "40"); fg = 2; env = @{ PUSHFPS_NATIVE_TEST_ENHANCE_FAULT = "crash@4" };
+               pictures = 0; log = @("stopped by exception 0xc0000005 inside NVIDIA's file") }
+          )
+          $failed = 0
+          $n = 0
+          foreach ($r in $runs) {
+            $n++
+            $bin = if ($r.arch -eq "x64") { "build" } else { "build32" }
+            $name = "$($r.game) ($($r.arch)) $($r.args): $($r.name)"
+            $folder = "$env:RUNNER_TEMP\enhance-$n"
+            $dir = "$env:RUNNER_TEMP\enhance-frames-$n"
+            $out = "$env:RUNNER_TEMP\enhance-$n.txt"
+            Remove-Item $folder, $dir -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $folder | Out-Null
+            Copy-Item "$bin\tests\Release\$($r.game).exe" $folder
+            Install-Native "$folder\$($r.game).exe" "dxgi.dll"
+            foreach ($v in $vars) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+            foreach ($k in $r.env.Keys) { Set-Item "Env:$k" $r.env[$k] }
+            $env:PUSHFPS_NATIVE_TEST_DIR = $dir
+            $env:PUSHFPS_NATIVE_TEST_ENHANCE = if ($r.folder) { $r.folder } else { $fake }
+            $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
+            $log = "$logs\$($r.game).exe.log"
+            Remove-Item $log -ErrorAction SilentlyContinue
+            Write-Host "=== $n. $name"
+            $p = Start-Process -FilePath "$folder\$($r.game).exe" -ArgumentList $r.args -PassThru -NoNewWindow -RedirectStandardOutput $out
+            $null = $p.Handle
+            $ended = $p.WaitForExit(180000)
+            if (-not $ended) { $p.Kill(); $p.WaitForExit(5000) | Out-Null }
+            $code = if ($ended) { $p.ExitCode } else { -999 }
+            Get-Content $out -ErrorAction SilentlyContinue
+            Get-Content $log -ErrorAction SilentlyContinue
+            $modelLog = "$dir\fake-ngx.log"
+            if (Test-Path $modelLog) { Write-Host "--- what the stand-in for the model was asked"; Get-Content $modelLog }
+            if (-not $ended) { Write-Host "::error::$name`: the game did not end within 180 seconds"; $failed++; continue }
+            if ($code -ne 0) { Write-Host "::error::$name`: the game ended with $code"; $failed++; continue }
+            if (-not (Select-String -Path $log -Pattern "swapchain:" -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the game did not go through PushFPS Native"; $failed++; continue }
+            if (-not (Select-String -Path $out -Pattern "frames shown" -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the game did not show its frames to the end"; $failed++ }
+            if (Select-String -Path $log -Pattern "ownership:" -SimpleMatch -Quiet) { Write-Host "::error::$name`: a hand-over step was refused"; $failed++ }
+            foreach ($line in $r.log) {
+              if (-not (Select-String -Path $log -Pattern $line -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the log does not say '$line'"; $failed++ }
+            }
+            foreach ($line in $r.model) {
+              if (-not (Test-Path $modelLog) -or -not (Select-String -Path $modelLog -Pattern $line -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the model's stand-in was not asked '$line'"; $failed++ }
+            }
+            # The stand-in refuses what the real file refuses (a caller that is not nvngx.dll, a parameter of the
+            # wrong type, a texture that does not suit): none of that may ever be asked of it.
+            if ((Test-Path $modelLog) -and (Select-String -Path $modelLog -Pattern "refused", "parameter ", "texture " -SimpleMatch -Quiet)) { Write-Host "::error::$name`: the model's stand-in refused a call"; $failed++ }
+            $made = @(Get-ChildItem $dir -Filter "enh_result_*" -ErrorAction SilentlyContinue).Count
+            if ($r.none -and ((Test-Path $modelLog) -or $made)) { Write-Host "::error::$name`: the model was asked although it could not be there"; $failed++ }
+            # A run without a fault ends the feature in order; one that fails says so once and never claims to run again.
+            if (-not $r.env.ContainsKey("PUSHFPS_NATIVE_TEST_ENHANCE_FAULT") -and -not $r.none -and
+                (Select-String -Path $log -Pattern "answered 0xbad", "stopped by exception", "did not answer", "did not end within", "off for the rest" -SimpleMatch -Quiet)) {
+              Write-Host "::error::$name`: AI picture enhancement failed where nothing was made to fail"; $failed++
+            }
+            if ($r.pictures -gt 0) {
+              & "$env:TESTS\CheckEnhance.exe" $dir --expect-change --least $r.pictures
+              if ($LASTEXITCODE -ne 0) { Write-Host "::error::$name`: the enhanced pictures are not the reference's"; $failed++ }
+            } elseif ($r.pictures -eq 0 -and $made) {
+              & "$env:TESTS\CheckEnhance.exe" $dir --expect-change
+              if ($LASTEXITCODE -ne 0) { Write-Host "::error::$name`: the enhanced pictures are not the reference's"; $failed++ }
+            }
+            if ($null -ne $r.frames) {
+              $extra = $r.frames
+              & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @extra
+              if ($LASTEXITCODE -ne 0) { Write-Host "::error::$name`: the frames made"; $failed++ }
+            }
+          }
+          foreach ($v in $vars + "PUSHFPS_NATIVE_TEST_DIR", "PUSHFPS_NATIVE_TEST_ENHANCE", "PUSHFPS_NATIVE_TEST_FG") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+          if ($failed) { throw "$failed runs failed" }
+          exit 0
 
       - name: Recording through PushFPS Native (WARP, Windows' own encoder)
         shell: pwsh
@@ -939,7 +1062,7 @@ jobs:
           # The menu draws the mouse pointer: keep the build machine's pointer off the game's window.
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(0, 0)
-          foreach ($tab in 0, 1, 2, 3, 4, 5) {
+          foreach ($tab in 0, 1, 2, 3, 4, 5, 6) {
             # On the software renderer the frame rates are a build machine's, not a game's: the first tab
             # is shown with frame generation off, so no rate is printed in it.
             $env:PUSHFPS_NATIVE_TEST_FG = if ($tab -eq 0) { "1" } else { "2" }

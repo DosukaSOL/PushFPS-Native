@@ -117,6 +117,7 @@ bool Engine::start(const Init& init, std::string& why) {
         const DWORD n = GetEnvironmentVariableA("PUSHFPS_NATIVE_TEST_FAULT", faults, sizeof faults);
         if (n > 0 && n < sizeof faults) testFaults_ = "," + std::string(faults) + ",";
     }
+    enhancer_ = enhance::Enhancer::create(device_.Get(), ctx_.Get(), init.luid, test_ ? test_->folder() : std::wstring());
     recorder_ = rec::Recorder::create(device_.Get(), ctx_.Get());
     if (!recorder_) PFN_LOG("recording unavailable: its shader could not be made");
     else if (test_) recorder_->setTest(test_->folder(), test_->pieceSeconds());
@@ -159,6 +160,7 @@ Engine::~Engine() {
                     processed_, c.unavailable(), c.keyTimeouts, c.keyAbandoned, c.readyTimeouts, c.lostFrames, c.staleFrames, c.freeTimeouts, c.reclaimed,
                     c.pauseTimeouts);
     }
+    enhancer_.reset();           // lets go of the model (its own thread, given five seconds)
     recorder_.reset();           // finishes every file being written
     overlay_.reset();
     if (ctx_) { ctx_->ClearState(); ctx_->Flush(); }
@@ -584,6 +586,7 @@ HRESULT Engine::resize(UINT width, UINT height, DXGI_FORMAT storage) {
     }
     heldDepth_ = 0;
     fg_.forget();
+    if (enhancer_) enhancer_->forget();
     pacer_.reset();
     backRtv_.Reset();
     ctx_->ClearState();
@@ -734,6 +737,7 @@ void Engine::presenterMain() {
 // The menu gives the game its keys and mouse back, and a recording in progress is finished and closed.
 void Engine::stopExtras() {
     hooks::g_menuOpen.store(false);
+    if (enhancer_) enhancer_->stop();
     if (!recorder_) return;
     const rec::Status st = recorder_->status();
     if (st.recording) recorder_->act(rec::Recorder::Action::ToggleRecording);
@@ -1000,6 +1004,11 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     if (testFault("throw", processed_)) RaiseException(0xE0504E01, 0, 0, nullptr);      // test mode: as a fault inside a graphics driver would
 #endif
     if (f.pixels) ctx_->UpdateSubresource(slots_[f.slot].tex.Get(), 0, nullptr, f.pixels->data(), f.pitch, 0);
+    // AI picture enhancement: this frame's enhanced picture, made before anything else reads the frame. From
+    // here on picture() is what is shown and what frames are made from; the game's own frame stays in its
+    // texture (a comparison clip's original side).
+    const bool enhancedNow = enhancer_ && enhancer_->frame(f.slot, slots_[f.slot].srv.Get(), width_, height_, encoding_, s) != nullptr;
+    const bool enhancedHeld = held_ >= 0 && enhancer_ && enhancer_->picture(held_) != nullptr;
 
     const int wanted = s.enabled ? s.fgMultiplier : 1;
     if (wanted > 1) pacer_.realFrame(f.time);
@@ -1035,7 +1044,8 @@ void Engine::process(const Frame& f, const Settings& sIn) {
             tickCount = std::min(tickCount, generatedCount_);
         }
     }
-    const bool pair = m > 1 && held_ >= 0 && (f.time - heldTime_ < FramePacer::kGap || test_);
+    // No frames between an enhanced picture and one that is not (the feature just started or stopped).
+    const bool pair = m > 1 && held_ >= 0 && (f.time - heldTime_ < FramePacer::kGap || test_) && enhancedNow == enhancedHeld;
     if (!pair) clock_.reset();
     // The game's depth, when both frames of the pair have it in the same convention.
     const int depthMode = s.useDepth && heldDepth_ != 0 && f.depth == heldDepth_ ? f.depth : 0;
@@ -1047,16 +1057,16 @@ void Engine::process(const Frame& f, const Settings& sIn) {
             ctx_->Begin(tsDisjoint_[q].Get());
             ctx_->End(tsStart_[q].Get());
         }
-        fg_.analyze(ctx_.Get(), slots_[f.slot].srv.Get(), encoding_, pair);
+        fg_.analyze(ctx_.Get(), picture(f.slot), encoding_, pair);
         if (pair && adaptive) {
             for (int k = 0; k < tickCount; ++k)
                 if (ticks[k] > 0)
-                    fg_.interpolate(ctx_.Get(), slots_[held_].srv.Get(), slots_[f.slot].srv.Get(), float(ticks[k]), s.holdStill, s.fastMotion, depthA, depthB,
-                                    depthMode, generatedUav_[k].Get());
+                    fg_.interpolate(ctx_.Get(), picture(held_), picture(f.slot), float(ticks[k]), s.holdStill, s.fastMotion, depthA, depthB, depthMode,
+                                    generatedUav_[k].Get());
         } else if (pair) {
             for (int k = 1; k < m; ++k)
-                fg_.interpolate(ctx_.Get(), slots_[held_].srv.Get(), slots_[f.slot].srv.Get(), float(k) / float(m), s.holdStill, s.fastMotion, depthA, depthB,
-                                depthMode, generatedUav_[k - 1].Get());
+                fg_.interpolate(ctx_.Get(), picture(held_), picture(f.slot), float(k) / float(m), s.holdStill, s.fastMotion, depthA, depthB, depthMode,
+                                generatedUav_[k - 1].Get());
         }
         if (!tsPending_[q]) {
             ctx_->End(tsEnd_[q].Get());
@@ -1075,7 +1085,7 @@ void Engine::process(const Frame& f, const Settings& sIn) {
                 tsPending_[k] = false;
             }
         }
-        if (test_ && pair) test_->onGenerated(ctx_.Get(), generated_, m - 1, fg_.statsBuffer(), slots_[held_].tex.Get(), slots_[f.slot].tex.Get(),
+        if (test_ && pair) test_->onGenerated(ctx_.Get(), generated_, m - 1, fg_.statsBuffer(), pictureTexture(held_), pictureTexture(f.slot),
                                          depthMode ? slots_[held_].depth.Get() : nullptr, depthMode ? slots_[f.slot].depth.Get() : nullptr, depthMode);
     } else {
         fg_.forget();
@@ -1112,6 +1122,8 @@ void Engine::process(const Frame& f, const Settings& sIn) {
             frameTimesOrdered_[k] = frameTimes_[(frameTimeNext_ - frameTimeCount_ + k + kFrameTimes) % kFrameTimes];
         info.frameTimes = frameTimesOrdered_;
         info.frameTimeCount = frameTimeCount_;
+        if (enhancer_) info.enhance = enhancer_->status();
+        else info.enhance.why = sizeof(void*) == 4 ? enhance::Why::Not64Bit : enhance::Why::StartFailed;
         if (recorder_) info.record = recorder_->status();
         bool changed = false;
         Settings edit = s;
@@ -1148,20 +1160,21 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         const double first = ticks[0];
         for (int k = 0; k < tickCount; ++k) {
             waitUntil(base + (ticks[k] - first) * interval);
-            show(ticks[k] > 0 ? generatedSrv_[k].Get() : slots_[held_].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, ticks[k] <= 0);
+            if (ticks[k] > 0) show(generatedSrv_[k].Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, nullptr);
+            else show(picture(held_), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, slots_[held_].srv.Get());
         }
         clock_.next();
     } else if (pair) {
         for (int k = 1; k < m; ++k) {
             if (vrr) waitUntil(base + pacer_.dueAfter(k, m));
-            show(generatedSrv_[k - 1].Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, false);
+            show(generatedSrv_[k - 1].Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, nullptr);
         }
         if (vrr) waitUntil(base + pacer_.dueAfter(m, m));
-        show(slots_[f.slot].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, true);
+        show(picture(f.slot), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, slots_[f.slot].srv.Get());
     } else if (wanted > 1) {
-        show(slots_[f.slot].srv.Get(), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, true);
+        show(picture(f.slot), s, overlay, vrr ? 0 : 1, vrr ? tear : 0, slots_[f.slot].srv.Get());
     } else {
-        show(slots_[f.slot].srv.Get(), s, overlay, std::min(f.sync, 4u), (f.flags & DXGI_PRESENT_ALLOW_TEARING) ? tear : 0, true);
+        show(picture(f.slot), s, overlay, std::min(f.sync, 4u), (f.flags & DXGI_PRESENT_ALLOW_TEARING) ? tear : 0, slots_[f.slot].srv.Get());
     }
     if (test_) test_->onRealShown();
 
@@ -1192,7 +1205,18 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     }
 }
 
-void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags, bool real) {
+ID3D11ShaderResourceView* Engine::picture(int slot) const {
+    ID3D11ShaderResourceView* enhanced = enhancer_ ? enhancer_->picture(slot) : nullptr;
+    return enhanced ? enhanced : slots_[slot].srv.Get();
+}
+
+ID3D11Texture2D* Engine::pictureTexture(int slot) const {
+    ID3D11Texture2D* enhanced = enhancer_ ? enhancer_->texture(slot) : nullptr;
+    return enhanced ? enhanced : slots_[slot].tex.Get();
+}
+
+void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags, ID3D11ShaderResourceView* original) {
+    const bool real = original != nullptr;
     // Bounded: a minimised or covered window may not signal for a long time.
     if (realWaitable_) WaitForSingleObjectEx(realWaitable_, 100, FALSE);
     if (!backRtv_) return;
@@ -1232,7 +1256,7 @@ void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay
             PresentConstants oc = rc;
             oc.sharpen = 0;
             oc.brightness = oc.contrast = oc.saturation = 1;
-            present_.draw(ctx_.Get(), src, recorder_->originalTarget(), width_, height_, oc);
+            present_.draw(ctx_.Get(), original, recorder_->originalTarget(), width_, height_, oc);
         }
         recorder_->frameShown(rec::now100ns(), real);
     }

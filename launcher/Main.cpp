@@ -666,6 +666,26 @@ void drawSettings(Ui& ui) {
     if (ImGui::SliderFloat("Peak brightness", &peak, 0, 4000, peak <= 0 ? "The screen's" : "%.0f nits")) { s.peakNits = peak < 200 ? 0 : peak; changed = true; }
     ImGui::SetNextItemWidth(260);
     changed |= ImGui::SliderFloat("Highlights", &s.highlights, 0, 1, "%.2f");
+    ImGui::SeparatorText("AI picture enhancement");
+    changed |= ImGui::Checkbox("Re-light the game's picture with a neural model (64-bit games, NVIDIA RTX cards)", &s.enhance);
+    if (s.enhance) {
+        const int look = enhance::lookOf(s.look.tone, s.look.detail);
+        ImGui::TextUnformatted("Look");
+        for (int k = 0; k < enhance::kLookCount; ++k) {
+            ImGui::SameLine();
+            if (ImGui::RadioButton(enhance::kLooks[k].label, look == k)) {
+                s.look.tone = enhance::kLooks[k].tone;
+                s.look.detail = enhance::kLooks[k].detail;
+                changed = true;
+            }
+        }
+        const char* sizes[] = {"Up to 1080p (fastest)", "Up to 1440p", "The game's own size"};
+        ImGui::SetNextItemWidth(260);
+        if (ImGui::Combo("The model works at", &s.enhanceSize, sizes, 3)) changed = true;
+    }
+    wrapped(kMuted, "The model is NVIDIA's. PushFPS Native brings no copy of it and downloads none: it uses the one an installed PushFPS has "
+                    "(on RTX 20, 30 and 40 that is one of PushFPS's optional extras). Tone, detail and the fine-tuning are in the in-game menu, "
+                    "which also says whether it runs and what it costs.");
     ImGui::SeparatorText("Picture");
     ImGui::SetNextItemWidth(260);
     changed |= ImGui::SliderFloat("Sharpening", &s.sharpen, 0, 1, s.sharpen <= 0 ? "Off" : "%.2f");
@@ -939,7 +959,24 @@ void frame(Ui& ui) {
 
 }  // namespace
 
+// A copy of the app that PushFPS installed (in PushFPS's own folder) notes where PushFPS is: AI picture
+// enhancement uses the model PushFPS has, and so finds a PushFPS that was installed somewhere else than the
+// usual place. One line in PushFPS Native's own data folder; never anything in PushFPS's.
+void rememberPushFpsFolder() {
+    const std::wstring here = appFolder();
+    const size_t slash = here.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return;
+    const std::wstring parent = here.substr(0, slash);
+    if (GetFileAttributesW((parent + L"\\PushFPS.exe").c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    const std::wstring note = paths::dataFolder() + L"\\pushfps-folder.txt";
+    const std::string wanted = paths::narrow(parent) + "\n";
+    std::string have;
+    if (paths::readFile(note, have, 4096) && have == wanted) return;
+    paths::writeFileAtomically(note, wanted);
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    rememberPushFpsFolder();
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv && argc >= 2 && argv[1][0] == L'-') {

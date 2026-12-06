@@ -42,7 +42,7 @@ function(pfn_shader file entry profile name)
     if(MSVC)
         add_custom_command(OUTPUT "${out}"
             COMMAND "${PFN_FXC}" /nologo /O3 /WX /Ges /T ${profile} /E ${entry} /Vn ${ARGV4} /Fh "${out}" "${src}"
-            DEPENDS "${src}" "${CMAKE_SOURCE_DIR}/src/shaders/fg_common.hlsli"
+            DEPENDS "${src}" "${CMAKE_SOURCE_DIR}/src/shaders/fg_common.hlsli" "${CMAKE_SOURCE_DIR}/src/shaders/enh_common.hlsli"
             COMMENT "fxc ${file} ${entry}")
     else()
         add_custom_command(OUTPUT "${out}"
@@ -67,6 +67,9 @@ pfn_shader(present.hlsl PSOverlay ps_5_0 present_overlay_ps g_present_overlay_ps
 pfn_shader(rec_compose.hlsl main cs_5_0 rec_compose_cs g_rec_compose)
 pfn_shader(depth_copy.hlsl VSMain vs_4_0 depth_copy_vs g_depth_copy_vs)
 pfn_shader(depth_copy.hlsl PSMain ps_4_0 depth_copy_ps g_depth_copy_ps)
+pfn_shader(enh_encode.hlsl main cs_5_0 enh_encode_cs g_enh_encode)
+pfn_shader(enh_decode.hlsl main cs_5_0 enh_decode_cs g_enh_decode)
+pfn_shader(enh_compose.hlsl main cs_5_0 enh_compose_cs g_enh_compose)
 add_custom_target(pfn_shaders DEPENDS ${PFN_SHADER_HEADERS})
 
 # ---------------------------------------------------------------------------------------------
@@ -116,6 +119,8 @@ set(PFN_DLL_SOURCES
     src/engine/Input.cpp
     src/engine/Store.cpp
     src/engine/TestDump.cpp
+    src/enhance/NgxRuntime.cpp
+    src/enhance/Enhancer.cpp
     src/swapchain/SwapChainProxy.cpp
     src/swapchain/GameSide11.cpp
     src/swapchain/GameSide12.cpp

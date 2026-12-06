@@ -44,6 +44,22 @@ int main() {
               "their values out of range are brought into range; the rest keep their defaults");
     }
     {
+        Settings s;
+        check(!s.enhance && s.look == enhance::Controls{} && s.enhanceSize == 0, "AI picture enhancement is off, and its look neutral, unless set");
+        s.enhance = true; s.enhanceSize = 1; s.enhanceModel = 1;
+        s.look.tone = 70; s.look.detail = 80; s.look.total = 150; s.look.brighten = 60; s.look.darken = 120; s.look.color = 90;
+        s.look.shadows = 30; s.look.midtones = 110; s.look.highlights = 190; s.look.hue = 0; s.look.maxBrighten = 25; s.look.maxDarken = 40;
+        const Settings r = settings_file::parse(settings_file::write(s));
+        check(r.enhance && r.enhanceSize == 1 && r.enhanceModel == 1 && r.look == s.look, "AI picture enhancement's switch, size, model and look are written and read back");
+        const Settings d = settings_file::parse("AIPictureEnhancement=1\nEnhanceTone=900\nEnhanceStrength=-5\nEnhanceSize=7\nEnhanceMaxDarken=250\nEnhanceHue=abc\n");
+        check(d.enhance && d.look.tone == 100 && d.look.total == 0 && d.enhanceSize == 2 && d.look.maxDarken == 100 && d.look.hue == 100,
+              "its values out of range are brought into range; one that is no number keeps its default");
+        Settings off = r;
+        off.switchEverythingOff();
+        check(!off.enhance, "a session that was shut off has no AI picture enhancement");
+        check(settings_file::write(s).size() < 3500, "the settings file stays well inside what the writer holds");
+    }
+    {
         const Settings r = settings_file::parse("FrameGeneration=9\nPaperWhite=5\nPeakBrightness=99999\nSharpen=abc\nFPSLimit=-4\nMenuKey=0\n");
         check(r.fgMultiplier == 4 && r.paperNits == 80 && r.peakNits == 10000 && r.sharpen == 0 && r.fpsLimit == 0 && r.menuKey == 0x4E,
               "out-of-range values are brought into range, and words where numbers belong keep the default");

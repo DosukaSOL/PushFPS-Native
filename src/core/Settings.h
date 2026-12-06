@@ -11,6 +11,8 @@
 #include <cstring>
 #include <string>
 
+#include "../enhance/EnhanceRules.h"
+
 namespace pfn {
 
 struct Settings {
@@ -64,6 +66,12 @@ struct Settings {
     int compareHeight = 0;        // split and reveal: 0 automatic (at most 1440 high), 1080, 1440, 2160
     int comparePicture = 1;       // 0 standard, 1 high, 2 near lossless
     float compareRevealEvery = 3.0f;
+    // AI picture enhancement: a neural model re-lights each of the game's frames. Off unless switched on;
+    // needs an NVIDIA RTX card and the model an installed PushFPS has (src/enhance/EnhanceRules.h).
+    bool enhance = false;
+    int enhanceSize = 0;          // the size the model works at: 0 at most 1080 lines, 1 at most 1440, 2 the picture's own
+    int enhanceModel = 0;         // where the model's file holds two: 0 the faster one, 1 the fuller one
+    enhance::Controls look;       // the look (tone, detail) and the fine-tuning, whole percentages as PushFPS has them
     // For this session only (never written to the file): the split view of the menu's picture tabs.
     bool compare = false;
 
@@ -75,6 +83,7 @@ struct Settings {
         useDepth = false;
         lowLatency = false;
         hdr = false;
+        enhance = false;
         sharpen = 0.0f;
         brightness = contrast = saturation = 1.0f;
         fpsLimit = 0;
@@ -86,6 +95,9 @@ struct Settings {
 
     void clamp() {
         fgMultiplier = std::clamp(fgMultiplier, 1, 4);
+        enhanceSize = std::clamp(enhanceSize, 0, 2);
+        enhanceModel = std::clamp(enhanceModel, 0, 1);
+        look = look.clamped();
         if (recordFolder.size() > 1024) recordFolder.clear();
         for (char& c : recordFolder)
             if (static_cast<unsigned char>(c) < 32) c = '_';
@@ -215,6 +227,21 @@ inline Settings parse(const std::string& text) {
         else if (k == "CompareHeight" && toInt(v, i)) s.compareHeight = i;
         else if (k == "ComparePicture" && toInt(v, i)) s.comparePicture = i;
         else if (k == "CompareRevealEvery" && toFloat(v, f)) s.compareRevealEvery = f;
+        else if (k == "AIPictureEnhancement") s.enhance = toBool(v, s.enhance);
+        else if (k == "EnhanceSize" && toInt(v, i)) s.enhanceSize = i;
+        else if (k == "EnhanceModel" && toInt(v, i)) s.enhanceModel = i;
+        else if (k == "EnhanceTone" && toInt(v, i)) s.look.tone = i;
+        else if (k == "EnhanceDetail" && toInt(v, i)) s.look.detail = i;
+        else if (k == "EnhanceStrength" && toInt(v, i)) s.look.total = i;
+        else if (k == "EnhanceBrighten" && toInt(v, i)) s.look.brighten = i;
+        else if (k == "EnhanceDarken" && toInt(v, i)) s.look.darken = i;
+        else if (k == "EnhanceColor" && toInt(v, i)) s.look.color = i;
+        else if (k == "EnhanceShadows" && toInt(v, i)) s.look.shadows = i;
+        else if (k == "EnhanceMidtones" && toInt(v, i)) s.look.midtones = i;
+        else if (k == "EnhanceHighlights" && toInt(v, i)) s.look.highlights = i;
+        else if (k == "EnhanceHue" && toInt(v, i)) s.look.hue = i;
+        else if (k == "EnhanceMaxBrighten" && toInt(v, i)) s.look.maxBrighten = i;
+        else if (k == "EnhanceMaxDarken" && toInt(v, i)) s.look.maxDarken = i;
     }
     s.clamp();
     return s;
@@ -275,7 +302,26 @@ inline std::string write(const Settings& in) {
                   s.perfCorner, s.startupNotice, s.menuScale, s.menuKey, s.menuCtrl, s.menuShift, s.menuAlt, s.recordSize, s.recordTall,
                   s.recordFill, s.recordQuality, s.recordFps, s.recordHevc, s.recordGameSound, s.recordMic, s.replay, s.replaySeconds, s.compareLayout,
                   s.compareSeconds, s.compareHeight, s.comparePicture, double(s.compareRevealEvery));
-    return std::string(buf) + "RecordFolder=" + s.recordFolder + "\n";
+    char more[768];
+    std::snprintf(more, sizeof more,
+                  "AIPictureEnhancement=%d\n"
+                  "EnhanceSize=%d\n"
+                  "EnhanceModel=%d\n"
+                  "EnhanceTone=%d\n"
+                  "EnhanceDetail=%d\n"
+                  "EnhanceStrength=%d\n"
+                  "EnhanceBrighten=%d\n"
+                  "EnhanceDarken=%d\n"
+                  "EnhanceColor=%d\n"
+                  "EnhanceShadows=%d\n"
+                  "EnhanceMidtones=%d\n"
+                  "EnhanceHighlights=%d\n"
+                  "EnhanceHue=%d\n"
+                  "EnhanceMaxBrighten=%d\n"
+                  "EnhanceMaxDarken=%d\n",
+                  s.enhance, s.enhanceSize, s.enhanceModel, s.look.tone, s.look.detail, s.look.total, s.look.brighten, s.look.darken, s.look.color, s.look.shadows,
+                  s.look.midtones, s.look.highlights, s.look.hue, s.look.maxBrighten, s.look.maxDarken);
+    return std::string(buf) + more + "RecordFolder=" + s.recordFolder + "\n";
 }
 
 }  // namespace settings_file

@@ -45,6 +45,24 @@ bool TestDump::environmentSettings(Settings& s) {
     s.replaySeconds = 10;
     s.compareLayout = int(envFloat(L"PUSHFPS_NATIVE_TEST_COMPARE_LAYOUT", 0));
     s.compareSeconds = 0;
+    // AI picture enhancement, with the build's stand-ins for NVIDIA's two files (PUSHFPS_NATIVE_TEST_ENHANCE is
+    // their folder). The controls as twelve whole numbers, in the order of the settings file.
+    s.enhance = !env(L"PUSHFPS_NATIVE_TEST_ENHANCE").empty();
+    s.enhanceModel = int(envFloat(L"PUSHFPS_NATIVE_TEST_ENHANCE_MODEL", 0));
+    s.compare = envFloat(L"PUSHFPS_NATIVE_TEST_SPLIT", 0) != 0;
+    const std::wstring look = env(L"PUSHFPS_NATIVE_TEST_ENHANCE_LOOK");
+    if (!look.empty()) {
+        int* fields[] = {&s.look.tone, &s.look.detail, &s.look.total, &s.look.brighten, &s.look.darken, &s.look.color,
+                         &s.look.shadows, &s.look.midtones, &s.look.highlights, &s.look.hue, &s.look.maxBrighten, &s.look.maxDarken};
+        size_t at = 0;
+        for (int* field : fields) {
+            if (at >= look.size()) break;
+            *field = _wtoi(look.c_str() + at);
+            at = look.find(L',', at);
+            if (at == std::wstring::npos) break;
+            ++at;
+        }
+    }
     s.clamp();
     return true;
 }

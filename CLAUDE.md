@@ -34,8 +34,17 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
    creates the device again exactly as asked, Direct3D 8 without an assembler gets the real `d3d8.dll`,
    Vulkan devices with presentation extensions are left alone. Never fail the game's call because of
    PushFPS Native.
-4. **No vendor SDKs, models or marks.** No NVIDIA/AMD/Intel code or files; marketing describes features,
-   never "DLSS", "RTX HDR" or vendor logos as ours (a factual comparison in the FAQ is fine).
+4. **No vendor SDKs, models or marks in the repository or the package.** No NVIDIA/AMD/Intel code, header or
+   file is committed, linked, shipped or downloaded. AI picture enhancement (the owner's decision, 6 December
+   2026: PushFPS's feature of that name, in the game) runs NVIDIA's model from files that are already on the
+   PC: the model's file an installed PushFPS has, and the graphics driver's own NGX core. What may be loaded
+   into a game and how it is checked is in `docs/AI_PICTURE_ENHANCEMENT.md` and is never loosened: NVIDIA's
+   file only with NVIDIA's signature, held open from the check until it is loaded; the unsigned
+   cross-generation copy only from PushFPS's own folder and never into a game that runs with administrator
+   rights; the build's stand-ins only in the build's own test games. Its name is "AI picture enhancement"
+   everywhere, as in PushFPS (the owner: "Keep calling it ai picture enhancement"); what users read says the
+   model is NVIDIA's and that PushFPS Native brings no copy of it. Marketing describes features, never "DLSS",
+   "RTX HDR" or vendor logos as ours (a factual comparison in the FAQ is fine).
 5. **Commits** are the owner's: `git -c user.name=DosukaSOL -c user.email=DosukaSOL@users.noreply.github.com`,
    never a private address. Work on `dev`; `main` gets what is released.
 6. **Be honest about verification.** The CI runs everything on WARP (Windows' software renderer) and
@@ -55,6 +64,7 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
 | The engine: own D3D11 device, own swapchain, three shared textures (with depth twins, keyed mutexes for D3D10, CPU uploads for GL/Vulkan), two shared fences, presenter thread; adaptive output clock `OutputClock` in `src/core/Pacing.h` | `src/engine/Engine.cpp` |
 | Who owns a shared texture, and every wait's end | the steps `src/core/SlotOwnership.h` (pure: Free, Writing, Queued, Reading, Held, Stuck; `tests/unit/OwnershipTests.cpp`), used by `Engine::acquire` / `submit` / `takeFrame` / `releaseSlot` / `reclaimStuck` / `dropQueued`; the game side's deadline before its copy in `src/front/Deliver.h` (`waitFree`, `busy`, `notHanded`); what happens on a failure, the deadlines and the lock rule: `docs/ENGINE_DESIGN.md`; failures acted out in test mode by `PUSHFPS_NATIVE_TEST_FAULT` (`Engine::testFault`), the build's step "Faults in the hand-over of frames" |
 | Frame generation | reference `src/fg/FgReference.h` (plain C++) and `src/shaders/fg_*.hlsl` (mirror it statement for statement), run by `src/engine/FgPipeline.cpp`; shared constants checked by `scripts/check_shader_constants.py` |
+| AI picture enhancement (NVIDIA's model over every frame of the game's; off unless switched on, 64-bit, SDR pictures) | what it is, what it loads, how it fails, what was run: `docs/AI_PICTURE_ENHANCEMENT.md`. Rules and picture maths `src/enhance/EnhanceRules.h` (pure, `tests/unit/EnhanceTests.cpp`), mirrored statement for statement by `src/shaders/enh_encode.hlsl` / `enh_decode.hlsl` / `enh_compose.hlsl`; NVIDIA's interface in our own words `src/enhance/NgxAbi.h` (never reorder the parameter block's functions); finding, checking, loading and every guarded call `src/enhance/NgxRuntime.cpp`; the presenter's passes and the worker thread `src/enhance/Enhancer.cpp`; in the engine `Engine::picture(slot)` (what is shown and what frames are made from) and `show(..., original)`; menu `Ui.cpp` `tabEnhance`, app `launcher/Main.cpp` (`rememberPushFpsFolder`, the row); settings keys `AIPictureEnhancement`, `Enhance*`. The build's stand-ins for NVIDIA's two files `tests/games/FakeNgxCore.cpp`, `FakeNgxModel.cpp` (answer: `FakeModel.h` / `fake_model.hlsl`), pictures checked by `tests/integration/CheckEnhance.cpp`, frames between enhanced pictures by `CheckFrames --enhanced`; faults by `PUSHFPS_NATIVE_TEST_ENHANCE_FAULT`. **Unverified on real hardware** until someone runs it on an RTX card |
 | Native HDR, sharpening, colour, the menu's composite | reference `src/hdr/HdrReference.h`, shader `src/shaders/present.hlsl`, `src/engine/PresentPass.cpp` |
 | Recording, instant replay, comparison clips (the owner's request: PushFPS's options) | plan `src/record/RecordPlan.h` and sound timeline `AudioTimeline.h` (pure, tested in `CoreTests`), `Encoder.cpp` (Media Foundation looked up at run time, never linked: an "N" Windows still starts games; H.264/HEVC + AAC, fragmented MP4 made standard at the end, no B-frames so pieces join), `SoundCapture.cpp` (process loopback = the game's own sound only; microphone), `Labels.cpp` (GDI badges), `Recorder.cpp` (presenter side: targets and the `rec_compose.hlsl` NV12 pass; writer thread: encoding, sound, replay pieces; file thread: closing, joining); the engine draws each shown frame into it in `Engine::show`; menu tab and keys (menu modifiers + R/S/C/M) in `Ui.cpp`/`Overlay.cpp`; CI records through the D3D11 test game on WARP and checks each file with `tests/integration/CheckRecording.cpp` |
 | The app's installer and signed updates | rules `src/core/UpdateRules.h` (pure, `tests/unit/UpdateTests.cpp`), `launcher/Update.cpp` (WinHTTP with GitHub's hosts only and redirects checked by hand, CNG signature and SHA-256, install/uninstall), key `launcher/UpdateKey.h`; releases publish `PushFPS-Native.exe` (GitHub renames spaces), both DLLs, the zip, `SHA256SUMS.txt` and its `.sig`; a test signature in `tests/data/update` (`-text` in `.gitattributes`) proves Windows accepts the release key's signatures |
@@ -106,6 +116,13 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
   object before every frame must never wait for a frame that will not come.
 - A lost device and a second exception in the presenter are told to the game (`Engine::lost()`,
   `status()`), never shown as a working picture.
+- Every call into NVIDIA's files (AI picture enhancement) is made by the enhancement's own worker thread,
+  inside a guard that turns a fault into a failure; never from the presenter or a thread the game needs. The
+  presenter waits for the model's answer with a deadline shorter than its own limit for stopping (4 s, then
+  1 s, against 5 s), and a worker that never comes back is left behind when the game closes, not waited for.
+  A failure ends the feature for the session; it never fails a frame.
+- Nothing of the environment makes a real game load code: test mode's stand-ins for NVIDIA's files are taken
+  only in a program whose name is a test game's.
 
 ## Lessons (do not relearn)
 
@@ -153,6 +170,10 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
   it itself.
 - A 32-bit test game computes its scene with the 32-bit runtime's float functions, a step off the 64-bit
   checker's in a few pixels: CheckFrames matches frames within 3/255.
+- `scripts/local_check.sh` reads the sources while it runs (minutes): never change a header for a mutation
+  test while it is running, or it compiles the mutation.
+- A string replaced with Python's `str.replace` is replaced everywhere it stands: the line that uploads a
+  frame's pixels is in the plain loop as well as in `process()`. Assert the count before replacing.
 - Gather returns (x0,y1), (x1,y1), (x1,y0), (x0,y0) in x, y, z, w; it is taken at the four texels' shared
   corner so the hardware picks exactly them.
 

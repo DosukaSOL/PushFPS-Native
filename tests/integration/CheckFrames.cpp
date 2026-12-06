@@ -81,16 +81,20 @@ static double maxDiff(const Image& a, const Image& b) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 5) { std::printf("usage: CheckFrames <folder> <width> <height> <multiplier> [--bgra] [--depth]\n"); return 2; }
+    if (argc < 5) { std::printf("usage: CheckFrames <folder> <width> <height> <multiplier> [--bgra] [--depth] [--enhanced]\n"); return 2; }
     const fs::path dir = argv[1];
     testgame::Args a;
     a.width = std::atoi(argv[2]);
     a.height = std::atoi(argv[3]);
     const int m = std::atoi(argv[4]);
-    bool wantDepth = false;
+    // --enhanced: AI picture enhancement was on. Once it runs, the real frames of a pair are its enhanced
+    // pictures, not the test game's own: such a pair is checked against the reference alone (the frames made
+    // between two enhanced pictures are the reference's frames between those two pictures).
+    bool wantDepth = false, enhanced = false;
     for (int i = 5; i < argc; ++i) {
         if (std::string(argv[i]) == "--bgra") a.bgra = true;
         if (std::string(argv[i]) == "--depth") wantDepth = true;
+        if (std::string(argv[i]) == "--enhanced") enhanced = true;
     }
     const int w = a.width, h = a.height;
 
@@ -109,7 +113,7 @@ int main(int argc, char** argv) {
             if (d < bestDiff) { bestDiff = d; best = k; }
         }
         if (bestDiff >= 3.0 / 255.0) {
-            std::printf("  no game frame within 3/255 (closest: frame %d, %.1f/255 apart)\n", best, bestDiff * 255.0);
+            if (!enhanced) std::printf("  no game frame within 3/255 (closest: frame %d, %.1f/255 apart)\n", best, bestDiff * 255.0);
             return -1;
         }
         return best;
@@ -126,6 +130,9 @@ int main(int argc, char** argv) {
     pfn::fg::Still still;
     double sumRef = 0, minRef = 99, sumGain = 0;
     int count = 0, lastB = -1, gaps = 0, sinceGap = 0, depthPairs = 0, depthRight = 0;
+    int truthCount = 0, enhancedPairs = 0;
+    bool lastEnhanced = false, haveLast = false;
+    Image lastImage;
     double hudWorst = 0;
     for (const auto& [p, nameB] : pairs) {
         char nameA[128];
@@ -135,14 +142,29 @@ int main(int argc, char** argv) {
             check(false, "pair " + std::to_string(p) + ": its real frames are readable");
             continue;
         }
-        const Image A = from8(ra, w, h, false), B = from8(rb, w, h, false);    // stored as the game's format: RGBA or BGRA bytes
-        const Image A2 = a.bgra ? from8(ra, w, h, true) : A, B2 = a.bgra ? from8(rb, w, h, true) : B;
+        // Stored as the texture's format says (in the file's name): RGBA (28) or BGRA (87) bytes. The game's
+        // own frames are in the game's format; enhanced pictures are always RGBA.
+        const bool bytesBgra = enhanced ? nameB.find("fmt87") != std::string::npos : a.bgra;
+        const Image A2 = from8(ra, w, h, bytesBgra), B2 = from8(rb, w, h, bytesBgra);
         const int kb = whichFrame(B2), ka = whichFrame(A2);
-        if (kb < 1 || ka != kb - 1) {
+        const bool enhancedPair = enhanced && ka < 0 && kb < 0;
+        if (!enhancedPair && (kb < 1 || ka != kb - 1)) {
             check(false, "pair " + std::to_string(p) + ": its frames are the game's frames " + std::to_string(ka) + " and " + std::to_string(kb));
             continue;
         }
-        if (lastB >= 0 && ka != lastB) {
+        if (enhancedPair) {
+            ++enhancedPairs;
+            if (!lastEnhanced) {
+                // The enhancement has started: no frames were made between the last picture as the game made
+                // it and the first enhanced one, and the history of still pixels goes on.
+                if (haveLast) ++gaps;
+                sinceGap = 0;
+            } else if (maxDiff(A2, lastImage) > 0) {
+                ++gaps;                     // the resize, as below
+                still = pfn::fg::Still{};
+                sinceGap = 0;
+            }
+        } else if (lastB >= 0 && ka != lastB) {
             // A gap: the game resized its buffers in between (the test games do once, half way), and
             // PushFPS Native starts again from the next pair, its history of still pixels cleared.
             ++gaps;
@@ -150,7 +172,10 @@ int main(int argc, char** argv) {
             sinceGap = 0;
         }
         ++sinceGap;
-        lastB = kb;
+        lastB = enhancedPair ? -1 : kb;
+        lastEnhanced = enhancedPair;
+        lastImage = B2;
+        haveLast = true;
         pfn::fg::updateStill(still, pfn::fg::fullLuma(A2, 0), pfn::fg::fullLuma(B2, 0));
         const auto an = pfn::fg::analyze(A2, B2, 0);
         // The game's depth, when PushFPS Native used it for this pair: the reference uses it too (as
@@ -190,6 +215,14 @@ int main(int argc, char** argv) {
             Image G = fromHalf(rg, w, h);
             const float t = float(j) / float(m);
             const Image ref = haveDepth ? pfn::fg::interpolate(an, A2, B2, t, &still, 0, &depthA, &depthB) : pfn::fg::interpolate(an, A2, B2, t, &still);
+            if (enhancedPair) {
+                const double pRef = pfn::fg::psnr(G, ref);
+                std::printf("pair %3d (enhanced pictures) t=%.2f: card vs reference %6.2f dB%s\n", p, t, pRef, an.cut ? " [cut]" : "");
+                sumRef += pRef;
+                minRef = std::min(minRef, pRef);
+                ++count;
+                continue;
+            }
             const Image truth = quantised(scene::draw(w, h, testgame::spec(), float(ka) + t));
             const Image blend = scene::blend(A2, B2, t);
             const double pRef = pfn::fg::psnr(G, ref), pTruth = pfn::fg::psnr(G, truth), pBlend = pfn::fg::psnr(blend, truth);
@@ -201,15 +234,25 @@ int main(int argc, char** argv) {
             sumGain += pTruth - pBlend;
             if (sinceGap > 7) hudWorst = std::max(hudWorst, hud);       // the HUD is held once it stood still kStillPairs pairs
             ++count;
+            ++truthCount;
         }
     }
     if (count) {
-        std::printf("average: card vs reference %.2f dB (worst %.2f), %.2f dB better than a blend\n", sumRef / count, minRef, sumGain / count);
+        std::printf("average: card vs reference %.2f dB (worst %.2f)", sumRef / count, minRef);
+        if (truthCount) std::printf(", %.2f dB better than a blend", sumGain / truthCount);
+        std::printf("\n");
         check(sumRef / count > 38.0, "the graphics card's frames match the reference (average above 38 dB)");
         check(minRef > 30.0, "no frame strays far from the reference (every frame above 30 dB)");
-        check(sumGain / count > 5.0, "made frames are much closer to the truth than a blend (more than 5 dB on average)");
-        check(hudWorst < 0.02, "the HUD stays put once it has stood still for a few frames");
-        check(gaps <= 1, "no real frame was skipped between pairs, apart from the one resize (" + std::to_string(gaps) + " gaps)");
+        if (truthCount) {
+            check(sumGain / truthCount > 5.0, "made frames are much closer to the truth than a blend (more than 5 dB on average)");
+            check(hudWorst < 0.02, "the HUD stays put once it has stood still for a few frames");
+        }
+        check(gaps <= (enhanced ? 2 : 1), "no real frame was skipped between pairs, apart from the one resize" +
+                                              std::string(enhanced ? " and the start of the enhancement" : "") + " (" + std::to_string(gaps) + " gaps)");
+    }
+    if (enhanced) {
+        std::printf("enhanced: frames were made between enhanced pictures for %d pairs\n", enhancedPairs);
+        check(enhancedPairs >= 10, "frames were made from enhanced pictures (at least 10 pairs)");
     }
     if (wantDepth) {
         std::printf("depth: %d pairs used the game's depth, %d of them exactly the test game's\n", depthPairs, depthRight);

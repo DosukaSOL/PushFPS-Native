@@ -11,6 +11,7 @@
 #include <string>
 
 #include "../core/Settings.h"
+#include "../enhance/Enhancer.h"
 #include "../record/Recorder.h"
 
 struct ImGuiContext;
@@ -25,6 +26,7 @@ struct OverlayInfo {
     float ratio = 0;
     bool depth = false;              // the game's depth buffer is used for this pair
     rec::Status record;              // recording, replay and comparison clips
+    enhance::Status enhance;         // AI picture enhancement: running or why not, its cost
     const char* fgWhyNot = "";
     bool displayHdr = false;
     float displayPeak = 0;

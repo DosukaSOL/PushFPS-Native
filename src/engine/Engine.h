@@ -26,6 +26,7 @@
 #include "../core/Pacing.h"
 #include "../core/Settings.h"
 #include "../core/SlotOwnership.h"
+#include "../enhance/Enhancer.h"
 #include "../record/Recorder.h"
 #include "FgPipeline.h"
 #include "Overlay.h"
@@ -177,8 +178,13 @@ private:
     void stopExtras();             // the menu gives the game its input back; a recording in progress is finished
     void deviceGone(HRESULT hr);   // the presenter: the graphics device was removed or reset
     void process(const Frame& f, const Settings& s);
-    // `real`: one of the game's frames (a comparison clip takes those as its original side).
-    void show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags, bool real);
+    // `original`: the game's own frame when `src` shows it (a comparison clip takes those as its original
+    // side); null for a made frame. With AI picture enhancement `src` is the enhanced picture of that frame.
+    void show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay, UINT sync, UINT flags, ID3D11ShaderResourceView* original);
+    // The picture of the frame in texture `slot` as it is shown and as frames are made from it: the enhanced
+    // one when AI picture enhancement made one for it, else the game's own.
+    ID3D11ShaderResourceView* picture(int slot) const;
+    ID3D11Texture2D* pictureTexture(int slot) const;
     void releaseSlot(int slot);
     bool waitFreeDone();           // processor sync: the engine's reading of a texture has finished (false: not within 2 s)
     void dropQueued(const Frame& f);
@@ -202,6 +208,7 @@ private:
     PresentPass present_;
     std::unique_ptr<Overlay> overlay_;
     std::unique_ptr<rec::Recorder> recorder_;
+    std::unique_ptr<enhance::Enhancer> enhancer_;     // AI picture enhancement; null where it cannot exist (32-bit)
     std::string lastSaved_;
     int realFrames_ = 0;
     std::unique_ptr<TestDump> test_;

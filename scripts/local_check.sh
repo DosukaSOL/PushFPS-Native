@@ -8,7 +8,7 @@ tools=${LLVM_MINGW:-/home/claude/tools/llvm-mingw/bin}
 archs=${ARCHS:-"x86_64 i686"}
 srcs=(src/core/Log.cpp src/core/Paths.cpp src/core/SteamLookup.cpp src/proxy/Proxy.cpp src/hooks/Hooks.cpp src/engine/Engine.cpp src/engine/FgPipeline.cpp
       src/engine/PresentPass.cpp src/engine/Overlay.cpp src/engine/Ui.cpp src/engine/Input.cpp src/engine/Store.cpp src/engine/TestDump.cpp
-      src/swapchain/SwapChainProxy.cpp src/swapchain/GameSide11.cpp src/swapchain/GameSide12.cpp
+      src/swapchain/SwapChainProxy.cpp src/swapchain/GameSide11.cpp src/swapchain/GameSide12.cpp src/enhance/NgxRuntime.cpp src/enhance/Enhancer.cpp
       $(cd "$here" && ls src/front/*.cpp src/record/*.cpp src/swapchain/GameSide10.cpp third_party/d3d8to9/*.cpp 2>/dev/null || true)
       third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
       third_party/imgui/backends/imgui_impl_dx11.cpp)
