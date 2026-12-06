@@ -74,6 +74,14 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
 
 ## Lessons (do not relearn)
 
+- `DllMain` loads nothing (`src/proxy/Proxy.cpp`): the real library and a kept mod are loaded at the first
+  call of any export (`ensure()`), with no lock of ours held while Windows loads; a kept mod that calls
+  back while it is being loaded gets System32's functions (`loading()`). Anything that runs from an
+  export must start with `proxy::ensureLoaded()` or return early while `proxy::loading()`. A function the
+  real library lacks answers as `src/proxy/exports.txt` says for it (`?hr:N`, `?zero:N`, `?fn:N`, N = the
+  32-bit argument bytes), or stops the program with a log line: never one answer for all.
+- In a pwsh step the step's result is the last program's exit code: after a program that was meant to
+  fail, end the step with `exit 0`.
 - `<windows.h>` defines `near`, `far` and `small` as macros: never a name of those in a header a Windows
   file includes, test games included (`tests/unit/WindowsHeadersTest.cpp` compiles the pure headers after
   it). It happened twice in one day.
