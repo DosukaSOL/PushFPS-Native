@@ -875,7 +875,7 @@ void Engine::show(ID3D11ShaderResourceView* src, const Settings& s, bool overlay
             oc.brightness = oc.contrast = oc.saturation = 1;
             present_.draw(ctx_.Get(), src, recorder_->originalTarget(), width_, height_, oc);
         }
-        recorder_->frameShown(rec::now100ns());
+        recorder_->frameShown(rec::now100ns(), real);
     }
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) PFN_LOG("present: device removed (0x%08lx, reason 0x%08lx)", static_cast<unsigned long>(hr), static_cast<unsigned long>(device_->GetDeviceRemovedReason()));
     status_ = hr;

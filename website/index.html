@@ -95,6 +95,7 @@
       <div><dt>Frame generation</dt><dd>2X, 3X, 4X or adaptive. PushFPS Native works out how everything on screen moves between two of the game's frames and draws the frames in between on your graphics card. A 60 FPS game fills a 120 or 240 Hz screen, and adaptive mode turns an uneven 45 FPS into an even 120.</dd></div>
       <div><dt>Native HDR</dt><dd>An SDR game on an HDR screen: mid tones stay where the game put them, highlights reach your screen's peak. Peak brightness, paper white, highlights and colour are yours to set.</dd></div>
       <div><dt>A menu over the game</dt><dd>Ctrl+Shift+N opens it while you play. Every change shows at once and is kept for that game. It sits on top of the finished picture, so it never smears.</dd></div>
+      <div><dt>Recording and comparison clips</dt><dd>Record, keep an instant replay of the last minutes, and make comparison clips: split, side by side, vertical 9:16 for TikTok, Shorts and Reels, or a sweeping reveal, with the game's sound.</dd></div>
       <div><dt>Sharper made frames</dt><dd>A HUD that stands still is kept exactly as the game drew it. In Direct3D 11 games the game's own depth buffer tells what is in front, so edges stay where they belong.</dd></div>
       <div><dt>Sharpening and colour</dt><dd>Contrast-adaptive sharpening without halos, and brightness, contrast and saturation.</dd></div>
       <div><dt>Steady and responsive</dt><dd>A frame rate limit for the game, V-Sync pacing without tearing or VRR pacing for G-SYNC and FreeSync screens, Lower delay, and an on-screen readout.</dd></div>
@@ -125,6 +126,7 @@
       <ol class="steps">
         <li><b>Download</b> the latest release and unzip it anywhere.</li>
         <li><b>Start PushFPS Native.exe</b> and read the notice.</li>
+        <li><b>Install</b> the app on your PC if you like: a Start menu entry and one-click, signed updates.</li>
         <li><b>Add a game</b>: choose the program that starts it, then Install. One file goes beside the game's program, named after the graphics library the game uses.</li>
         <li><b>Play</b>. Ctrl+Shift+N opens the menu.</li>
       </ol>
@@ -231,7 +233,11 @@
     </details>
     <details>
       <summary>Does it send anything anywhere?</summary>
-      <p>No. Neither PushFPS Native nor its app connects to the internet; there is no account, no analytics and no update check. It writes only each game's settings and a log, to %LOCALAPPDATA%\PushFPS Native.</p>
+      <p>Nothing about you. The DLL in your games never connects to the internet. The app asks GitHub once a day (you can turn it off) whether PushFPS Native has a new release, downloads only that release's own files, and installs it only when its signature matches the key built into the app. It never downloads anything made by anyone else. No account, no analytics.</p>
+    </details>
+    <details>
+      <summary>Where do recordings go?</summary>
+      <p>To Videos\PushFPS Native, or a folder you choose in the app, as MP4 with the game's own sound (and the microphone if you want it). Comparison clips put the game's own frames beside PushFPS Native's, labelled with both frame rates. The instant replay keeps its pieces in PushFPS Native's own folder and deletes them when you turn it off.</p>
     </details>
     <details>
       <summary>Something went wrong in a game.</summary>

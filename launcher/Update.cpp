@@ -105,9 +105,11 @@ bool httpGet(const std::string& url, std::string& body, size_t maxBytes, std::st
             else why = "a redirect without an address";
         } else if (status == 200) {
             char buf[65536];
-            DWORD got = 0;
             ok = true;
-            while (WinHttpReadData(request, buf, sizeof buf, &got) && got > 0) {
+            for (;;) {
+                DWORD got = 0;
+                if (!WinHttpReadData(request, buf, sizeof buf, &got)) { ok = false; why = "the download broke off"; break; }
+                if (got == 0) break;
                 if (body.size() + got > maxBytes) { ok = false; why = "the download is larger than it can be"; break; }
                 body.append(buf, got);
             }
@@ -294,8 +296,17 @@ bool installApp(std::wstring& why, bool start) {
     return true;
 }
 
+bool pushFpsKeepsNative() {
+    const std::wstring programs = knownFolder(FOLDERID_UserProgramFiles);
+    return !programs.empty() && exists(programs + L"\\PushFPS\\native\\PushFPS Native.exe");
+}
+
 bool uninstallApp(const std::vector<std::wstring>& games, std::wstring& why) {
+    // The game list is shared with PushFPS's Native mode: while PushFPS still has its copy, the games keep
+    // their file.
+    const bool keepGames = pushFpsKeepsNative();
     for (const std::wstring& g : games) {
+        if (keepGames) break;
         std::wstring message;
         remove(g, message);         // a game whose folder cannot be written keeps its file; the rest go on
     }
@@ -310,11 +321,21 @@ bool uninstallApp(const std::vector<std::wstring>& games, std::wstring& why) {
     }
     wchar_t sys[MAX_PATH] = {};
     GetSystemDirectoryW(sys, MAX_PATH);
-    const std::wstring cmdExe = std::wstring(sys) + L"\\cmd.exe";
-    std::wstring cmd = L"\"" + cmdExe + L"\" /d /c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + folder + L"\"";
+    const std::wstring cmdExe = std::wstring(sys) + L"\\cmd.exe", pingExe = std::wstring(sys) + L"\\PING.EXE";
+    // The folder's name reaches cmd through an environment variable: cmd expands it once, so nothing in the
+    // path (a % or a & in a user name) is ever read as a command.
+    std::wstring env;
+    if (wchar_t* block = GetEnvironmentStringsW()) {
+        for (const wchar_t* e = block; *e; e += wcslen(e) + 1)
+            if (_wcsnicmp(e, L"PFN_REMOVE_FOLDER=", 18) != 0) env.append(e).push_back(L'\0');
+        FreeEnvironmentStringsW(block);
+    }
+    env.append(L"PFN_REMOVE_FOLDER=" + folder).push_back(L'\0');
+    env.push_back(L'\0');
+    std::wstring cmd = L"\"" + cmdExe + L"\" /d /c \"\"" + pingExe + L"\" -n 3 127.0.0.1 >nul & rmdir /s /q \"%PFN_REMOVE_FOLDER%\"\"";
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
-    if (CreateProcessW(cmdExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, sys, &si, &pi)) {
+    if (CreateProcessW(cmdExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.data(), sys, &si, &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }
@@ -370,6 +391,13 @@ void Updater::set(State s, const std::string& message) {
 }
 
 void Updater::run(bool install) {
+    // One update at a time, whichever copy of the app starts it.
+    HANDLE once = install ? CreateMutexW(nullptr, FALSE, L"Local\\PushFPSNativeUpdate") : nullptr;
+    if (once && WaitForSingleObject(once, 0) == WAIT_TIMEOUT) {
+        CloseHandle(once);
+        set(State::Failed, "another PushFPS Native window is updating");
+        return;
+    }
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     std::string why, body;
     update::Release release;
@@ -414,18 +442,20 @@ void Updater::run(bool install) {
                 }
                 // Put in place: each old file moved aside (a running program can be renamed), the new one
                 // moved in; any failure puts the old files back.
-                std::vector<std::wstring> moved;
+                struct Moved { std::wstring target; bool hadOld; };
+                std::vector<Moved> moved;
                 for (size_t k = 0; ok && k < plan.files.size(); ++k) {
                     const std::wstring target = folder + L"\\" + paths::widen(update::installedName(plan.files[k].name));
                     const std::wstring fresh = staging + L"\\" + paths::widen(plan.files[k].name);
-                    if (exists(target) && !MoveFileExW(target.c_str(), (target + L".old").c_str(), MOVEFILE_REPLACE_EXISTING)) { ok = false; why = "an old file could not be moved aside"; break; }
-                    moved.push_back(target);
+                    const bool had = exists(target);
+                    if (had && !MoveFileExW(target.c_str(), (target + L".old").c_str(), MOVEFILE_REPLACE_EXISTING)) { ok = false; why = "an old file could not be moved aside"; break; }
+                    moved.push_back({target, had});
                     if (!MoveFileExW(fresh.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { ok = false; why = "a new file could not be put in place"; break; }
                 }
                 if (!ok) {
-                    for (const std::wstring& t : moved) {
-                        DeleteFileW(t.c_str());
-                        MoveFileExW((t + L".old").c_str(), t.c_str(), MOVEFILE_REPLACE_EXISTING);
+                    for (const Moved& m : moved) {
+                        DeleteFileW(m.target.c_str());
+                        if (m.hadOld) MoveFileExW((m.target + L".old").c_str(), m.target.c_str(), MOVEFILE_REPLACE_EXISTING);
                     }
                     set(State::Failed, why);
                 } else {
@@ -442,6 +472,10 @@ void Updater::run(bool install) {
         }
     }
     if (SUCCEEDED(co)) CoUninitialize();
+    if (once) {
+        ReleaseMutex(once);
+        CloseHandle(once);
+    }
 }
 
 bool autoCheck() { return iniValue(readIni(), "AutoCheck", 1) != 0; }

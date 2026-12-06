@@ -727,6 +727,9 @@ void Recorder::compose(Target& t, int64_t time) {
         c.labelTexH = float(t.labelH);
     }
     ctx_->UpdateSubresource(cb_.Get(), 0, nullptr, &c, 0, 0);
+    // The engine has just drawn into made_ or original_: a texture still bound as a render target cannot be
+    // read (Direct3D replaces the view with nothing, which reads as black), so the targets are let go first.
+    ctx_->OMSetRenderTargets(0, nullptr, nullptr);
     ID3D11ShaderResourceView* srvs[3] = {made_.srv.Get(), original_.srv ? original_.srv.Get() : blackSrv_.Get(),
                                          t.labelsSrv ? t.labelsSrv.Get() : blackSrv_.Get()};
     ID3D11UnorderedAccessView* uavs[2] = {t.yUav.Get(), t.uvUav.Get()};
@@ -751,10 +754,11 @@ void Recorder::compose(Target& t, int64_t time) {
     writer_->post([w, keep, slot, time] { w->frame(keep, slot, time); });
 }
 
-void Recorder::frameShown(int64_t time) {
+void Recorder::frameShown(int64_t time, bool real) {
     if (!active_ || !writer_ || !made_.tex) return;
     if (main_ && (recording_ || replay_)) compose(*main_, time);
-    if (compare_ && comparing_) compose(*compare_, time);
+    if (comparing_ && real) originalReady_ = true;
+    if (compare_ && comparing_ && originalReady_) compose(*compare_, time);
 }
 
 void Recorder::update(const Settings& s, UINT gameW, UINT gameH, float gameFps, float shownFps) {
@@ -909,6 +913,7 @@ std::string Recorder::act(Action a) {
         Writer* w = writer_.get();
         writer_->post([w, target, now, game, final] { w->startOutput(kCompare, target, now, game, false, final); });
         comparing_ = true;
+        originalReady_ = false;
         compareStart_ = now;
         active_ = true;
         char t[96];

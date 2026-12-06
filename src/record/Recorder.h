@@ -60,7 +60,8 @@ public:
     bool wantsOriginal() const { return comparing_; }
     ID3D11RenderTargetView* madeTarget() const { return made_.rtv.Get(); }
     ID3D11RenderTargetView* originalTarget() const { return original_.rtv.Get(); }
-    void frameShown(int64_t time);
+    // `real`: the frame is one of the game's own (drawn into originalTarget() while comparing).
+    void frameShown(int64_t time, bool real);
     Status status() const;
     // Test mode: files go to this folder, and the replay's pieces are this long.
     void setTest(const std::wstring& folder, double pieceSeconds);
@@ -99,6 +100,7 @@ private:
     UINT gameW_ = 0, gameH_ = 0;
     float gameFps_ = 0, shownFps_ = 0;
     bool active_ = false, recording_ = false, comparing_ = false, replay_ = false;
+    bool originalReady_ = false;     // a comparison clip starts at its first real frame
     int64_t recordingStart_ = 0, compareStart_ = 0, replayStart_ = 0;
     std::string replayConfig_;
     bool protectedDevice_ = false;

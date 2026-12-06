@@ -15,10 +15,19 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
    explains installing says: single-player games without anti-cheat only, and why (anti-cheat cannot
    tell it from a cheat; accounts get banned). Add names to the lists when a game or anti-cheat is
    reported; never remove one without a reason written in the commit.
-2. **No network code**, in the DLL or the app: no update check, no telemetry, no downloads. Links open
-   in the browser. Nothing is written outside `%LOCALAPPDATA%\PushFPS Native` except the one DLL the app
-   puts beside a game when the user asks (under one of the five names, with `pushfps-native-target.txt`),
-   and a kept mod's rename to `<name>.chain.dll`.
+2. **No network code in the DLL, ever.** The app's only network use is its own update (the owner's
+   decision, 6 December 2026): GitHub's API for this repository's latest release, and that release's own
+   files, nothing else and nobody else's (`src/core/UpdateRules.h`, `launcher/Update.cpp`); installed only
+   when `SHA256SUMS.txt` is signed with the key in `launcher/UpdateKey.h` (its private half only in the
+   secret `UPDATE_SIGNING_KEY`, never in the repository or a log) and every file matches it. Never download
+   a third-party component (the DLSS Swapper lesson: it fetched someone else's installer, which was
+   compromised). No telemetry. Links open in the browser. Written outside `%LOCALAPPDATA%\PushFPS Native`:
+   the one DLL beside a game when the user asks (under one of the five names, with
+   `pushfps-native-target.txt`) and a kept mod's rename to `<name>.chain.dll`; the installed app in
+   `%LOCALAPPDATA%\Programs\PushFPS Native` (never PushFPS's folder; a copy inside PushFPS's folder never
+   installs or updates itself), its Start menu shortcut and its entry under
+   `HKCU\...\Uninstall\PushFPSNative`; recordings in Videos\PushFPS Native or the folder the user chose
+   (the replay's pieces stay in `%LOCALAPPDATA%\PushFPS Native\replay`).
 3. **Anything PushFPS Native cannot handle goes to Windows untouched.** `createSwapChainProxy` returns
    `S_FALSE` (the game gets a real swapchain) for any unusual request or failure; the Direct3D 9 front
    creates the device again exactly as asked, Direct3D 8 without an assembler gets the real `d3d8.dll`,
@@ -45,6 +54,8 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
 | The engine: own D3D11 device, own swapchain, three shared textures (with depth twins, keyed mutexes for D3D10, CPU uploads for GL/Vulkan), two shared fences, presenter thread; adaptive output clock `OutputClock` in `src/core/Pacing.h` | `src/engine/Engine.cpp` |
 | Frame generation | reference `src/fg/FgReference.h` (plain C++) and `src/shaders/fg_*.hlsl` (mirror it statement for statement), run by `src/engine/FgPipeline.cpp`; shared constants checked by `scripts/check_shader_constants.py` |
 | Native HDR, sharpening, colour, the menu's composite | reference `src/hdr/HdrReference.h`, shader `src/shaders/present.hlsl`, `src/engine/PresentPass.cpp` |
+| Recording, instant replay, comparison clips (the owner's request: PushFPS's options) | plan `src/record/RecordPlan.h` and sound timeline `AudioTimeline.h` (pure, tested in `CoreTests`), `Encoder.cpp` (Media Foundation looked up at run time, never linked: an "N" Windows still starts games; H.264/HEVC + AAC, fragmented MP4 made standard at the end, no B-frames so pieces join), `SoundCapture.cpp` (process loopback = the game's own sound only; microphone), `Labels.cpp` (GDI badges), `Recorder.cpp` (presenter side: targets and the `rec_compose.hlsl` NV12 pass; writer thread: encoding, sound, replay pieces; file thread: closing, joining); the engine draws each shown frame into it in `Engine::show`; menu tab and keys (menu modifiers + R/S/C/M) in `Ui.cpp`/`Overlay.cpp`; CI records through the D3D11 test game on WARP and checks each file with `tests/integration/CheckRecording.cpp` |
+| The app's installer and signed updates | rules `src/core/UpdateRules.h` (pure, `tests/unit/UpdateTests.cpp`), `launcher/Update.cpp` (WinHTTP with GitHub's hosts only and redirects checked by hand, CNG signature and SHA-256, install/uninstall), key `launcher/UpdateKey.h`; releases publish `PushFPS-Native.exe` (GitHub renames spaces), both DLLs, the zip, `SHA256SUMS.txt` and its `.sig`; a test signature in `tests/data/update` (`-text` in `.gitattributes`) proves Windows accepts the release key's signatures |
 | The menu and readout (Dear ImGui into their own texture) | `src/engine/Overlay.cpp`, `Ui.cpp`, `Input.cpp`; settings `src/core/Settings.h` (INI, pure), `src/engine/Store.cpp` |
 | The app | `launcher/Main.cpp` (window and command line), `launcher/Install.cpp` (scan, install, remove) |
 | Steam's record of a game (VAC, MMO, multiplayer only refused; online play too = the player's word to play offline, `--offline`, exit 8) | rules and readers `src/core/SteamInfo.h` (pure: app manifest, `appinfo.vdf` v39-41 and the v42 shards of November 2026, `judge`), files `src/core/SteamLookup.cpp` (registry, manifests, the shard `appinfo_XX.vdf`), used in `Hooks.cpp` `start()` and `Install.cpp` `scan()`; reminder `src/core/Session.h` `onlineToo`; tests `tests/unit/SteamInfoTests.cpp` (g++ too, ASan/UBSan) and the CI step with `scripts/make_steam_fixture.py` (a second writer of the formats). Category 8 = VAC; the v42 layout is SteamDB's description (ValveResourceFormat/SteamAppInfo, MIT): re-check it when Steam changes the magic |
@@ -77,6 +88,12 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
   local check links the app as well as the DLL since the D3D9-to-Vulkan commit did exactly that.
 - A shader pass binds at most `FgPipeline::kInputs` inputs: raise it before adding one, or the extra input
   is silently unbound.
+- WARP shares no texture of a depth format (R24G8_TYPELESS refused): depth goes through R32_FLOAT twins,
+  drawn on the game's device with its state put aside (`SwapDeviceContextState`).
+- The Vulkan loader ignores `VK_DRIVER_FILES` in an elevated process, and CI's processes are elevated:
+  lavapipe is registered in `HKLM\SOFTWARE\Khronos\Vulkan\Drivers`.
+- Media Foundation's MP4 sink: B-frames reorder samples, and joining files without decoding then breaks
+  their order: B-frames off. GitHub turns spaces in release asset names into dots.
 - fxc runs with `/WX`: an integer division in a shader is a warning, so an error, and so is a
   function whose paths return early in a way fxc cannot follow (X4000): one return per path. `line`,
   `point` and `triangle` are HLSL keywords, never names.
@@ -96,4 +113,9 @@ the menu.
 
 A release is the owner's call. `packaging/release-notes/vX.Y.Z.md`, then
 `gh workflow run build.yml -R DosukaSOL/PushFPS-Native --ref main -f release_tag=vX.Y.Z` (or push the
-tag). The release job publishes the zip and `SHA256SUMS.txt`.
+tag). The release job publishes the zip, the updater's three files, `SHA256SUMS.txt` and, when the secret
+`UPDATE_SIGNING_KEY` is set, `SHA256SUMS.txt.sig` (it checks the key's fingerprint is the app's,
+01a5c79c632e7296). Without the secret a release still publishes, and the app refuses it as an update. The
+package changes the PushFPS family's `--check --json` only by adding fields; PushFPS and VeyraPushFPS pin a
+Native version of their own (`NATIVE_TAG` / `packaging/native.json`): moving them is theirs, never part of a
+Native release.

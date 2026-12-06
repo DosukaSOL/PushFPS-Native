@@ -66,9 +66,9 @@ peak. Peak brightness, paper white, highlights and colour are yours to set.
 </td>
 <td width="33%" valign="top">
 
-**Tune it while you play**<br>
-Ctrl+Shift+N opens the menu over the game. Every change shows at once and is kept for that game. The
-menu is laid over the finished picture, so it never smears.
+**Record it**<br>
+Recordings, an instant replay of the last minutes and comparison clips (split, side by side, vertical
+9:16 or a sweeping reveal) with the game's sound, as PushFPS records them. Ctrl+Shift+N opens the menu.
 
 </td>
 </tr>
@@ -113,7 +113,8 @@ maker is needed or included; the frame generation and the HDR conversion are Pus
 
 1. [Download the latest release](https://github.com/DosukaSOL/PushFPS-Native/releases/latest) and unzip
    it anywhere.
-2. Start **PushFPS Native.exe** and read the notice.
+2. Start **PushFPS Native.exe** and read the notice. Choose **Install** to put it on this PC (a Start menu
+   entry, removal in Windows' settings, and one-click updates), or keep using it from the folder.
 3. **Add a game** and choose the program that starts it (its `.exe`), then **Install**. The app puts one
    file beside the game's program, named after the graphics library the game uses: `dxgi.dll`,
    `d3d9.dll`, `d3d8.dll`, `opengl32.dll` or `vulkan-1.dll`. For a game that loads its library itself
@@ -149,11 +150,31 @@ example), you can keep it: PushFPS Native then loads it after itself.
 | Frame generation | Off, 2X, 3X, 4X or adaptive (and its target); the game's depth; motion too fast to follow; Lower delay; pacing (V-Sync or VRR); keeping still pixels real; the game's frame rate limit |
 | HDR | Native HDR on or off; peak brightness; paper white; highlights; colour; the game's gamma |
 | Picture | Sharpening; brightness; contrast; saturation |
+| Recording | Start and stop, markers, the instant replay and its length, comparison clips (layout, length, size, quality); size, 9:16, quality, frame rate, HEVC, the game's sound, the microphone |
 | Overlay | The frame rate readout and its corner; the menu's key and size; the start-up notice |
 | About | Version, what the game uses, the safety notice, turning PushFPS Native off for this game |
 
 Esc closes the menu. While it is open, the game gets no mouse or keyboard input. Settings are stored per
 game in `%LOCALAPPDATA%\PushFPS Native\games\` and can also be changed in the app.
+
+## Recording
+
+The menu's modifiers with **R** record (Ctrl+Shift+R unless you changed the menu key), **S** saves the
+instant replay, **C** makes a comparison clip and **M** sets a marker; the Recording tab has buttons for
+each. Videos go to Videos\PushFPS Native (the app can choose another folder) as MP4 (H.264, or HEVC where
+the graphics card encodes it), with the game's own sound (only what the game plays, never other programs;
+Windows 10 version 2004 or newer) and, if you want, the microphone as a second track. They show the game
+as you see it, made frames, sharpening and colour included, never the menu.
+
+- **Comparison clips** put the game's own frames, at the game's own frame rate, beside PushFPS Native's,
+  labelled with both frame rates: split down the middle, side by side, two halves of a 9:16 video for
+  TikTok, Shorts and Reels, or a line that sweeps across and back.
+- **Instant replay** records all the time into short pieces on your drive (in PushFPS Native's own
+  folder) and joins the newest into one video when you save. Turning it off deletes the pieces.
+- A recording is written so that it stays playable even if the game crashes, and is made a standard MP4
+  when it stops.
+- Encoding uses Windows' Media Foundation: your graphics card's encoder where Windows offers one, else
+  Windows' own. Windows "N" editions need the Media Feature Pack for it.
 
 ## How the frame generation works
 
@@ -203,16 +224,21 @@ feature in purpose, and it works on every graphics card.
 
 ## Safety and privacy
 
-- One file beside one game. Nothing is installed system-wide: no service, no driver, no start-up entry.
-- PushFPS Native and its app never connect to the internet, need no account and collect nothing.
-- It writes only to `%LOCALAPPDATA%\PushFPS Native` (each game's settings and a log).
+- One file beside one game. Nothing is installed system-wide: no service, no driver, no start-up entry,
+  no administrator rights.
+- The DLL in your games never connects to the internet. The app's only connection is its own update
+  check (once a day, which you can turn off): it downloads only PushFPS Native's own releases from this
+  repository, and installs one only when its signature matches the key built into the app and every file
+  matches the signed checksums. It never downloads anything made by anyone else. No account, no analytics.
+- It writes to `%LOCALAPPDATA%\PushFPS Native` (each game's settings, a log, the replay's pieces), to
+  `%LOCALAPPDATA%\Programs\PushFPS Native` when you install the app, and to your recordings folder.
 - It stays out of games with anti-cheat, and anything it cannot handle (an unusual swapchain, a missing
   Windows feature) is left to Windows untouched, so the game still runs.
 - Turn it off for a game in its menu or in the app, put an empty file called `pushfps-native.off` beside
   the game, or set the environment variable `PUSHFPS_NATIVE_DISABLE=1`.
 - **Remove** in the app (or deleting the one file it put there) leaves the game exactly as it was.
 
-More in [SECURITY.md](SECURITY.md).
+More in [SECURITY.md](SECURITY.md), including how to check a download's signature yourself.
 
 ## Good to know
 

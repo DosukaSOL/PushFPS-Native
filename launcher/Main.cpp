@@ -141,10 +141,12 @@ int commandLine(int argc, wchar_t** argv) {
         return ok ? 0 : 1;
     }
     if (cmd == L"--uninstall-app") {
-        if (!quiet && MessageBoxW(nullptr, L"Remove PushFPS Native from this PC, and from every game it is in?\n\nYour settings and logs in "
-                                           L"%LOCALAPPDATA%\\PushFPS Native are kept.",
-                                  L"PushFPS Native", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
-            return 1;
+        const wchar_t* ask = pushFpsKeepsNative()
+                                 ? L"Remove PushFPS Native from this PC?\n\nPushFPS's Native mode still uses it, so your games keep it; remove it from a game there. "
+                                   L"Your settings and logs in %LOCALAPPDATA%\\PushFPS Native are kept."
+                                 : L"Remove PushFPS Native from this PC, and from every game it is in?\n\nYour settings and logs in "
+                                   L"%LOCALAPPDATA%\\PushFPS Native are kept.";
+        if (!quiet && MessageBoxW(nullptr, ask, L"PushFPS Native", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return 1;
         std::wstring why;
         uninstallApp(loadGames(), why);
         out(why.empty() ? L"removed" : why);
