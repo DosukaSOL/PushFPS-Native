@@ -7,6 +7,7 @@
 #pragma once
 #include <d3d12.h>
 #include <windows.h>
+#include <wrl/client.h>
 
 #include <string>
 
@@ -50,6 +51,10 @@ bool elevated();
 class NgxRuntime {
 public:
     ~NgxRuntime() { stop(); }
+    // The Direct3D 12 device the driver's core is started for in this program, when it is on the card `luid`
+    // and still works; else null. The model runs on that one device for as long as the game runs: the core
+    // is started for a device once, and in a real game PushFPS Native never stops it (see stop()).
+    static Microsoft::WRL::ComPtr<ID3D12Device> keptDevice(const LUID& luid);
     // Loads both files, starts the core and the model for `device`, and gets the parameter block.
     bool start(ID3D12Device* device, RuntimeFiles& files, std::string& why);
     // Makes the feature for pictures of w x h. `list` is an open command list of `device`; the caller
@@ -58,8 +63,8 @@ public:
     struct Frame {
         ID3D12Resource* color = nullptr;    // the encoded picture, in the non-pixel-shader-resource state
         ID3D12Resource* output = nullptr;   // the model's answer, in the unordered-access state
-        ID3D12Resource* motion = nullptr;   // zero motion and zero depth: a finished frame has neither
-        ID3D12Resource* depth = nullptr;
+        ID3D12Resource* motion = nullptr;   // where each pixel was in the picture before, in the model's pixels (zero: unknown)
+        ID3D12Resource* depth = nullptr;    // zero: a finished frame has no depth
         unsigned w = 0, h = 0;
         bool reset = false;                 // the picture has nothing to do with the one before
         float tone = 1, structure = 1;      // the model's own strengths, 0..1
@@ -87,6 +92,7 @@ private:
     ngx::Parameter* params_ = nullptr;
     ngx::Handle* feature_ = nullptr;
     bool coreStarted_ = false, modelStarted_ = false;
+    bool test_ = false;                 // the build's stand-ins: stopped in full, so each test starts from nothing
     void** nameSlot_ = nullptr;         // the model file's import of GetModuleFileNameW
     void* nameOriginal_ = nullptr;
 };

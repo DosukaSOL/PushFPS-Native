@@ -88,17 +88,45 @@ the same in games; written here as PushFPS Native's own code.
   `AllocateParameters`); a block made by anyone else is refused. The core is started for PushFPS Native's own
   Direct3D 12 device, under an identifier of its own.
 - When the feature is made: the sizes, the model inside the file (`renderPreset`), and a callback the model
-  asks for the size ratio (answer: 1). Every frame: the encoded picture, a texture for the answer, zero motion
-  and zero depth (a finished frame has neither), the model's own tone and structure strengths, and whether
+  asks for the size ratio (answer: 1). Every frame: the encoded picture, a texture for the answer, the motion
+  (below), zero depth (a finished frame has none), the model's own tone and structure strengths, and whether
   the picture has anything to do with the one before.
+- **The core is never stopped by PushFPS Native in a real game.** It is the graphics driver's own part, and a
+  game with DLSS of its own uses the very same one in the same program. What is PushFPS Native's own is given
+  back in order (the feature, the model, the parameter block); the core stays started for PushFPS Native's
+  Direct3D 12 device, and that device is kept for as long as the game runs and used again when the picture
+  is set up anew (`NgxRuntime::keptDevice`, `stop`). Why: the one run on a real card (below) ended with a
+  fault inside NVIDIA's file when the core was stopped as the game closed. The build's stand-ins are still
+  stopped in full, so each test starts from nothing.
+
+## The motion the model is given
+
+The model keeps a history of the pictures before, and has to be told where each place of the picture was a
+frame ago. PushFPS gives it the motion between frames (optical flow); so does PushFPS Native. The first
+test build (1.1.90) gave none, with the history on: the model then laid earlier pictures over the new one
+where they no longer belonged, which fits the unsteady picture the first run on a real card showed.
+
+- The motion is the frame generation's own: `FgPipeline::analyze` on **the game's own two frames** (not on
+  enhanced pictures: the model needs the motion before it has made the newer picture). Its backward field
+  (from the newer frame to the older, one vector a block of 16 pixels) is read at each of the model's pixels
+  and brought to the model's own pixels: `enhance::motionFor` in `EnhanceRules.h`, the same statements in
+  `enh_motion.hlsl`. The model's motion scale is 1.
+- With frame generation off only that backward field is worked out in full (`backwardOnly`).
+- No frame before (the first frame, after a pause or a resize), or a pair that is a new scene: no motion, and
+  the model starts its history anew. That a pair was a new scene is read from the graphics card without
+  waiting for it, so the fresh start comes one frame late (`FgPipeline::cutBefore`).
+- Frames made between two enhanced pictures use the motion of the game's own two frames and take their
+  colours from the enhanced pictures.
 
 ## The frame's path
 
 ```
 game's frame (texture `slot`)
+  └ (the motion between this frame and the one before: the frame generation's analysis, above)
   └ enh_encode   Direct3D 11: the frame at the model's size, linear (Low) and encoded for the model (Proxy)
-  └ copy into a texture shared with Direct3D 12, signal "given"
-        worker:  copy into the model's own texture → the model → copy its answer back, signal "answered"
+  └ enh_motion   the motion at the model's size
+  └ copy both into textures shared with Direct3D 12, signal "given"
+        worker:  copy into the model's own textures → the model → copy its answer back, signal "answered"
   └ wait for "answered" with a deadline (4 s for the first three frames, then 1 s)
   └ enh_decode   what the model changed, at its size (its answer minus its input, back in the picture's light)
   └ enh_compose  that change brought to the frame's size along the frame's own edges, shaped by the
@@ -112,6 +140,23 @@ picture and one that is not (the moment the feature starts or stops).
 The model works at up to 1080 lines by default (1440, or the game's own size, by choice): its cost grows with
 the picture, and its change is brought back to the full-size frame along the frame's own edges, so the game's
 own sharpness stays.
+
+## What it costs, and what is done about it
+
+Every frame waits for three short pieces of work on two devices: Direct3D 11 (encode), Direct3D 12 (the
+model), Direct3D 11 again (decode, compose). Each takes its turn on the graphics card, and a game that keeps
+the card busy has work queued ahead of every one of them.
+
+- While the model runs, the engine's Direct3D 11 device is given the highest place among this program's own
+  contexts (`IDXGIDevice::SetGPUThreadPriority`), and the model's Direct3D 12 queue is made with high
+  priority. Both are priorities inside the game's own program, not over other programs. With the model off
+  the engine is scheduled as it always was.
+- The log says where the time goes, a second after the model starts and every half minute: the whole time
+  on the presenter's thread, how much of it was waiting for the model's answer, and the model's own time on
+  the graphics card as the card's clock measured it. The menu shows the same, and says how many times the
+  work of "Up to 1080p" a larger size is.
+
+Whether the priorities shorten the wait is **not measured**: no build here has a graphics card.
 
 ## How it fails
 
@@ -152,23 +197,38 @@ control in use, with the split view, in a Direct3D 11 and a Direct3D 12 game. An
 that cannot be made, a frame that fails, a fault inside the file, a frame that takes two seconds, a call that
 never comes back, the files missing, a 32-bit game, sizes changing every third frame.
 
-**What that cannot say:** anything about NVIDIA's real model on a real card. Not checked by any build:
+The motion: `CheckEnhance --motion` compares the motion given to the model with the reference's
+(`motionFor` over `fg::analyze` of the frame and the one before) for the second to fourth frame, and the
+stand-in reads back the motion it was handed on its own device, which must be the same values bit for bit.
+
+**On a real card, once** (6 December 2026: an RTX 50 card, a Direct3D 12 game with DLSS of its own,
+3840x2160 10-bit, private test build 1.1.90, NVIDIA's original file from an installed PushFPS):
+the files were found and accepted, the core started for PushFPS Native's device beside the game's own DLSS
+(which went on working, the tester says), the feature was made at 3840x2160, 2560x1440 and 3840x2160 again,
+and pictures came out. What was seen: the picture looked unsteady, and the frame rate went from about 200
+to about 70. The log shows the model worked at the game's own size, 4K, for the whole session (four
+times the work of the default), and that build gave the model no motion. As the game closed, stopping the
+core ended in a fault inside NVIDIA's file, which the guard caught. Nothing of what was changed since (the
+motion, the priorities, the core left started) has been run on a real card.
+
+**What the build cannot say:** anything about NVIDIA's real model on a real card. Not checked by any build:
 
 - that NVIDIA's file accepts this caller, these parameters and these textures (taken from PushFPS's engine,
   which runs on the owner's card, but this is other code);
 - the order of the parameter block's functions (`NgxAbi.h` says how it is kept; a stand-in built by the same
   compiler cannot tell);
-- that the driver's core starts for a second device in a game that uses NGX itself (a game with its own DLSS);
-- what the model costs in a game, on any card;
+- what starting the core for a second device does to a game's own DLSS beyond that one run (the search
+  paths and the application number are given to the same core);
+- what the model costs in a game at each size, and whether the motion makes the picture steady;
 - the signature check against NVIDIA's real files, and the rule for games with administrator rights.
 
-Until someone has run it on an RTX card it is **unverified on real hardware**, and nothing a user reads says
-otherwise.
+One run is not verification: it stays **unverified on real hardware** until the changed build has been seen
+on a card, and nothing a user reads says otherwise.
 
 ## Not done
 
 - The game's own HDR pictures.
-- A game's own depth and motion for the model (it gets none, as in PushFPS).
+- A game's own depth and motion vectors for the model (the motion it gets is worked out from the frames).
 - The model's region and style options some tools offer.
 - Pinning the cross-generation copy by its SHA-256 (the log prints it; with the hash of the copy PushFPS
   ships recorded here, a changed file could be refused).

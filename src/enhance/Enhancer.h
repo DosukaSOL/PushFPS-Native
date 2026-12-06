@@ -29,9 +29,22 @@ namespace pfn::enhance {
 
 struct Status {
     Why why = Why::Off;
-    float ms = 0;                   // from handing a frame to the model to having its answer, smoothed
+    float ms = 0;                   // a frame's whole way through the enhancement on the presenter's thread, smoothed
+    float waitMs = 0;               // of that: waiting for the model's answer (its work, and its turn on the graphics card)
+    float modelMs = 0;              // the model's own work on the graphics card, as the card's clock measured it (0: not known)
+    bool motion = false;            // the model was given the motion between this frame and the one before
     unsigned modelW = 0, modelH = 0;
     Runtime runtime = Runtime::None;
+};
+
+// The motion between a frame and the one before, from the frame generation's analysis of the game's own
+// frames (FgPipeline): the backward field and the pair's statistics. No field: there is no frame before
+// (the first frame, after a pause), and the model starts its history anew.
+struct Motion {
+    ID3D11ShaderResourceView* field = nullptr;
+    ID3D11ShaderResourceView* stats = nullptr;
+    unsigned fieldW = 0, fieldH = 0;
+    bool cutBefore = false;         // the pair before this one was a new scene (known a frame late): the history starts anew
 };
 
 struct Worker;
@@ -46,7 +59,10 @@ public:
     // The presenter, once for every frame of the game's, before anything else reads it. `source`: the frame
     // (texture `slot` of the engine's). Returns the enhanced picture, or null when the frame is to be shown
     // as it came (off, starting, not possible, stopped). `encoding`: the engine's (0 SDR).
-    ID3D11ShaderResourceView* frame(int slot, ID3D11ShaderResourceView* source, unsigned width, unsigned height, unsigned encoding, const Settings& s);
+    ID3D11ShaderResourceView* frame(int slot, ID3D11ShaderResourceView* source, unsigned width, unsigned height, unsigned encoding, const Settings& s,
+                                    const Motion& motion);
+    // Whether the model is to run on a frame like this one: the engine then works out the motion first.
+    bool wants(const Settings& s, unsigned width, unsigned height, unsigned encoding) const;
     // The enhanced picture made for the frame now in texture `slot`, or null.
     ID3D11ShaderResourceView* picture(int slot) const { return valid_[slot] ? enhanced_[slot].srv.Get() : nullptr; }
     ID3D11Texture2D* texture(int slot) const { return valid_[slot] ? enhanced_[slot].tex.Get() : nullptr; }
@@ -69,6 +85,7 @@ private:
     bool configure(unsigned width, unsigned height, Size model, int modelChoice);
     void release();                 // the textures and the model's feature go; the next frame that wants them makes them again
     void fail(Why why);
+    void priority(bool raised);
     void constants(const void* data, unsigned bytes);
     void run(ID3D11ComputeShader* cs, ID3D11ShaderResourceView* const* srvs, unsigned srvCount, ID3D11UnorderedAccessView* const* uavs, unsigned uavCount,
              unsigned w, unsigned h);
@@ -78,13 +95,14 @@ private:
     Com<ID3D11DeviceContext4> ctx_;
     LUID luid_{};
     std::wstring testFolder_;
-    Com<ID3D11ComputeShader> encode_, decode_, compose_;
+    Com<ID3D11ComputeShader> encode_, decode_, compose_, motionCs_;
     Com<ID3D11Buffer> cb_;
     Com<ID3D11Fence> given_, answered_;         // signalled by Direct3D 11 after its copy; by the model's queue after its answer
     HANDLE givenShared_ = nullptr, answeredShared_ = nullptr;
     HANDLE wake_ = nullptr;                     // the answer has come, or the worker has failed
     Tex proxy_, low_, change_;                  // the model's size
-    Tex proxyShared_, neuralShared_;            // shared with the model's device
+    Tex motion_;                                // the motion the model is given (the model's size, in its pixels)
+    Tex proxyShared_, neuralShared_, motionShared_;   // shared with the model's device
     Tex enhanced_[kSlots];                      // the frames' size
     bool valid_[kSlots] = {};
     unsigned width_ = 0, height_ = 0;
@@ -95,6 +113,8 @@ private:
     int framesSinceConfigure_ = 0;
     int framesOff_ = 0;
     double lastFrameAt_ = 0;
+    double loggedAt_ = 0;                       // when the timings were last written to the log
+    bool raised_ = false;                       // the engine's work is ahead of the game's on the graphics card
     bool stopped_ = false;
     int dumped_ = 0;
     Status status_;

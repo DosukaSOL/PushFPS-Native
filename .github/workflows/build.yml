@@ -339,7 +339,7 @@ jobs:
               Write-Host "::error::$name`: AI picture enhancement failed where nothing was made to fail"; $failed++
             }
             if ($r.pictures -gt 0) {
-              & "$env:TESTS\CheckEnhance.exe" $dir --expect-change --least $r.pictures
+              & "$env:TESTS\CheckEnhance.exe" $dir --expect-change --motion --least $r.pictures
               if ($LASTEXITCODE -ne 0) { Write-Host "::error::$name`: the enhanced pictures are not the reference's"; $failed++ }
             } elseif ($r.pictures -eq 0 -and $made) {
               & "$env:TESTS\CheckEnhance.exe" $dir --expect-change

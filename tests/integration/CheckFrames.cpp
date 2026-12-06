@@ -184,8 +184,35 @@ int main(int argc, char** argv) {
         lastEnhanced = enhancedPair;
         lastImage = B2;
         haveLast = true;
-        pfn::fg::updateStill(still, pfn::fg::fullLuma(A2, 0), pfn::fg::fullLuma(B2, 0));
-        const auto an = pfn::fg::analyze(A2, B2, 0);
+        // Between enhanced pictures the motion and the history of still pixels come from the game's own two
+        // frames (written beside the pictures): the model needs the motion before it has made the newer
+        // picture, and the frames are then made from the pictures along that motion.
+        Image GA = A2, GB = B2;
+        if (enhancedPair) {
+            std::string gameA, gameB;
+            char prefixA[32], prefixB[32];
+            std::snprintf(prefixA, sizeof prefixA, "gameA_%04d_", p);
+            std::snprintf(prefixB, sizeof prefixB, "gameB_%04d_", p);
+            for (const auto& e : fs::directory_iterator(dir)) {
+                const std::string n = e.path().filename().string();
+                if (n.rfind(prefixA, 0) == 0) gameA = n;
+                if (n.rfind(prefixB, 0) == 0) gameB = n;
+            }
+            std::vector<unsigned char> ga, gb;
+            if (gameA.empty() || gameB.empty() || !readAll(dir / gameA, ga) || !readAll(dir / gameB, gb) || ga.size() != size_t(w) * h * 4 || gb.size() != ga.size()) {
+                check(false, "pair " + std::to_string(p) + ": the game's own two frames are there beside its enhanced pictures");
+                continue;
+            }
+            GA = from8(ga, w, h, gameA.find("fmt87") != std::string::npos);
+            GB = from8(gb, w, h, gameB.find("fmt87") != std::string::npos);
+            const int ga_k = whichFrame(GA), gb_k = whichFrame(GB);
+            if (gb_k < 1 || ga_k != gb_k - 1) {
+                check(false, "pair " + std::to_string(p) + ": behind its enhanced pictures are the game's frames " + std::to_string(ga_k) + " and " + std::to_string(gb_k));
+                continue;
+            }
+        }
+        pfn::fg::updateStill(still, pfn::fg::fullLuma(GA, 0), pfn::fg::fullLuma(GB, 0));
+        const auto an = pfn::fg::analyze(GA, GB, 0);
         // The game's depth, when PushFPS Native used it for this pair: the reference uses it too (as
         // nearness, larger is nearer), and it must be the test game's depth of the two frames.
         pfn::fg::Plane depthA, depthB;

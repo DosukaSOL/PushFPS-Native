@@ -170,7 +170,7 @@ int main() {
         check(modelSize(3440, 1440, 0) == Size{2580, 1080} && modelSize(1367, 769, 2) == Size{1366, 768}, "wide pictures keep their shape; sizes are even");
         check(modelSize(100, 30, 2).w >= 64 && modelSize(100, 30, 2).h >= 64, "never under 64");
         check(sizeSuits(1280, 720) && !sizeSuits(200, 100) && !sizeSuits(40000, 2000), "what is too small or absurd is left alone");
-        check(rtxGeneration(0x10DE, L"NVIDIA GeForce RTX 5090") == 50 && rtxGeneration(0x10DE, L"NVIDIA GeForce RTX 3060 Ti") == 30 &&
+        check(rtxGeneration(0x10DE, L"NVIDIA GeForce RTX 5070") == 50 && rtxGeneration(0x10DE, L"NVIDIA GeForce RTX 3060 Ti") == 30 &&
                   rtxGeneration(0x10DE, L"NVIDIA GeForce RTX 2080 SUPER") == 20 && rtxGeneration(0x10DE, L"NVIDIA GeForce RTX 4070 Laptop GPU") == 40,
               "the card's generation from its name");
         check(rtxGeneration(0x10DE, L"NVIDIA GeForce GTX 1080") == 0 && rtxGeneration(0x1002, L"AMD Radeon RX 9070 XT") == 0 && rtxGeneration(0x10DE, L"NVIDIA RTX A4000") == 0 &&
@@ -218,6 +218,46 @@ int main() {
         const Rgb white{1, 1, 1}, black{0, 0, 0};
         check(guideWeight(0.5f, white, white, false) == 0.5f && guideWeight(0.5f, white, black, false) < 0.05f && guideWeight(0.5f, white, black, true) == 0.5f,
               "a model pixel across an edge counts for little; at one size there is nothing to weigh");
+    }
+
+    // ---- The motion the model is given ----
+    {
+        namespace fg = pfn::fg;
+        // A field of 20 x 12 blocks is a picture of 320 x 192 (a block is 16 of the game's pixels); its
+        // vectors are in half-size pixels, so (3, -1.5) is (6, -3) of the game's.
+        fg::Field even;
+        even.bw = 20;
+        even.bh = 12;
+        even.v.assign(size_t(even.bw) * even.bh, fg::Vec2{3.0f, -1.5f});
+        const Size full{320, 192}, half{160, 96};
+        const fg::Vec2 same = motionFor(even, false, 100, 50, full, full), smaller = motionFor(even, false, 50, 25, half, full);
+        check(std::abs(same.x - 6.0f) < 1e-5f && std::abs(same.y + 3.0f) < 1e-5f, "at the picture's own size the motion is the field's, in the picture's pixels");
+        check(std::abs(smaller.x - 3.0f) < 1e-5f && std::abs(smaller.y + 1.5f) < 1e-5f, "at half the size it is half as long: the model's own pixels");
+        const fg::Vec2 cut = motionFor(even, true, 100, 50, full, full), none = motionFor(fg::Field{}, false, 100, 50, full, full);
+        check(cut.x == 0 && cut.y == 0 && none.x == 0 && none.y == 0, "a new scene, or no frame before: no motion");
+        // A field whose left half moves and right half stands: a model pixel takes the motion of its own
+        // place in the picture, at any size of the model.
+        fg::Field split = even;
+        for (int j = 0; j < split.bh; ++j)
+            for (int i = 0; i < split.bw; ++i) split.v[size_t(j) * split.bw + i] = i < 10 ? fg::Vec2{4.0f, 0.0f} : fg::Vec2{0.0f, 0.0f};
+        bool placed = true;
+        for (Size model : {full, half, Size{106, 64}}) {
+            const fg::Vec2 left = motionFor(split, false, model.w / 4, model.h / 2, model, full), right = motionFor(split, false, model.w * 3 / 4, model.h / 2, model, full);
+            const float scale = float(model.w) / float(full.w);
+            placed = placed && std::abs(left.x - 8.0f * scale) < 1e-4f && left.y == 0 && right.x == 0 && right.y == 0;
+        }
+        check(placed, "each of the model's pixels gets the motion of its own place in the picture");
+        // It is the frame generation's own reading of the field (fg::fieldAt) at the pixel's centre.
+        fg::Field ramp = even;
+        for (int j = 0; j < ramp.bh; ++j)
+            for (int i = 0; i < ramp.bw; ++i) ramp.v[size_t(j) * ramp.bw + i] = fg::Vec2{float(i) * 0.25f, float(j) * -0.5f};
+        bool read = true;
+        for (unsigned y = 0; y < half.h; y += 7)
+            for (unsigned x = 0; x < half.w; x += 5) {
+                const fg::Vec2 got = motionFor(ramp, false, x, y, half, full), at = fg::fieldAt(ramp, (float(x) + 0.5f) * 2.0f, (float(y) + 0.5f) * 2.0f);
+                read = read && std::abs(got.x - at.x * 0.5f) < 1e-5f && std::abs(got.y - at.y * 0.5f) < 1e-5f;
+            }
+        check(read, "between blocks the motion is read as the frame generation reads it");
     }
 
     if (failures) std::printf("%d FAILED of %d checks\n", failures, checks);

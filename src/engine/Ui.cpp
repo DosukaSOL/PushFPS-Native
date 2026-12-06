@@ -175,8 +175,17 @@ void tabEnhance(const OverlayInfo& info, Settings& s, bool& changed) {
     if (never) {
         wrapColored(kWarn, "%s", enhance::text(e.why));
     } else if (s.enhance && e.why == Why::Ok) {
-        wrapColored(kGreen, "Running: the model works at %ux%u, %.1f ms a frame (%s).", e.modelW, e.modelH, e.ms,
+        wrapColored(kGreen, "Running: the model works at %ux%u (%s).", e.modelW, e.modelH,
                     e.runtime == enhance::Runtime::Original ? "NVIDIA's own file" : "the copy for RTX 20, 30 and 40");
+        // What it costs, and where the time goes: the wait for the model's answer holds the model's own work
+        // on the graphics card and its turn there behind the game's.
+        if (e.modelMs > 0)
+            wrapColored(e.ms > 4.0f ? kWarn : kMuted, "It adds %.1f ms to every frame: %.1f ms of that waiting for the model, whose own work takes %.1f ms.", e.ms, e.waitMs,
+                        e.modelMs);
+        else
+            wrapColored(e.ms > 4.0f ? kWarn : kMuted, "It adds %.1f ms to every frame, %.1f ms of that waiting for the model.", e.ms, e.waitMs);
+        if (e.modelH > 1080 && info.height > 1080)
+            wrapColored(kWarn, "At this size the model does %.1f times the work of \"Up to 1080p\".", double(e.modelW) * double(e.modelH) / (1080.0 * 1080.0 * double(info.width) / double(info.height)));
     } else if (s.enhance && e.why == Why::Starting) {
         wrapColored(kMuted, "%s", enhance::text(e.why));
     } else if (s.enhance && e.why != Why::Off) {

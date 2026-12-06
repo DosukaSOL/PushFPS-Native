@@ -138,6 +138,9 @@ using NameFn = DWORD(WINAPI*)(HMODULE, LPWSTR, DWORD);
 NameFn g_realName = nullptr;
 HMODULE g_self = nullptr;
 LONG g_inUse = 0;      // one user of the model at a time in a program
+// The device the driver's core is started for (held for good in a real game: see NgxRuntime::stop).
+SRWLOCK g_keptLock = SRWLOCK_INIT;
+ID3D12Device* g_keptDevice = nullptr;
 
 constexpr wchar_t kCoreName[] = L"nvngx.dll";
 constexpr DWORD kCoreNameLength = 9;
@@ -421,6 +424,17 @@ Why findFiles(unsigned vendorId, const wchar_t* adapterDescription, RuntimeFiles
     return Why::Ok;
 }
 
+Microsoft::WRL::ComPtr<ID3D12Device> NgxRuntime::keptDevice(const LUID& luid) {
+    Microsoft::WRL::ComPtr<ID3D12Device> device;
+    AcquireSRWLockExclusive(&g_keptLock);
+    if (g_keptDevice) {
+        const LUID on = g_keptDevice->GetAdapterLuid();
+        if (on.LowPart == luid.LowPart && on.HighPart == luid.HighPart && SUCCEEDED(g_keptDevice->GetDeviceRemovedReason())) device = g_keptDevice;
+    }
+    ReleaseSRWLockExclusive(&g_keptLock);
+    return device;
+}
+
 bool NgxRuntime::shim(std::string& why) {
     if (nameSlot_) return true;
     if (!g_self) GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&nameOfModule), &g_self);
@@ -509,11 +523,26 @@ bool NgxRuntime::start(ID3D12Device* device, RuntimeFiles& files, std::string& w
     ngx::FeatureCommonInfo info{};
     info.paths.path = searched;
     info.paths.length = 1;
-    ngx::Result r = callCoreInit(coreInit_, data.c_str(), device, &info, PFN_VERSION_STRING, fault);
-    PFN_LOG("enhance: %s", code("the driver's core started", r, fault).c_str());
-    if (!ngx::ok(r)) {
-        why = code("starting the driver's NGX core", r, fault);
-        return false;
+    test_ = files.test;
+    AcquireSRWLockExclusive(&g_keptLock);
+    const bool startedBefore = g_keptDevice == device;
+    ReleaseSRWLockExclusive(&g_keptLock);
+    ngx::Result r = ngx::kSuccess;
+    if (startedBefore) {
+        PFN_LOG("enhance: the driver's core is already started for this game");
+    } else {
+        r = callCoreInit(coreInit_, data.c_str(), device, &info, PFN_VERSION_STRING, fault);
+        PFN_LOG("enhance: %s", code("the driver's core started", r, fault).c_str());
+        if (!ngx::ok(r)) {
+            why = code("starting the driver's NGX core", r, fault);
+            return false;
+        }
+        // Started for this device: the device is kept (a device that was kept before and is not this one has
+        // stopped working; it is left as it is).
+        device->AddRef();
+        AcquireSRWLockExclusive(&g_keptLock);
+        g_keptDevice = device;
+        ReleaseSRWLockExclusive(&g_keptLock);
     }
     coreStarted_ = true;
     r = callModelInit(modelInit_, files.modelDir.c_str(), device, fault);
@@ -596,8 +625,24 @@ void NgxRuntime::stop() {
         params_ = nullptr;
     }
     if (coreStarted_) {
-        const ngx::Result r = callCoreShutdown(coreShutdown_, device_, fault);
-        if (!ngx::ok(r)) PFN_LOG("enhance: %s", code("stopping the driver's core", r, fault).c_str());
+        if (test_) {
+            const ngx::Result r = callCoreShutdown(coreShutdown_, device_, fault);
+            if (!ngx::ok(r)) PFN_LOG("enhance: %s", code("stopping the driver's core", r, fault).c_str());
+            AcquireSRWLockExclusive(&g_keptLock);
+            if (g_keptDevice == device_) {
+                g_keptDevice->Release();
+                g_keptDevice = nullptr;
+            }
+            ReleaseSRWLockExclusive(&g_keptLock);
+        } else {
+            // In a real game the driver's core is never stopped by PushFPS Native. It is the graphics
+            // driver's own part, and a game with DLSS of its own uses the very same one in this program:
+            // the one time this was run on a real card (a game with DLSS of its own, 6 December 2026), stopping it
+            // ended in a fault inside NVIDIA's file as the game closed. What is PushFPS Native's own has
+            // been given back above (the feature, the model, the parameter block); the core stays started
+            // for the device, which is kept and used again if the picture is set up anew.
+            PFN_LOG("enhance: the model stopped; the driver's core is left as it is (the game may use it too)");
+        }
         coreStarted_ = false;
     }
     device_ = nullptr;

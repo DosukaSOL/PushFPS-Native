@@ -16,7 +16,8 @@
 // Faults for the tests, from PUSHFPS_NATIVE_TEST_ENHANCE_FAULT: "create" (making the feature fails),
 // "evaluate@N" (the Nth frame fails), "crash@N" (the Nth frame faults inside this file), "hang@N" (the Nth
 // frame never comes back), "slow@N" (the Nth frame takes two seconds). What it was asked goes to
-// fake-ngx.log in PUSHFPS_NATIVE_TEST_DIR.
+// fake-ngx.log in PUSHFPS_NATIVE_TEST_DIR, and the motion it was handed with each of its first four frames
+// to enh_modelmotion_NNNN there (read back from the graphics card, for tests/integration/CheckEnhance.cpp).
 #include <windows.h>
 
 #include <d3d12.h>
@@ -25,11 +26,14 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
+#include <utility>
 #include <cwchar>
 #include <cwctype>
 #include <initializer_list>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "../../src/enhance/NgxAbi.h"
 #include "fake_model_cs.h"
@@ -43,6 +47,11 @@ struct Handle {
     unsigned w = 0, h = 0;
     int preset = 0;
     ComPtr<ID3D12DescriptorHeap> heap;
+    // The motion handed over with a frame, copied to where the processor can read it; written to a file
+    // once that frame's work is done (at the next frame, or when the feature is given back).
+    ComPtr<ID3D12Resource> motionRead;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT motionAt{};
+    int motionOf = 0;           // the frame whose motion waits in the buffer (0: none)
 };
 }  // namespace pfn::ngx
 
@@ -182,6 +191,32 @@ __declspec(dllexport) __declspec(noinline) Result NVSDK_NGX_D3D12_Init_Ext(unsig
     return kSuccess;
 }
 
+// The motion read back for frame `motionOf`, as a file.
+static void writeMotion(Handle* h) {
+    if (!h || !h->motionOf || !h->motionRead) return;
+    const int frame = h->motionOf;
+    h->motionOf = 0;
+    wchar_t dir[MAX_PATH];
+    const DWORD n = GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_DIR", dir, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    const SIZE_T bytes = SIZE_T(h->motionAt.Footprint.RowPitch) * h->h;
+    const D3D12_RANGE whole{0, bytes}, none{0, 0};
+    void* at = nullptr;
+    if (FAILED(h->motionRead->Map(0, &whole, &at)) || !at) return;
+    std::vector<unsigned char> px(size_t(h->w) * h->h * 4);
+    for (unsigned y = 0; y < h->h; ++y) memcpy(px.data() + size_t(y) * h->w * 4, static_cast<unsigned char*>(at) + size_t(y) * h->motionAt.Footprint.RowPitch, size_t(h->w) * 4);
+    h->motionRead->Unmap(0, &none);
+    wchar_t name[96];
+    swprintf(name, 96, L"\\enh_modelmotion_%04d_%ux%u_fmt34.raw", frame, h->w, h->h);
+    const std::wstring path = std::wstring(dir, n) + name, part = path + L".part";
+    HANDLE f = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    const bool good = WriteFile(f, px.data(), DWORD(px.size()), &written, nullptr) && written == px.size();
+    CloseHandle(f);
+    if (!good || !MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileW(part.c_str());
+}
+
 __declspec(dllexport) __declspec(noinline) Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsCommandList* list, int feature, Parameter* p, Handle** out) {
     if (!callerIsCore(_ReturnAddress(), "CreateFeature")) return kFailPlatform;
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -225,6 +260,29 @@ __declspec(dllexport) __declspec(noinline) Result NVSDK_NGX_D3D12_CreateFeature(
     if (FAILED(g_device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&made->heap)))) {
         delete made;
         return kFailUnableToInitialize;
+    }
+    {
+        // Where the motion of a frame is copied for the processor to read (missing: it is simply not written).
+        D3D12_RESOURCE_DESC md{};
+        md.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        md.Width = w;
+        md.Height = h;
+        md.DepthOrArraySize = 1;
+        md.MipLevels = 1;
+        md.Format = DXGI_FORMAT_R16G16_FLOAT;
+        md.SampleDesc.Count = 1;
+        UINT64 total = 0;
+        g_device->GetCopyableFootprints(&md, 0, 1, 0, &made->motionAt, nullptr, nullptr, &total);
+        D3D12_HEAP_PROPERTIES rh{};
+        rh.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        rd.Width = total;
+        rd.Height = rd.DepthOrArraySize = rd.MipLevels = 1;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (!total || FAILED(g_device->CreateCommittedResource(&rh, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&made->motionRead))))
+            made->motionRead.Reset();
     }
     ++g_features;
     *out = made;
@@ -281,6 +339,28 @@ __declspec(dllexport) __declspec(noinline) Result NVSDK_NGX_D3D12_EvaluateFeatur
         note("EvaluateFeature 1: the first frame did not ask for a fresh start");
         return kFailInvalidParameter;
     }
+    // The frame before has been worked through (its caller waited for the answer): its motion can be read.
+    Handle* own = const_cast<Handle*>(h);       // the stand-in's own object, handed out by CreateFeature
+    writeMotion(own);
+    if (count <= 4 && h->motionRead) {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = motion;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        list->ResourceBarrier(1, &b);
+        D3D12_TEXTURE_COPY_LOCATION from{}, to{};
+        from.pResource = motion;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        to.pResource = h->motionRead.Get();
+        to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        to.PlacedFootprint = h->motionAt;
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+        std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+        list->ResourceBarrier(1, &b);
+        own->motionOf = count;
+    }
     const UINT step = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     D3D12_CPU_DESCRIPTOR_HANDLE cpu = h->heap->GetCPUDescriptorHandleForHeapStart();
     D3D12_GPU_DESCRIPTOR_HANDLE gpu = h->heap->GetGPUDescriptorHandleForHeapStart();
@@ -311,6 +391,7 @@ __declspec(dllexport) __declspec(noinline) Result NVSDK_NGX_D3D12_ReleaseFeature
     if (!callerIsCore(_ReturnAddress(), "ReleaseFeature")) return kFailPlatform;
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!h) return kFailInvalidParameter;
+    writeMotion(h);
     delete h;
     --g_features;
     note("ReleaseFeature");

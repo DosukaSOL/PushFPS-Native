@@ -29,6 +29,7 @@
 #include "enh_compose_cs.h"
 #include "enh_decode_cs.h"
 #include "enh_encode_cs.h"
+#include "enh_motion_cs.h"
 
 namespace pfn::enhance {
 
@@ -76,6 +77,7 @@ struct Job {
     Kind kind = Kind::Quit;
     unsigned config = 0;
     HANDLE proxyShared = nullptr, neuralShared = nullptr;      // Configure: the two shared pictures (the worker closes the handles)
+    HANDLE motionShared = nullptr;      //            and the shared motion
     unsigned w = 0, h = 0;
     int modelChoice = 0;
     UINT64 value = 0;                   // Frame: the value of the two fences
@@ -108,7 +110,13 @@ struct Worker {
     Com<ID3D12GraphicsCommandList> list[kLists];
     Com<ID3D12Fence> given, answered, idle;
     Com<ID3D12DescriptorHeap> targets;
-    Com<ID3D12Resource> proxyShared12, neuralShared12, proxy12, neural12, motion12, depth12;
+    Com<ID3D12Resource> proxyShared12, neuralShared12, motionShared12, proxy12, neural12, motion12, depth12;
+    // The model's own time on the graphics card: two readings of the card's clock around it, read a frame later.
+    Com<ID3D12QueryHeap> clock;
+    Com<ID3D12Resource> clockRead;
+    UINT64 clockHz = 0;
+    bool clockPending = false;
+    std::atomic<float> modelMs{0};
     HANDLE idleEvent = nullptr;
     UINT64 idleValue = 0;
     unsigned config = 0, w = 0, h = 0;
@@ -124,6 +132,7 @@ struct Worker {
     static void closeHandles(const Job& j) {
         if (j.proxyShared) CloseHandle(j.proxyShared);
         if (j.neuralShared) CloseHandle(j.neuralShared);
+        if (j.motionShared) CloseHandle(j.motionShared);
     }
     void post(const Job& j) {
         {
@@ -205,15 +214,44 @@ bool Worker::start() {
     HMODULE d3d12 = n && n < MAX_PATH ? LoadLibraryExW((std::wstring(system, n) + L"\\d3d12.dll").c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) : nullptr;
     const auto createDevice =
         d3d12 ? reinterpret_cast<HRESULT(WINAPI*)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**)>(GetProcAddress(d3d12, "D3D12CreateDevice")) : nullptr;
-    {
+    // The device the driver's core is already started for in this game, if there is one (the picture was
+    // set up anew); else a new one.
+    device = NgxRuntime::keptDevice(luid);
+    if (!device) {
         hooks::Internal guard;
         if (!createDevice || FAILED(createDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))))
             return fail(Why::StartFailed, "no Direct3D 12 device on the game's graphics card");
     }
+    // Ahead of the game's own queues on the graphics card (a priority among the queues of this process): the
+    // presenter waits for the model's answer, and the game's next frames are already in line when it asks.
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    if (FAILED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)))) return fail(Why::StartFailed, "no Direct3D 12 queue");
+    qd.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
+    if (FAILED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)))) {
+        qd.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
+        if (FAILED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)))) return fail(Why::StartFailed, "no Direct3D 12 queue");
+        PFN_LOG("AI picture enhancement: its queue could not be put ahead of the game's; it waits its turn");
+    }
     queue->SetName(L"PushFPS Native AI picture enhancement");
+    {
+        // The card's clock, for the model's own time (missing: that time is simply not known).
+        D3D12_QUERY_HEAP_DESC ch{};
+        ch.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+        ch.Count = 2;
+        D3D12_HEAP_PROPERTIES rh{};
+        rh.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        rd.Width = 2 * sizeof(UINT64);
+        rd.Height = rd.DepthOrArraySize = rd.MipLevels = 1;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(queue->GetTimestampFrequency(&clockHz)) || clockHz == 0 || FAILED(device->CreateQueryHeap(&ch, IID_PPV_ARGS(&clock))) ||
+            FAILED(device->CreateCommittedResource(&rh, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&clockRead)))) {
+            clock.Reset();
+            clockRead.Reset();
+        }
+    }
     for (int k = 0; k < kLists; ++k) {
         if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator[k]))) ||
             FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator[k].Get(), nullptr, IID_PPV_ARGS(&list[k]))))
@@ -248,16 +286,19 @@ void Worker::configure(const Job& j) {
     ngx.releaseFeature();
     proxyShared12.Reset();
     neuralShared12.Reset();
+    motionShared12.Reset();
     proxy12.Reset();
     neural12.Reset();
     motion12.Reset();
     depth12.Reset();
-    if (FAILED(device->OpenSharedHandle(j.proxyShared, IID_PPV_ARGS(&proxyShared12))) || FAILED(device->OpenSharedHandle(j.neuralShared, IID_PPV_ARGS(&neuralShared12)))) {
+    clockPending = false;
+    if (FAILED(device->OpenSharedHandle(j.proxyShared, IID_PPV_ARGS(&proxyShared12))) || FAILED(device->OpenSharedHandle(j.neuralShared, IID_PPV_ARGS(&neuralShared12))) ||
+        FAILED(device->OpenSharedHandle(j.motionShared, IID_PPV_ARGS(&motionShared12)))) {
         fail(Why::StartFailed, "the pictures shared with Direct3D 11 could not be opened on Direct3D 12");
         return;
     }
-    // The model's own input and output, and the motion and depth it is given: a finished frame has neither,
-    // so both are zero (cleared here once).
+    // The model's own input and output, and the motion and depth it is given. The motion comes with every
+    // frame (zero where there is none); a finished frame has no depth, so that is zero (cleared here once).
     if (!texture(proxy12, j.w, j.h, kPicture, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) ||
         !texture(neural12, j.w, j.h, kPicture, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) ||
         !texture(motion12, j.w, j.h, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET) ||
@@ -336,6 +377,33 @@ void Worker::frame(const Job& j) {
         std::swap(b[0].Transition.StateBefore, b[0].Transition.StateAfter);
         std::swap(b[1].Transition.StateBefore, b[1].Transition.StateAfter);
         list[1]->ResourceBarrier(2, b);
+        // The motion in, the same way.
+        D3D12_RESOURCE_BARRIER m[] = {transition(motionShared12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                                      transition(motion12.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)};
+        list[1]->ResourceBarrier(2, m);
+        list[1]->CopyResource(motion12.Get(), motionShared12.Get());
+        std::swap(m[0].Transition.StateBefore, m[0].Transition.StateAfter);
+        std::swap(m[1].Transition.StateBefore, m[1].Transition.StateAfter);
+        list[1]->ResourceBarrier(2, m);
+        // The card's clock as the model's work begins (read again as the answer is copied out).
+        if (clock) list[1]->EndQuery(clock.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
+    }
+    // The frame before has been answered (the presenter waited for it): its two readings of the card's clock
+    // are there to be read.
+    if (clockPending && clockRead) {
+        const D3D12_RANGE whole{0, 2 * sizeof(UINT64)}, none{0, 0};
+        void* at = nullptr;
+        if (SUCCEEDED(clockRead->Map(0, &whole, &at)) && at) {
+            UINT64 t[2];
+            memcpy(t, at, sizeof t);
+            clockRead->Unmap(0, &none);
+            if (t[1] > t[0] && clockHz) {
+                const float ms = float(double(t[1] - t[0]) * 1000.0 / double(clockHz));
+                const float was = modelMs.load();
+                modelMs.store(was > 0 ? was * 0.9f + ms * 0.1f : ms);
+            }
+        }
+        clockPending = false;
     }
     queue->Wait(given.Get(), j.value);
     if (!execute(1)) {
@@ -374,6 +442,7 @@ void Worker::frame(const Job& j) {
         return;
     }
     {
+        if (clock) list[3]->EndQuery(clock.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
         D3D12_RESOURCE_BARRIER b[] = {transition(neural12.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE),
                                       transition(neuralShared12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)};
         list[3]->ResourceBarrier(2, b);
@@ -381,6 +450,10 @@ void Worker::frame(const Job& j) {
         std::swap(b[0].Transition.StateBefore, b[0].Transition.StateAfter);
         std::swap(b[1].Transition.StateBefore, b[1].Transition.StateAfter);
         list[3]->ResourceBarrier(2, b);
+        if (clock && clockRead) {
+            list[3]->ResolveQueryData(clock.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, clockRead.Get(), 0);
+            clockPending = true;
+        }
     }
     if (!execute(3)) {
         fail(Why::Stopped, "a Direct3D 12 command list could not be closed");
@@ -398,6 +471,8 @@ void Worker::release() {
     ngx.releaseFeature();
     proxyShared12.Reset();
     neuralShared12.Reset();
+    motionShared12.Reset();
+    clockPending = false;
     proxy12.Reset();
     neural12.Reset();
     motion12.Reset();
@@ -410,6 +485,9 @@ void Worker::shutdown() {
     ngx.stop();
     proxyShared12.Reset();
     neuralShared12.Reset();
+    motionShared12.Reset();
+    clock.Reset();
+    clockRead.Reset();
     proxy12.Reset();
     neural12.Reset();
     motion12.Reset();
@@ -517,7 +595,8 @@ std::unique_ptr<Enhancer> Enhancer::create(ID3D11Device5* device, ID3D11DeviceCo
 bool Enhancer::init(std::string& why) {
     if (FAILED(device_->CreateComputeShader(g_enh_encode, sizeof g_enh_encode, nullptr, &encode_)) ||
         FAILED(device_->CreateComputeShader(g_enh_decode, sizeof g_enh_decode, nullptr, &decode_)) ||
-        FAILED(device_->CreateComputeShader(g_enh_compose, sizeof g_enh_compose, nullptr, &compose_))) {
+        FAILED(device_->CreateComputeShader(g_enh_compose, sizeof g_enh_compose, nullptr, &compose_)) ||
+        FAILED(device_->CreateComputeShader(g_enh_motion, sizeof g_enh_motion, nullptr, &motionCs_))) {
         why = "its shaders could not be made";
         return false;
     }
@@ -584,7 +663,8 @@ bool Enhancer::configure(unsigned width, unsigned height, Size model, int modelC
     model_ = Size{};
     if (!make(proxy_, model.w, model.h, kPicture, false) || !make(low_, model.w, model.h, DXGI_FORMAT_R16G16B16A16_FLOAT, false) ||
         !make(change_, model.w, model.h, DXGI_FORMAT_R16G16B16A16_FLOAT, false) || !make(proxyShared_, model.w, model.h, kPicture, true) ||
-        !make(neuralShared_, model.w, model.h, kPicture, true)) {
+        !make(neuralShared_, model.w, model.h, kPicture, true) || !make(motion_, model.w, model.h, DXGI_FORMAT_R16G16_FLOAT, false) ||
+        !make(motionShared_, model.w, model.h, DXGI_FORMAT_R16G16_FLOAT, true)) {
         PFN_LOG("AI picture enhancement: its textures could not be made");
         return false;
     }
@@ -596,10 +676,11 @@ bool Enhancer::configure(unsigned width, unsigned height, Size model, int modelC
     }
     Job j;
     j.kind = Job::Kind::Configure;
-    Com<IDXGIResource1> a, b;
-    if (FAILED(proxyShared_.tex.As(&a)) || FAILED(neuralShared_.tex.As(&b)) ||
+    Com<IDXGIResource1> a, b, c;
+    if (FAILED(proxyShared_.tex.As(&a)) || FAILED(neuralShared_.tex.As(&b)) || FAILED(motionShared_.tex.As(&c)) ||
         FAILED(a->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &j.proxyShared)) ||
-        FAILED(b->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &j.neuralShared))) {
+        FAILED(b->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &j.neuralShared)) ||
+        FAILED(c->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &j.motionShared))) {
         Worker::closeHandles(j);
         PFN_LOG("AI picture enhancement: its textures could not be shared");
         return false;
@@ -639,7 +720,7 @@ bool Enhancer::configure(unsigned width, unsigned height, Size model, int modelC
 void Enhancer::release() {
     for (bool& v : valid_) v = false;
     for (Tex& t : enhanced_) t = Tex{};
-    proxy_ = low_ = change_ = proxyShared_ = neuralShared_ = Tex{};
+    proxy_ = low_ = change_ = motion_ = proxyShared_ = neuralShared_ = motionShared_ = Tex{};
     width_ = height_ = 0;
     model_ = Size{};
     modelChoice_ = -1;
@@ -650,14 +731,27 @@ void Enhancer::release() {
     }
 }
 
+// While the model runs, the engine's own work goes ahead of the game's on the graphics card (a priority
+// among this program's own contexts, not over other programs). Each frame waits for three short pieces of
+// work, on two devices, and each would otherwise take its turn behind what the game has already queued.
+// Only while the model runs: with it off, everything is scheduled as it always was.
+void Enhancer::priority(bool raised) {
+    if (raised == raised_) return;
+    raised_ = raised;
+    Com<IDXGIDevice> dxgi;
+    const HRESULT hr = SUCCEEDED(device_.As(&dxgi)) ? dxgi->SetGPUThreadPriority(raised ? 7 : 0) : E_NOINTERFACE;
+    if (FAILED(hr)) PFN_LOG("AI picture enhancement: the engine's place in line on the graphics card could not be changed (0x%08lx)", static_cast<unsigned long>(hr));
+}
+
 void Enhancer::fail(Why why) {
+    priority(false);
     stopped_ = true;
     status_.why = why;
     status_.ms = 0;
     for (bool& v : valid_) v = false;
     // The frames' textures go; the worker is told to end (it lets go of the model in its own time).
     for (Tex& t : enhanced_) t = Tex{};
-    proxy_ = low_ = change_ = proxyShared_ = neuralShared_ = Tex{};
+    proxy_ = low_ = change_ = motion_ = proxyShared_ = neuralShared_ = motionShared_ = Tex{};
     if (worker_) {
         Job quit;
         quit.kind = Job::Kind::Quit;
@@ -698,13 +792,19 @@ void Enhancer::run(ID3D11ComputeShader* cs, ID3D11ShaderResourceView* const* srv
     ctx_->CSSetUnorderedAccessViews(0, uavCount, noUav, nullptr);
 }
 
-ID3D11ShaderResourceView* Enhancer::frame(int slot, ID3D11ShaderResourceView* source, unsigned width, unsigned height, unsigned encoding, const Settings& s) {
+bool Enhancer::wants(const Settings& s, unsigned width, unsigned height, unsigned encoding) const {
+    return !stopped_ && s.enabled && s.enhance && encoding == 0 && sizeSuits(width, height) && !(worker_ && worker_->failed.load());
+}
+
+ID3D11ShaderResourceView* Enhancer::frame(int slot, ID3D11ShaderResourceView* source, unsigned width, unsigned height, unsigned encoding, const Settings& s,
+                                          const Motion& motion) {
     if (slot < 0 || slot >= kSlots || !source) return nullptr;
     valid_[slot] = false;
     if (stopped_) return nullptr;
     const auto off = [&](Why why) -> ID3D11ShaderResourceView* {
         status_.why = why;
         status_.ms = 0;
+        priority(false);
         // Off for a while: the model's memory on the graphics card is given back.
         if (width_ && ++framesOff_ >= kOffFramesBeforeRelease) release();
         return nullptr;
@@ -737,8 +837,12 @@ ID3D11ShaderResourceView* Enhancer::frame(int slot, ID3D11ShaderResourceView* so
         return nullptr;
     }
 
+    priority(true);
     const double t0 = seconds();
-    const bool reset = framesSinceConfigure_ == 0 || t0 - lastFrameAt_ > 0.5;
+    // The model's history starts anew at its first frame, after a pause, and whenever this frame does not
+    // follow the one before (there is no motion to tell it where things were).
+    const bool hasMotion = motion.field && motion.stats && motion.fieldW && motion.fieldH;
+    const bool reset = framesSinceConfigure_ == 0 || t0 - lastFrameAt_ > 0.5 || !hasMotion || motion.cutBefore;
     // 1. The frame at the model's size, in linear light and as the model takes it.
     {
         const UINT c[4] = {model_.w, model_.h, width, height};
@@ -748,6 +852,19 @@ ID3D11ShaderResourceView* Enhancer::frame(int slot, ID3D11ShaderResourceView* so
         run(encode_.Get(), in, 1, out, 2, model_.w, model_.h);
     }
     ctx_->CopyResource(proxyShared_.tex.Get(), proxy_.tex.Get());
+    // 1b. The motion: where each of the model's pixels was in the frame before (EnhanceRules.h, motionFor).
+    {
+        struct {
+            UINT modelW, modelH, fullW, fullH;
+            INT fieldW, fieldH;
+            UINT hasField, pad;
+        } c{model_.w, model_.h, width, height, INT(motion.fieldW), INT(motion.fieldH), hasMotion ? 1u : 0u, 0};
+        constants(&c, sizeof c);
+        ID3D11ShaderResourceView* in[] = {hasMotion ? motion.field : nullptr, hasMotion ? motion.stats : nullptr};
+        ID3D11UnorderedAccessView* out[] = {motion_.uav.Get()};
+        run(motionCs_.Get(), in, 2, out, 1, model_.w, model_.h);
+    }
+    ctx_->CopyResource(motionShared_.tex.Get(), motion_.tex.Get());
     const UINT64 value = ++value_;
     ctx_->Signal(given_.Get(), value);
     ctx_->Flush();
@@ -762,6 +879,7 @@ ID3D11ShaderResourceView* Enhancer::frame(int slot, ID3D11ShaderResourceView* so
     j.reset = reset;
     worker_->post(j);
     const DWORD limit = framesSinceConfigure_ < 3 ? kFirstAnswersMs : kAnswerMs;
+    const double asked = seconds();
     bool answered = false;
     if (SUCCEEDED(answered_->SetEventOnCompletion(value, wake_))) {
         const ULONGLONG deadline = GetTickCount64() + limit;
@@ -785,6 +903,7 @@ ID3D11ShaderResourceView* Enhancer::frame(int slot, ID3D11ShaderResourceView* so
         fail(workerFailed ? Why(worker_->why.load()) : Why::Stopped);
         return nullptr;
     }
+    const float waited = float((seconds() - asked) * 1000.0);
     ctx_->Wait(answered_.Get(), value);
     // 3. What the model changed, and that laid over the frame.
     {
@@ -828,9 +947,19 @@ ID3D11ShaderResourceView* Enhancer::frame(int slot, ID3D11ShaderResourceView* so
     const double t1 = seconds();
     const float ms = float((t1 - t0) * 1000.0);
     status_.ms = status_.ms > 0 ? status_.ms * 0.9f + ms * 0.1f : ms;
+    status_.waitMs = status_.waitMs > 0 ? status_.waitMs * 0.9f + waited * 0.1f : waited;
+    status_.modelMs = worker_->modelMs.load();
+    status_.motion = hasMotion;
     status_.why = Why::Ok;
     lastFrameAt_ = t1;
     ++framesSinceConfigure_;
+    // Where the time goes, for whoever reads the log: after the first second, then every half minute.
+    if ((framesSinceConfigure_ == 60 || t1 - loggedAt_ > 30.0) && framesSinceConfigure_ >= 60) {
+        loggedAt_ = t1;
+        PFN_LOG("AI picture enhancement: a %ux%u picture, the model at %ux%u: %.1f ms a frame on the presenter's thread, of which %.1f ms waiting for the model's answer; "
+                "the model's own work on the graphics card %.1f ms; motion %s",
+                width, height, model_.w, model_.h, double(status_.ms), double(status_.waitMs), double(status_.modelMs), hasMotion ? "given" : "none (no frame before)");
+    }
     if (!testFolder_.empty()) dump(slot, source, s);
     return enhanced_[slot].srv.Get();
 }
@@ -865,6 +994,7 @@ void Enhancer::dump(int slot, ID3D11ShaderResourceView* source, const Settings& 
     };
     write(sourceTexture.Get(), L"game");
     write(proxy_.tex.Get(), L"given");
+    write(motion_.tex.Get(), L"motion");
     write(neuralShared_.tex.Get(), L"answer");
     // The controls this frame was made with, then the result last: the checker finds a frame by that file.
     const Controls c = s.look.clamped();
@@ -887,7 +1017,8 @@ struct Worker {};
 
 std::unique_ptr<Enhancer> Enhancer::create(ID3D11Device5*, ID3D11DeviceContext4*, const LUID&, const std::wstring&) { return nullptr; }
 Enhancer::~Enhancer() = default;
-ID3D11ShaderResourceView* Enhancer::frame(int, ID3D11ShaderResourceView*, unsigned, unsigned, unsigned, const Settings&) { return nullptr; }
+ID3D11ShaderResourceView* Enhancer::frame(int, ID3D11ShaderResourceView*, unsigned, unsigned, unsigned, const Settings&, const Motion&) { return nullptr; }
+bool Enhancer::wants(const Settings&, unsigned, unsigned, unsigned) const { return false; }
 void Enhancer::forget() {}
 void Enhancer::stop() {}
 

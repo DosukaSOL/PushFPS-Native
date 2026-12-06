@@ -70,6 +70,7 @@ pfn_shader(depth_copy.hlsl PSMain ps_4_0 depth_copy_ps g_depth_copy_ps)
 pfn_shader(enh_encode.hlsl main cs_5_0 enh_encode_cs g_enh_encode)
 pfn_shader(enh_decode.hlsl main cs_5_0 enh_decode_cs g_enh_decode)
 pfn_shader(enh_compose.hlsl main cs_5_0 enh_compose_cs g_enh_compose)
+pfn_shader(enh_motion.hlsl main cs_5_0 enh_motion_cs g_enh_motion)
 add_custom_target(pfn_shaders DEPENDS ${PFN_SHADER_HEADERS})
 
 # ---------------------------------------------------------------------------------------------

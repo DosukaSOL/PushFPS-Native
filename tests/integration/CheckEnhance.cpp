@@ -9,11 +9,18 @@
 //   enh_answer_NNNN  what came back (in the build: from the stand-in for the model, tests/games/FakeModel.h)
 //   enh_result_NNNN  the enhanced frame
 //   enh_controls_NNNN.txt  the controls it was made with
+//   enh_motion_NNNN  the motion the model was given with the frame (two half floats a pixel of the model's)
+//   enh_modelmotion_NNNN  the motion the model's stand-in found in its hands, read back on its own device
+//
+// The motion: from the second frame on it is the reference's (enhance::motionFor over the frame
+// generation's reference analysis of this frame and the one before), and what the stand-in was handed is
+// bit for bit what PushFPS Native worked out.
 //
 // Three things are checked for every frame: what was given is the frame brought to the model's size and
 // encoded as the reference does it; the answer is the stand-in's answer to exactly that picture (so the
 // picture reached the model and came back unshifted, with the strengths asked for); and the result is the
-// reference's result for that answer. Usage: CheckEnhance <folder> [--expect-change] [--least N]
+// reference's result for that answer. Usage: CheckEnhance <folder> [--expect-change] [--motion] [--least N]
+// (--motion: the motion must have been checked for at least two frames).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -49,6 +56,7 @@ bool load(const fs::path& path, Picture& out) {
     unsigned index = 0, w = 0, h = 0, format = 0;
     char what[32] = {};
     if (std::sscanf(name.c_str(), "enh_%31[a-z]_%u_%ux%u_fmt%u.raw", what, &index, &w, &h, &format) != 5) return false;
+    if (std::strcmp(what, "motion") == 0 || std::strcmp(what, "modelmotion") == 0) return false;    // read by loadMotion
     if (format != 28 && format != 87) {
         std::printf("%s: format %u is not one this check reads\n", name.c_str(), format);
         return false;
@@ -66,6 +74,42 @@ bool load(const fs::path& path, Picture& out) {
         out.v[p * 3 + 2] = float(format == 87 ? px[0] : px[2]) / 255.0f;
     }
     return true;
+}
+
+float halfToFloat(unsigned short v) {
+    const int e = (v >> 10) & 31, m = v & 1023;
+    const float sign = (v & 0x8000) ? -1.0f : 1.0f;
+    if (e == 0) return sign * std::ldexp(float(m), -24);
+    if (e == 31) return sign * (m ? 0.0f : 65504.0f);
+    return sign * std::ldexp(float(m + 1024), e - 25);
+}
+
+// enh_motion_NNNN_WxH_fmt34.raw: R16G16_FLOAT.
+struct MotionFile {
+    unsigned w = 0, h = 0;
+    std::vector<unsigned char> bytes;
+    pfn::fg::Vec2 at(unsigned x, unsigned y) const {
+        unsigned short v[2];
+        std::memcpy(v, &bytes[(size_t(y) * w + x) * 4], 4);
+        return {halfToFloat(v[0]), halfToFloat(v[1])};
+    }
+};
+bool loadMotion(const fs::path& path, MotionFile& out) {
+    const std::string name = path.filename().string();
+    unsigned index = 0, format = 0;
+    char what[32] = {};
+    if (std::sscanf(name.c_str(), "enh_%31[a-z]_%u_%ux%u_fmt%u.raw", what, &index, &out.w, &out.h, &format) != 5 || format != 34) return false;
+    std::ifstream f(path, std::ios::binary);
+    out.bytes.resize(size_t(out.w) * out.h * 4);
+    return bool(f.read(reinterpret_cast<char*>(out.bytes.data()), std::streamsize(out.bytes.size())));
+}
+
+pfn::fg::Image imageOf(const Picture& p) {
+    pfn::fg::Image im;
+    im.w = int(p.w);
+    im.h = int(p.h);
+    im.rgb = p.v;
+    return im;
 }
 
 struct Tally {
@@ -98,14 +142,15 @@ float channel(Rgb c, int k) { return k == 0 ? c.r : k == 1 ? c.g : c.b; }
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: CheckEnhance <folder> [--expect-change] [--least N]\n");
+        std::printf("usage: CheckEnhance <folder> [--expect-change] [--motion] [--least N]\n");
         return 2;
     }
     const fs::path dir = argv[1];
-    bool expectChange = false;
+    bool expectChange = false, wantMotion = false;
     int least = 1;
     for (int i = 2; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--expect-change")) expectChange = true;
+        else if (!std::strcmp(argv[i], "--motion")) wantMotion = true;
         else if (!std::strcmp(argv[i], "--least") && i + 1 < argc) least = std::atoi(argv[++i]);
     }
     std::map<unsigned, std::map<std::string, fs::path>> frames;
@@ -116,7 +161,7 @@ int main(int argc, char** argv) {
         char what[32] = {};
         if (std::sscanf(name.c_str(), "enh_%31[a-z]_%u", what, &index) == 2 && name.find(".part") == std::string::npos) frames[index][what] = e.path();
     }
-    int checked = 0, failed = 0;
+    int checked = 0, failed = 0, motions = 0;
     for (const auto& [index, files] : frames) {
         if (!files.count("result")) continue;       // written last: a frame without it was cut off by the game's end
         Picture game, given, answer, result;
@@ -206,6 +251,41 @@ int main(int argc, char** argv) {
                 ++movedCount;
             }
         }
+        // 4. The motion the model was given, from the second frame on (the first has no frame before it here).
+        bool motionGood = true;
+        if (files.count("motion") && frames.count(index - 1) && frames.at(index - 1).count("game")) {
+            MotionFile motion, handed;
+            Picture before;
+            if (!loadMotion(files.at("motion"), motion) || motion.w != mw || motion.h != mh || !load(frames.at(index - 1).at("game"), before) || before.w != W || before.h != H) {
+                std::printf("    the motion, or the frame before, cannot be read\n");
+                motionGood = false;
+            } else {
+                const auto an = pfn::fg::analyze(imageOf(before), imageOf(game), 0);
+                size_t off = 0;
+                double worst = 0, sum = 0, size = 0;
+                for (unsigned y = 0; y < mh; ++y)
+                    for (unsigned x = 0; x < mw; ++x) {
+                        const pfn::fg::Vec2 expected = motionFor(an.backward, an.cut, x, y, Size{mw, mh}, Size{W, H}), got = motion.at(x, y);
+                        const double d = std::max(std::abs(double(got.x) - double(expected.x)), std::abs(double(got.y) - double(expected.y)));
+                        worst = std::max(worst, d);
+                        sum += d;
+                        size += std::max(std::abs(double(expected.x)), std::abs(double(expected.y)));
+                        if (d > 0.1) ++off;
+                    }
+                const double n = double(mw) * double(mh), share = double(off) / n;
+                std::printf("    %-34s worst %.2f px, mean %.4f px, more than a tenth of a pixel off %.3f %%; the reference's motion is %.2f px on average%s\n",
+                            "the motion given to the model:", worst, sum / n, share * 100.0, size / n, an.cut ? " (a cut: none)" : "");
+                // Vectors come from a search over blocks: a block the card and the reference decide differently
+                // by rounding is rare, a wrong direction, scale or place would be everywhere.
+                if (share > 0.02) motionGood = false;
+                ++motions;
+                // What reached the model: the very same values.
+                if (!files.count("modelmotion") || !loadMotion(files.at("modelmotion"), handed) || handed.bytes != motion.bytes) {
+                    std::printf("    the motion the model's stand-in was handed is not what PushFPS Native worked out%s\n", files.count("modelmotion") ? "" : " (it wrote none)");
+                    motionGood = false;
+                }
+            }
+        }
         givenTally.print("given to the model:");
         answerTally.print("the stand-in's answer:");
         if (resultTally.values) resultTally.print("the enhanced frame:");
@@ -213,7 +293,7 @@ int main(int argc, char** argv) {
         const double movedMean = movedCount ? moved / double(movedCount) : 0;
         std::printf("    the enhanced part differs from the game's frame by %.2f steps on average\n", movedMean);
         bool good = givenTally.good(2.0, 0.002) && answerTally.good(2.0, 0.002) && (!resultTally.values || resultTally.good(4.0, 0.01)) &&
-                    (!leftTally.values || leftTally.good(0.0, 0.0));
+                    (!leftTally.values || leftTally.good(0.0, 0.0)) && motionGood;
         if (expectChange && movedMean < 0.5) {
             std::printf("    the enhancement changed nothing\n");
             good = false;
@@ -224,7 +304,11 @@ int main(int argc, char** argv) {
         }
         ++checked;
     }
-    std::printf("%d frames checked, %d not as the reference\n", checked, failed);
+    std::printf("%d frames checked, %d not as the reference; the motion of %d frames checked\n", checked, failed, motions);
+    if (wantMotion && motions < 2) {
+        std::printf("the motion given to the model was checked for fewer than 2 frames\n");
+        return 1;
+    }
     if (checked < least) {
         std::printf("fewer than %d frames were written\n", least);
         return 1;

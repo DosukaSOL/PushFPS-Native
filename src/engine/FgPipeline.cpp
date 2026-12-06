@@ -36,6 +36,7 @@ UINT groups(UINT n, UINT size) { return (n + size - 1) / size; }
 constexpr UINT kStatCount = 16;
 constexpr UINT kStatGainF = 0;
 constexpr UINT kStatGainB = 2;
+constexpr UINT kStatCut = 11;           // as in fg_common.hlsli
 
 }  // namespace
 
@@ -64,6 +65,15 @@ bool FgPipeline::init(ID3D11Device* device, std::string& why) {
     sb.StructureByteStride = sizeof(float);
     const float zeros[kStatCount] = {1, 0, 1, 0};
     D3D11_SUBRESOURCE_DATA init{zeros, 0, 0};
+    {
+        // A copy the processor may read (missing: a cut is simply never known to it).
+        D3D11_BUFFER_DESC rd{};
+        rd.ByteWidth = kStatCount * sizeof(float);
+        rd.Usage = D3D11_USAGE_STAGING;
+        rd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(device->CreateBuffer(&rd, nullptr, &statsRead_))) statsRead_.Reset();
+        statsCopied_ = cutBefore_ = false;
+    }
     if (FAILED(device->CreateBuffer(&sb, &init, &stats_)) || FAILED(device->CreateShaderResourceView(stats_.Get(), nullptr, &statsSrv_)) ||
         FAILED(device->CreateUnorderedAccessView(stats_.Get(), nullptr, &statsUav_))) {
         why = "statistics buffer";
@@ -161,7 +171,18 @@ void FgPipeline::run(ID3D11DeviceContext* ctx, ID3D11ComputeShader* cs, std::ini
     ctx->CSSetUnorderedAccessViews(0, nu ? 4 : 0, nu4, nullptr);
 }
 
-void FgPipeline::analyze(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* colourB, UINT encoding, bool pairWithLast) {
+void FgPipeline::analyze(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* colourB, UINT encoding, bool pairWithLast, bool backwardOnly) {
+    // The pair before: its statistics were copied aside when it was analysed. Read now, if the card has
+    // finished them (it has, a frame later); never waited for.
+    cutBefore_ = false;
+    if (statsCopied_ && statsRead_) {
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (SUCCEEDED(ctx->Map(statsRead_.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) {
+            cutBefore_ = static_cast<const float*>(m.pData)[kStatCut] != 0;
+            ctx->Unmap(statsRead_.Get(), 0);
+        }
+    }
+    statsCopied_ = false;
     if (!pairWithLast) haveLast_ = false;
     cur_ = haveLast_ ? 1 - cur_ : cur_;
     const int b = cur_, a = 1 - cur_;
@@ -183,7 +204,10 @@ void FgPipeline::analyze(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* col
     for (int dir = 0; dir < 2; ++dir) {
         const int from = dir == 0 ? a : b, to = dir == 0 ? b : a;
         Tex* fields = dir == 0 ? fieldF_ : fieldB_;
-        for (int l = top; l >= 0; --l) {
+        // The forward motion at the coarsest level is what the cut is judged by; the rest of it is for
+        // making frames.
+        const int last = dir == 0 && backwardOnly ? top : 0;
+        for (int l = top; l >= last; --l) {
             struct { INT pw, ph, fw, fh, qw, qh; UINT coarsest, finest, hasParent, gainIndex, p0, p1; } mc{
                 INT(level_[from][l].w), INT(level_[from][l].h), INT(fields[l].w), INT(fields[l].h),
                 l < top ? INT(fields[l + 1].w) : 1, l < top ? INT(fields[l + 1].h) : 1,
@@ -198,17 +222,23 @@ void FgPipeline::analyze(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* col
         constants(ctx, &cc, sizeof cc);
         run(ctx, cut_.Get(), {level_[a][top].srv.Get(), level_[b][top].srv.Get(), fieldF_[top].srv.Get()}, {statsUav_.Get()}, 1, 1);
     }
-    for (int dir = 0; dir < 2; ++dir) {
+    for (int dir = backwardOnly ? 1 : 0; dir < 2; ++dir) {
         Tex& src = dir == 0 ? fieldF_[0] : fieldB_[0];
         struct { INT fw, fh, p0, p1; } mc{INT(src.w), INT(src.h), 0, 0};
         constants(ctx, &mc, sizeof mc);
         run(ctx, median_cs_.Get(), {src.srv.Get()}, {median_[dir].uav.Get()}, groups(src.w, 8), groups(src.h, 8));
     }
-    {
-        struct { INT w, h, p0, p1; } sc{INT(width_), INT(height_), 0, 0};
-        constants(ctx, &sc, sizeof sc);
-        run(ctx, still_.Get(), {full_[a].srv.Get(), full_[b].srv.Get()}, {still_tex_.uav.Get()}, groups(width_, 8), groups(height_, 8));
+    if (statsRead_) {
+        ctx->CopyResource(statsRead_.Get(), stats_.Get());
+        statsCopied_ = true;
     }
+}
+
+void FgPipeline::feedStill(ID3D11DeviceContext* ctx) {
+    const int b = cur_, a = 1 - cur_;
+    struct { INT w, h, p0, p1; } sc{INT(width_), INT(height_), 0, 0};
+    constants(ctx, &sc, sizeof sc);
+    run(ctx, still_.Get(), {full_[a].srv.Get(), full_[b].srv.Get()}, {still_tex_.uav.Get()}, groups(width_, 8), groups(height_, 8));
 }
 
 void FgPipeline::interpolate(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* colourA, ID3D11ShaderResourceView* colourB, float t,

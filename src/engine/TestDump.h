@@ -34,7 +34,8 @@ public:
     int tab() const { return tab_; }
     void onGenerated(ID3D11DeviceContext* ctx, Microsoft::WRL::ComPtr<ID3D11Texture2D>* frames, int count, ID3D11Buffer* stats,
                      ID3D11Texture2D* realA, ID3D11Texture2D* realB,
-                     ID3D11Texture2D* depthA = nullptr, ID3D11Texture2D* depthB = nullptr, int depthMode = 0);
+                     ID3D11Texture2D* depthA = nullptr, ID3D11Texture2D* depthB = nullptr, int depthMode = 0,
+                     ID3D11Texture2D* gameA = nullptr, ID3D11Texture2D* gameB = nullptr);
     void onRealShown();
     void beforePresent(ID3D11DeviceContext* ctx, IDXGISwapChain* swap);
 

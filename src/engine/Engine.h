@@ -268,6 +268,7 @@ private:
     std::thread thread_;
     int held_ = -1;                      // the last real frame, kept as A for the next pair
     double heldTime_ = 0;
+    double lastReal_ = 0;            // when the frame before this one came (0: none): two frames close together are a pair for motion
     int heldDepth_ = 0;                  // the held frame's depth (Frame::depth)
     OutputClock clock_;                  // adaptive mode: the moments frames are shown at
     float ratio_ = 0;                    // adaptive mode: frames shown per game frame
@@ -282,6 +283,7 @@ private:
     int fpsGameFrames_ = 0, fpsShown_ = 0;
     float gameFps_ = 0, shownFps_ = 0;
     Com<ID3D11Query> tsDisjoint_[4], tsStart_[4], tsEnd_[4];
+    Com<ID3D11Query> tsAnalysed_[4], tsMaking_[4];   // the end of the motion analysis, and the start of the frames made after the model
     int tsIndex_ = 0;
     bool tsPending_[4] = {};
     float fgMs_ = 0;

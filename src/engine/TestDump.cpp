@@ -137,10 +137,17 @@ void TestDump::dumpTexture(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const
 }
 
 void TestDump::onGenerated(ID3D11DeviceContext* ctx, ComPtr<ID3D11Texture2D>* frames, int count, ID3D11Buffer* stats,
-                           ID3D11Texture2D* realA, ID3D11Texture2D* realB, ID3D11Texture2D* depthA, ID3D11Texture2D* depthB, int depthMode) {
+                           ID3D11Texture2D* realA, ID3D11Texture2D* realB, ID3D11Texture2D* depthA, ID3D11Texture2D* depthB, int depthMode,
+                           ID3D11Texture2D* gameA, ID3D11Texture2D* gameB) {
     ++pairs_;
     if (pairs_ > 64) return;
     dumpTexture(ctx, realA, L"realA", pairs_);
+    // Frames made between enhanced pictures: the game's own two frames as well (the motion is worked out
+    // from those).
+    if (gameA && gameB) {
+        dumpTexture(ctx, gameA, L"gameA", pairs_);
+        dumpTexture(ctx, gameB, L"gameB", pairs_);
+    }
     if (depthMode && depthA && depthB) {
         dumpDepth(ctx, depthA, L"depthA", pairs_, depthMode);
         dumpDepth(ctx, depthB, L"depthB", pairs_, depthMode);

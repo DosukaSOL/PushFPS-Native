@@ -133,6 +133,8 @@ bool Engine::start(const Init& init, std::string& why) {
         device_->CreateQuery(&qd, &tsDisjoint_[k]);
         device_->CreateQuery(&qt, &tsStart_[k]);
         device_->CreateQuery(&qt, &tsEnd_[k]);
+        device_->CreateQuery(&qt, &tsAnalysed_[k]);
+        device_->CreateQuery(&qt, &tsMaking_[k]);
     }
     timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (!timer_) timer_ = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
@@ -1074,12 +1076,6 @@ void Engine::process(const Frame& f, const Settings& sIn) {
     if (testFault("throw", processed_)) RaiseException(0xE0504E01, 0, 0, nullptr);      // test mode: as a fault inside a graphics driver would
 #endif
     if (f.pixels) ctx_->UpdateSubresource(slots_[f.slot].tex.Get(), 0, nullptr, f.pixels->data(), f.pitch, 0);
-    // AI picture enhancement: this frame's enhanced picture, made before anything else reads the frame. From
-    // here on picture() is what is shown and what frames are made from; the game's own frame stays in its
-    // texture (a comparison clip's original side).
-    const bool enhancedNow = enhancer_ && enhancer_->frame(f.slot, slots_[f.slot].srv.Get(), width_, height_, encoding_, s) != nullptr;
-    const bool enhancedHeld = held_ >= 0 && enhancer_ && enhancer_->picture(held_) != nullptr;
-
     const int wanted = s.enabled ? s.fgMultiplier : 1;
     if (wanted > 1) pacer_.realFrame(f.time);
     // Adaptive (fgMode 1): frames at a steady output rate (the target, or the screen's refresh), each
@@ -1114,20 +1110,52 @@ void Engine::process(const Frame& f, const Settings& sIn) {
             tickCount = std::min(tickCount, generatedCount_);
         }
     }
+    // The motion between this frame and the one before, worked out from the game's own frames (not from the
+    // enhanced pictures: the model needs the motion before it has made this frame's picture, and the game's
+    // frames are the steadier ground). Frame generation uses it, and so does AI picture enhancement: the
+    // model keeps a history, and has to be told where each place of the picture was a frame ago.
+    const bool modelWanted = enhancer_ && enhancer_->wants(s, width_, height_, encoding_);
+    const bool follows = lastReal_ > 0 && (f.time - lastReal_ < FramePacer::kGap || test_);
+    lastReal_ = f.time;
+    const bool mayPair = m > 1 && held_ >= 0 && (f.time - heldTime_ < FramePacer::kGap || test_);
+    const bool analysed = wanted > 1 || modelWanted;
+    const bool motionPair = analysed && fg_.ready() && (mayPair || (modelWanted && follows));
+    const int q = tsIndex_;
+    const bool timed = wanted > 1 && !tsPending_[q];
+    if (analysed) {
+        if (timed) {
+            ctx_->Begin(tsDisjoint_[q].Get());
+            ctx_->End(tsStart_[q].Get());
+        }
+        // With no frames to make, only the motion the model needs (newer to older) is worked out in full.
+        fg_.analyze(ctx_.Get(), slots_[f.slot].srv.Get(), encoding_, motionPair, wanted <= 1);
+        if (timed) ctx_->End(tsAnalysed_[q].Get());
+    } else {
+        fg_.forget();
+    }
+    // AI picture enhancement: this frame's enhanced picture, made before anything else reads the frame. From
+    // here on picture() is what is shown and what frames are made from; the game's own frame stays in its
+    // texture (a comparison clip's original side).
+    enhance::Motion motion;
+    if (motionPair) {
+        motion.field = fg_.backward();
+        motion.stats = fg_.stats();
+        motion.fieldW = fg_.fieldWidth();
+        motion.fieldH = fg_.fieldHeight();
+        motion.cutBefore = fg_.cutBefore();
+    }
+    const bool enhancedNow = enhancer_ && enhancer_->frame(f.slot, slots_[f.slot].srv.Get(), width_, height_, encoding_, s, motion) != nullptr;
+    const bool enhancedHeld = held_ >= 0 && enhancer_ && enhancer_->picture(held_) != nullptr;
     // No frames between an enhanced picture and one that is not (the feature just started or stopped).
-    const bool pair = m > 1 && held_ >= 0 && (f.time - heldTime_ < FramePacer::kGap || test_) && enhancedNow == enhancedHeld;
+    const bool pair = mayPair && motionPair && enhancedNow == enhancedHeld;
     if (!pair) clock_.reset();
     // The game's depth, when both frames of the pair have it in the same convention.
     const int depthMode = s.useDepth && heldDepth_ != 0 && f.depth == heldDepth_ ? f.depth : 0;
     ID3D11ShaderResourceView* depthA = depthMode && held_ >= 0 ? slots_[held_].depthSrv.Get() : nullptr;
     ID3D11ShaderResourceView* depthB = depthMode ? slots_[f.slot].depthSrv.Get() : nullptr;
     if (wanted > 1) {
-        const int q = tsIndex_;
-        if (!tsPending_[q]) {
-            ctx_->Begin(tsDisjoint_[q].Get());
-            ctx_->End(tsStart_[q].Get());
-        }
-        fg_.analyze(ctx_.Get(), picture(f.slot), encoding_, pair);
+        if (timed) ctx_->End(tsMaking_[q].Get());
+        if (pair) fg_.feedStill(ctx_.Get());
         if (pair && adaptive) {
             for (int k = 0; k < tickCount; ++k)
                 if (ticks[k] > 0)
@@ -1138,7 +1166,7 @@ void Engine::process(const Frame& f, const Settings& sIn) {
                 fg_.interpolate(ctx_.Get(), picture(held_), picture(f.slot), float(k) / float(m), s.holdStill, s.fastMotion, depthA, depthB, depthMode,
                                 generatedUav_[k - 1].Get());
         }
-        if (!tsPending_[q]) {
+        if (timed) {
             ctx_->End(tsEnd_[q].Get());
             ctx_->End(tsDisjoint_[q].Get());
             tsPending_[q] = true;
@@ -1146,19 +1174,23 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         tsIndex_ = (tsIndex_ + 1) & 3;
         for (int k = 0; k < 4; ++k) {
             if (!tsPending_[k]) continue;
+            // The analysis and the making of the frames, without what the model does in between.
             D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
-            UINT64 a = 0, b = 0;
+            UINT64 a = 0, a1 = 0, b0 = 0, b = 0;
             if (ctx_->GetData(tsDisjoint_[k].Get(), &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
                 ctx_->GetData(tsStart_[k].Get(), &a, sizeof a, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+                ctx_->GetData(tsAnalysed_[k].Get(), &a1, sizeof a1, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+                ctx_->GetData(tsMaking_[k].Get(), &b0, sizeof b0, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
                 ctx_->GetData(tsEnd_[k].Get(), &b, sizeof b, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
-                if (!dj.Disjoint && dj.Frequency && b > a) fgMs_ = fgMs_ * 0.9f + 0.1f * float(double(b - a) * 1000.0 / double(dj.Frequency));
+                if (!dj.Disjoint && dj.Frequency && a1 >= a && b >= b0 && (a1 - a) + (b - b0) > 0)
+                    fgMs_ = fgMs_ * 0.9f + 0.1f * float(double((a1 - a) + (b - b0)) * 1000.0 / double(dj.Frequency));
                 tsPending_[k] = false;
             }
         }
         if (test_ && pair) test_->onGenerated(ctx_.Get(), generated_, m - 1, fg_.statsBuffer(), pictureTexture(held_), pictureTexture(f.slot),
-                                         depthMode ? slots_[held_].depth.Get() : nullptr, depthMode ? slots_[f.slot].depth.Get() : nullptr, depthMode);
+                                         depthMode ? slots_[held_].depth.Get() : nullptr, depthMode ? slots_[f.slot].depth.Get() : nullptr, depthMode,
+                                         enhancedNow ? slots_[held_].tex.Get() : nullptr, enhancedNow ? slots_[f.slot].tex.Get() : nullptr);
     } else {
-        fg_.forget();
         pacer_.reset();
     }
 

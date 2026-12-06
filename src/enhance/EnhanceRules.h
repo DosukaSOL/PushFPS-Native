@@ -20,6 +20,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "../fg/FgReference.h"
+
 namespace pfn::enhance {
 
 // ---- The controls -------------------------------------------------------------------------------------
@@ -99,6 +101,22 @@ inline Size modelSizeWithin(unsigned width, unsigned height, unsigned cap) {
     return s;
 }
 inline Size modelSize(unsigned width, unsigned height, int policy) { return modelSizeWithin(width, height, linesFor(policy)); }
+// ---- The motion the model is given ----------------------------------------------------------------------
+//
+// The model keeps a history of the frames before, and has to be told where each place of the picture was a
+// frame ago; told nothing, it lays its history over a picture that has moved, and the result shimmers. For
+// each of the model's pixels: where that place was in the frame before, as an offset in the model's own
+// pixels (x to the right, y down). Taken from the frame generation's backward field (the newer frame to the
+// older: one vector for every block of 16 of the game's pixels, taken between blocks exactly as frame
+// generation takes it). No motion for a pair that is a cut, and none where there is no frame before.
+// enh_motion.hlsl does the same statements.
+inline fg::Vec2 motionFor(const fg::Field& backward, bool cut, unsigned x, unsigned y, Size model, Size full) {
+    if (cut || backward.empty() || !model.w || !model.h) return {};
+    const float fx = (float(x) + 0.5f) * float(full.w) / float(model.w), fy = (float(y) + 0.5f) * float(full.h) / float(model.h);
+    const fg::Vec2 v = fg::fieldAt(backward, fx, fy);
+    return {v.x * float(model.w) / float(full.w), v.y * float(model.h) / float(full.h)};
+}
+
 // A picture smaller than this is not enhanced (the model has nothing to work with; and its smallest size).
 inline bool sizeSuits(unsigned width, unsigned height) { return width >= 320 && height >= 180 && width <= 16384 && height <= 16384; }
 
