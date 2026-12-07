@@ -43,7 +43,7 @@
     <div class="hero-copy">
       <img class="hero-logo" src="assets/logo.webp" alt="PushFPS Native" width="380" height="151">
       <h1>More frames, real HDR, tuned while you play.</h1>
-      <p class="lede">PushFPS Native works on every frame a game shows, from Direct3D 8 classics to Direct3D 12, OpenGL and Vulkan. It makes the frames in between, turns an SDR picture into HDR and sharpens it, with a menu you open over the game.</p>
+      <p class="lede">PushFPS Native works on every frame a game shows, from Direct3D 8 classics to Direct3D 12, OpenGL and Vulkan. It makes the frames in between, turns an SDR picture into HDR and sharpens it, with a menu you open over the game. Its app finds the games on your PC and proposes the settings for each one from how it really runs there.</p>
       <div class="cta">
         <a class="btn" href="https://github.com/DosukaSOL/PushFPS-Native/releases/latest">Download for Windows</a>
         <a class="btn btn-ghost" href="https://github.com/DosukaSOL/PushFPS-Native">Source code</a>
@@ -100,6 +100,10 @@
       <div><dt>Sharper made frames</dt><dd>A HUD that stands still is kept exactly as the game drew it. In Direct3D 11 games the game's own depth buffer tells what is in front, so edges stay where they belong.</dd></div>
       <div><dt>Sharpening and colour</dt><dd>Contrast-adaptive sharpening without halos, and brightness, contrast and saturation.</dd></div>
       <div><dt>Steady and responsive</dt><dd>A frame rate limit for the game, V-Sync pacing without tearing or VRR pacing for G-SYNC and FreeSync screens, Lower delay, and an on-screen readout.</dd></div>
+      <div><dt>It finds your games</dt><dd>The app lists the games on your PC by itself, from the stores' own records on your drive: Steam, Epic Games, GOG, Ubisoft Connect, the EA app. Red while PushFPS Native is not in a game, green when it is. Only games, never other programs.</dd></div>
+      <div><dt>Optimise this game</dt><dd>One button reads your PC and what the game really ran at, measured inside it, and proposes the settings. Every change is shown with its reason first, and Undo puts it back. It proposes; it promises no frame rate.</dd></div>
+      <div><dt>AI picture enhancement</dt><dd>NVIDIA's model over every frame of the game, with PushFPS's controls: for NVIDIA RTX cards with PushFPS installed, in 64-bit games. Off unless you switch it on, and it costs frames.</dd></div>
+      <div><dt>Share settings, get help</dt><dd>A game's settings as a few lines of text to pass on, taken only after you have seen every change. And one text file about a game for whoever helps you, without your name or your folders, that the app sends nowhere.</dd></div>
     </dl>
     <p class="note">Works with NVIDIA, AMD and Intel graphics cards. Nothing from a graphics card maker is needed or included: the frame generation and the HDR conversion are PushFPS Native's own.</p>
   </div>
@@ -108,16 +112,18 @@
 <section class="menu-shot">
   <div class="wrap">
     <h2>Tune it while you play</h2>
-    <p class="lede-small">Six tabs: frame generation, HDR, picture, recording, overlay and about. Esc closes the menu, and while it is open the game gets none of your mouse or keyboard.</p>
+    <p class="lede-small">Ctrl+Shift+N opens one page of cards that fold, each feature with its switch on its card. Esc closes the menu, and while it is open the game gets none of your mouse or keyboard.</p>
     <div class="seg menu-tabs" id="menu-seg" role="radiogroup" aria-label="Menu tab shown">
-      <button role="radio" aria-checked="true" data-shot="fg" data-alt="The menu's frame generation tab: the multiplier, the pacing, still pixels and the frame rate limit">Frame generation</button>
-      <button role="radio" aria-checked="false" data-shot="hdr" data-alt="The menu's HDR tab: peak brightness, paper white, highlights, colour and the game's gamma">HDR</button>
-      <button role="radio" aria-checked="false" data-shot="picture" data-alt="The menu's picture tab: sharpening, brightness, contrast and saturation">Picture</button>
-      <button role="radio" aria-checked="false" data-shot="recording" data-alt="The menu's Recording tab: recording, comparison clips, the instant replay, picture and sound">Recording</button>
-      <button role="radio" aria-checked="false" data-shot="overlay" data-alt="The menu's overlay tab: the frame rate readout, the menu's key and its size">Overlay</button>
-      <button role="radio" aria-checked="false" data-shot="about" data-alt="The menu's about tab: the single-player notice, the off switch and the licences">About</button>
+      <button role="radio" aria-checked="true" data-shot="fg" data-alt="The menu with its frame generation card open: the multiplier, motion too fast to follow, still pixels, the game's depth, Lower delay, the pacing and the frame rate limit">Frame generation</button>
+      <button role="radio" aria-checked="false" data-shot="ai" data-alt="The menu's AI picture enhancement card: the look, tone, detail, the size the model works at and the fine-tuning">AI picture enhancement</button>
+      <button role="radio" aria-checked="false" data-shot="hdr" data-alt="The menu's Native HDR card: peak brightness, paper white, highlights, colour and the game's gamma">Native HDR</button>
+      <button role="radio" aria-checked="false" data-shot="picture" data-alt="The menu's picture card: sharpening, brightness, contrast and saturation">Picture</button>
+      <button role="radio" aria-checked="false" data-shot="recording" data-alt="The menu's recording card: record, comparison clips, size, shape, picture quality, sound and the instant replay">Recording</button>
+      <button role="radio" aria-checked="false" data-shot="overlay" data-alt="The menu's readout and keys card: the frame rate readout, the menu's key and its size">Readout and keys</button>
+      <button role="radio" aria-checked="false" data-shot="about" data-alt="The menu's about and safety card: the single-player notice, the off switch and the licences">About and safety</button>
     </div>
-    <img id="menu-img" src="assets/menu-fg.webp" alt="The menu's frame generation tab: the multiplier, the pacing, still pixels and the frame rate limit" width="1280" height="720" loading="lazy">
+    <img id="menu-img" src="assets/menu-fg.webp" alt="The menu with its frame generation card open: the multiplier, motion too fast to follow, still pixels, the game's depth, Lower delay, the pacing and the frame rate limit" width="836" height="534" loading="lazy">
+    <p class="note">The menu as the build photographs it, on Windows' software renderer.</p>
   </div>
 </section>
 
@@ -129,7 +135,8 @@
         <li><b>Download</b> the latest release and unzip it anywhere.</li>
         <li><b>Start PushFPS Native.exe</b> and read the notice.</li>
         <li><b>Install</b> the app on your PC if you like: a Start menu entry and one-click, signed updates.</li>
-        <li>Pick your game from <b>Steam games</b>, or <b>Add a game</b> and choose its program yourself (when you choose a small starter, the app takes the game's own program behind it), then Install. One file goes beside the game's program, named after the graphics library the game uses.</li>
+        <li><b>Pick your game</b> from the list: the app finds the games on your PC by itself, red while PushFPS Native is not in them. For one it does not find, <b>Add a game</b> and choose its program yourself (when you choose a small starter, the app takes the game's own program behind it). Then Install: one file goes beside the game's program, named after the graphics library the game uses.</li>
+        <li><b>Optimise this game</b> if you like: the app proposes the settings for your PC, and you see every change before it is made.</li>
         <li><b>Play</b>. Ctrl+Shift+N opens the menu.</li>
       </ol>
       <a class="btn" href="https://github.com/DosukaSOL/PushFPS-Native/releases/latest">Download for Windows</a>
@@ -230,6 +237,10 @@
       <p>No. Those come from graphics card makers and are built into games or drivers. PushFPS Native's frame generation and its SDR to HDR conversion are its own and work on every graphics card. It sees the finished picture, and in Direct3D 11 games also the game's depth buffer; a game's own frame generation, which also gets the game's motion vectors, is usually better where a game has it: use one or the other, not both.</p>
     </details>
     <details>
+      <summary>Do I need a new graphics card?</summary>
+      <p>No. PushFPS Native asks for a graphics card that runs Direct3D 11, from NVIDIA, AMD or Intel, and its frame generation works in games that have none of their own. The card makers' frame generation is tied to newer cards and to games that build it in: NVIDIA's needs an RTX 40 or RTX 50 card (more than one made frame per frame, an RTX 50); AMD's newest needs a Radeon RX 9000, and its driver-level one a Radeon RX 6000 or newer. PushFPS Native's is ordinary Direct3D 11 work on the finished picture, which is why it needs neither. What it costs depends on the card: the readout in the game and <i>the last session</i> in the app show it for yours. It has run on few real cards so far; <a href="https://github.com/DosukaSOL/PushFPS-Native/blob/main/docs/COMPATIBILITY_MATRIX.md">what has run where</a> is written down.</p>
+    </details>
+    <details>
       <summary>Does it add input delay?</summary>
       <p>Frame generation does: a frame in between can only be made once the game's next frame exists, which adds about one of the game's frames. Lower delay in the menu takes back part of it by never letting the game's frames queue up. Without frame generation, HDR and sharpening add very little.</p>
     </details>
@@ -247,7 +258,7 @@
     </details>
     <details>
       <summary>Something went wrong in a game.</summary>
-      <p>Remove PushFPS Native from that game in the app, and tell us which game it was in an issue on GitHub or on the PushFPS Discord. Its log is in %LOCALAPPDATA%\PushFPS Native\logs.</p>
+      <p>Switch PushFPS Native off for that game, or remove it, in the app: neither starts the game. Then tell us which game it was in an issue on GitHub or on the PushFPS Discord. <b>Write a report</b> on the game's page makes the text file to send: the PC in a few words, the game's settings and the end of its log, without your name or your folders.</p>
     </details>
   </div>
 </section>

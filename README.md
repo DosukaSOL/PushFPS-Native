@@ -11,7 +11,8 @@
 PushFPS Native sits between a game and Windows and works on every frame the game shows: it makes the
 frames in between, turns an SDR picture into HDR, sharpens it, and lets you tune all of it while you play.
 It works with games on Direct3D 8, 9, 10, 11 and 12, OpenGL and Vulkan, 32-bit and 64-bit, from the
-early 2000s to today.
+early 2000s to today. Its app finds the games on your PC by itself and proposes the settings for each one
+from how the game really runs there.
 
 [![Download for Windows](https://img.shields.io/badge/Download-Windows%2010%20%26%2011-89F52A?style=for-the-badge&logo=windows&logoColor=0D1A04&labelColor=89F52A)](https://github.com/DosukaSOL/PushFPS-Native/releases/latest)
 &nbsp;
@@ -27,11 +28,11 @@ early 2000s to today.
 
 <br>
 
-<img src="assets/screenshots/menu.png" alt="The PushFPS Native menu open over a game, on its frame generation tab" width="860">
+<img src="assets/screenshots/menu.png" alt="The PushFPS Native menu open over a game: one page of cards, the frame generation card open" width="836">
 
-<img src="assets/screenshots/menu-recording.png" alt="The menu's Recording tab: recording, comparison clips, the instant replay, picture and sound" width="424"> <img src="assets/screenshots/menu-hdr.png" alt="The menu's HDR tab: peak brightness, paper white, highlights, colour and the game's gamma" width="424">
+<img src="assets/screenshots/menu-recording.png" alt="The menu's recording card: record, comparison clips, size, picture quality, sound and the instant replay" width="424"> <img src="assets/screenshots/menu-ai.png" alt="The menu's AI picture enhancement card: the look, tone, detail and the size the model works at" width="424">
 
-<sub>The menu over a test scene, photographed by the build on Windows' software renderer.</sub>
+<sub>The menu as the build photographs it, on Windows' software renderer.</sub>
 
 </div>
 
@@ -96,6 +97,29 @@ FreeSync screens), Lower delay, and an on-screen frame rate readout.
 
 </td>
 </tr>
+<tr>
+<td valign="top">
+
+**Finds your games**<br>
+The app lists the games on your PC by itself, from the stores' own records: red while PushFPS Native is
+not in a game, green when it is. Only games, never other programs.
+
+</td>
+<td valign="top">
+
+**Optimise this game**<br>
+One button reads your PC and what the game really ran at, measured inside it, and proposes the settings.
+Every change is shown with its reason first, and Undo puts it back.
+
+</td>
+<td valign="top">
+
+**AI picture enhancement**<br>
+NVIDIA's model over every frame of the game, with PushFPS's controls: for NVIDIA RTX cards with PushFPS
+installed. Off unless you switch it on.
+
+</td>
+</tr>
 </table>
 
 Works with any graphics card that runs Direct3D 11: NVIDIA, AMD and Intel. Nothing from a graphics card
@@ -117,8 +141,11 @@ maker is needed or included; the frame generation and the HDR conversion are Pus
    it anywhere.
 2. Start **PushFPS Native.exe** and read the notice. Choose **Install** to put it on this PC (a Start menu
    entry, removal in Windows' settings, and one-click updates), or keep using it from the folder.
-3. Pick your game from **Steam games** (the Steam games on this PC, read from Steam's own files), or **Add a
-   game** and choose its program (its `.exe`) yourself. Many games are started by a small program in their
+3. Pick your game from the list at the left. The app finds the games on this PC by itself, from the
+   stores' own records on your drive (Steam, Epic Games, GOG, Ubisoft Connect, the EA app) and from
+   installed programs laid out the way a game engine lays a game out; it lists only games, and reads
+   nothing from the internet for it. A game is **red** while PushFPS Native is not in it and **green** when
+   it is. For a game it does not find, **Add a game** and choose its program (its `.exe`) yourself. Many games are started by a small program in their
    top folder that only starts the real one deeper down (every Unreal Engine game:
    `<name>\Binaries\Win64\<game>.exe`); beside the starter PushFPS Native would never be loaded, so the app
    takes the game's own program when you choose a starter, and says so. Then **Install**. The app puts one
@@ -161,16 +188,49 @@ The whole of it is in [docs/ELIGIBILITY.md](docs/ELIGIBILITY.md).
 If another mod's file of the same name is already there (ReShade, for example), you can keep it: PushFPS
 Native then loads it after itself.
 
+## The app, game by game
+
+Click a game and its settings are at the right, as cards that fold: the same settings as in the game's
+menu, changed here also while the game runs.
+
+- **Optimise this game** reads this PC (graphics card, memory, screen) and what the game really ran at in
+  its last session, and proposes PushFPS Native's settings for it under one of three goals: lower delay,
+  balanced or quality. Each change is listed with the value now, the value proposed and why; nothing
+  changes until you take it, and **Undo** puts the settings back. It proposes PushFPS Native's own
+  settings only, promises no frame rate, never switches frame generation on for a game that runs under
+  30 FPS and never switches AI picture enhancement on for you. Before a game has been played with PushFPS
+  Native it goes by the hardware alone, and says so.
+- **In the game: the last session** shows what PushFPS Native measured inside the game: the game's own
+  frame rate and its slow moments, what was shown, and what frame generation cost.
+- **Share these settings** copies the game's settings as a preset, a few lines of text, and reads one
+  someone gave you. Every change is shown before it is made. A preset holds names and numbers about the
+  game's look and frame generation; it never changes your keys, your recordings, your folders or what is
+  switched on ([what a preset is](docs/GAME_FILES.md)).
+- **If the game does not start, or does not look right**: Switch off, Repair and Remove, none of which
+  starts the game, and **Write a report**, which makes one text file for whoever helps you: the PC in a
+  few words, what the app finds about the game, its settings, what it ran at and the end of the logs. It
+  holds neither your Windows user name nor your folders, and the app sends it nowhere.
+
 ## In the game
 
-| Tab | What you can change |
+**Ctrl+Shift+N** opens the menu: one page of cards that fold, each feature with its switch on its card.
+
+| Card | What you can change |
 |---|---|
 | Frame generation | Off, 2X, 3X, 4X or adaptive (and its target); the game's depth; motion too fast to follow; Lower delay; pacing (V-Sync or VRR); keeping still pixels real; the game's frame rate limit |
-| HDR | Native HDR on or off; peak brightness; paper white; highlights; colour; the game's gamma |
+| AI picture enhancement | On or off; the look; the size the model works at; strength, tone, detail, colour and the fine-tuning; a split view to compare |
+| Native HDR | On or off; peak brightness; paper white; highlights; colour; the game's gamma |
 | Picture | Sharpening; brightness; contrast; saturation |
-| Recording | Start and stop, markers, the instant replay and its length, comparison clips (layout, length, size, quality); size, 9:16, quality, frame rate, HEVC, the game's sound, the microphone |
-| Overlay | The frame rate readout and its corner; the menu's key and size; the start-up notice |
-| About | Version, what the game uses, the safety notice, turning PushFPS Native off for this game |
+| Recording | Start and stop, markers, the instant replay and its length, comparison clips (layout, length, size, quality, labels); size, 9:16, quality, frame rate, HEVC, the game's sound, the microphone; files in parts and the encoder by hand |
+| Readout and keys | The frame rate readout and its corner; the menu's key and size; the start-up notice |
+| About and safety | Version, what the game uses, the safety notice, turning PushFPS Native off for this game |
+
+**AI picture enhancement** is PushFPS's feature of that name, inside the game: a model of NVIDIA's goes
+over every frame before frames are made in between. It runs on NVIDIA RTX cards, in 64-bit games, and
+uses the model's file that an installed [PushFPS](https://github.com/DosukaSOL/PushFPS) already has on
+your PC; PushFPS Native brings no copy of it and downloads nothing
+([what is loaded, and how it is checked](docs/AI_PICTURE_ENHANCEMENT.md)). It costs frames, more the
+larger the picture the model works at.
 
 Esc closes the menu. While it is open, the game gets no mouse or keyboard input. Settings are stored per
 game in `%LOCALAPPDATA%\PushFPS Native\games\` and can also be changed in the app, also while the game runs.
@@ -198,6 +258,8 @@ as you see it, made frames, sharpening and colour included, never the menu.
   game says so.
 - **A long recording in parts**: a new file every so many minutes, or when a file reaches a size. One part
   ends and the next begins with the same frame, so nothing is missing between them.
+- A recording stops by itself, and is saved, before the drive is full; the instant replay goes off and
+  frees its pieces, and comes back when there is room.
 - A recording is written so that it stays playable even if the game crashes, and is made a standard MP4
   when it stops. "Saved" is only said of a file that is there and opens; when a step fails, what was
   recorded is kept and the game tells you its name and why ([how a file is finished](docs/RECORDING.md)).
@@ -261,7 +323,11 @@ feature in purpose, and it works on every graphics card.
   check (once a day, which you can turn off): it downloads only PushFPS Native's own releases from this
   repository, and installs one only when its signature matches the key built into the app and every file
   matches the signed checksums. It never downloads anything made by anyone else. No account, no analytics.
-- It writes to `%LOCALAPPDATA%\PushFPS Native` (each game's settings, a log, the replay's pieces), to
+- An update can be taken back: the version before is kept on your PC, the app goes back to it by itself
+  when a new version does not start, and *Go back* is in the app's settings
+  ([how an update is put in place](docs/UPDATES.md)).
+- It writes to `%LOCALAPPDATA%\PushFPS Native` (each game's settings, its log and what it last ran at, the
+  replay's pieces, reports you asked for), to
   `%LOCALAPPDATA%\Programs\PushFPS Native` when you install the app, and to your recordings folder.
 - Its logs stay on your PC, and they never hold your Windows user name: your own folder
   (`C:\Users\<you>`) is written as `%USERPROFILE%` in every line, so a log you send to someone or post
@@ -290,8 +356,12 @@ More in [SECURITY.md](SECURITY.md), including how to check a download's signatur
   quirks with them can show. OpenGL and Vulkan games share their frames with PushFPS Native on the
   graphics card when the driver allows it, and otherwise through the processor, which costs more at high
   resolutions.
-- If a game does not start, or looks wrong, remove PushFPS Native from it and tell us which game it was.
-  The log for that game is in `%LOCALAPPDATA%\PushFPS Native\logs\`.
+- If a game does not start, or looks wrong, switch PushFPS Native off for it or remove it in the app
+  (neither starts the game), and tell us which game it was: **Write a report** on the game's page makes
+  the text file to send. The log for that game is in `%LOCALAPPDATA%\PushFPS Native\logs\`.
+- **Where it has run.** Every build runs all of it on Windows' software renderer, with no graphics card;
+  on a real card it has run on very few PCs so far. [What has run where](docs/COMPATIBILITY_MATRIX.md),
+  [what was measured](docs/PERFORMANCE_RESULTS.md), [what is not built yet](docs/ROADMAP.md).
 
 ## Building from source
 
