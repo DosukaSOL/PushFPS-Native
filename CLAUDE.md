@@ -206,6 +206,20 @@ https://github.com/DosukaSOL/PushFPS-Native. Website: https://dosukasol.github.i
   frame's pixels is in the plain loop as well as in `process()`. Assert the count before replacing.
 - Gather returns (x0,y1), (x1,y1), (x1,y0), (x0,y0) in x, y, z, w; it is taken at the four texels' shared
   corner so the hardware picks exactly them.
+- A made-up name in a test is made up. An example of "a user's name" in `tests/unit/ReportTests.cpp` was the
+  owner's own first name, in eight pushed commits of four branches; they were rewritten before anything
+  reached `dev` or `main`, and GitHub keeps the replaced commits reachable by their number until its support
+  removes them. Before every push, search the tree and every commit about to be pushed for anything that
+  names the owner, a tester, their PC or their accounts, test strings and comments included.
+- A pass mark for an average is for a run long enough to have one. The first release build of 1.2.0 failed,
+  and published nothing, on "more than 5 dB closer to the truth than a blend on average" over the four made
+  frames that had a truth in one run (AI picture enhancement: only the frames before the model starts have
+  one; three builds had two such frames and passed with 5.14 dB, the fourth had four and 4.96 dB). Fewer
+  than `kFramesForAnAverage` frames are held to a floor each (`tests/integration/CheckFrames.cpp`). A check
+  whose sample depends on the build machine's timing needs a mark that holds for every sample it can get.
+- A release build can fail where its pull request's builds passed: it is a new run on a machine with its own
+  timing. A failed build publishes nothing; fix the cause, push, dispatch again (1.2.0: build 47727291678
+  failed, 47728474194 published).
 
 ## Building and testing
 

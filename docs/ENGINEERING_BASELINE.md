@@ -78,7 +78,8 @@ in it ran on GitHub's Windows machine with Windows' software renderer, never on 
 in a real game.
 
 "Release 1.2.0's build" in the rows below is run 47723372187 (the last build of the release's pull
-request: every step passed) and the release build that ran the same steps again on `main`. The first
+request: every step passed) and the release build, 47728474194, that ran the same steps again on `main`
+(1086 checks passed, none failed; the checksum list's signature verified with the app's key). The first
 release build, 47727291678, failed one check and published nothing: with AI picture enhancement only the
 made frames before the model starts have a true frame to compare with, there were four of them where
 three builds had two, and their average gain over a blend was 4.96 dB against a pass mark of 5 that is
