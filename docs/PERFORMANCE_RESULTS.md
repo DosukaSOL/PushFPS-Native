@@ -23,8 +23,14 @@ should stand between two frames can be drawn exactly:
 
 | | |
 |---|---|
-| A made frame is closer to the true frame than a plain blend of the two frames by | 5.1 to 5.8 dB on average, per run |
+| A made frame is closer to the true frame than a plain blend of the two frames by | 5.2 to 5.7 dB on average, in runs of 35 made frames and more (the pass mark is 5 dB) |
+| The same for the first made frames of a session, each by itself | 4.5 to 5.6 dB (the pass mark for a run of fewer than 8 such frames is 3 dB each) |
 | A HUD that stands still, once it has stood still a few frames | off by about 0.0004 of full scale (the pass mark is 0.02) |
+
+A session's first made frames gain less than its later ones: nothing has stood still long enough to be held
+yet. With AI picture enhancement only the frames before the model starts have a true frame to compare with,
+two to four of them as the build machine's timing has it; their average was 5.14 dB in three builds and
+4.96 dB in a fourth, which is why so few frames are held to a floor each and not to a run's average.
 
 **Where a made frame is worst** (`src/fg/Quality.h`; build 47718564472, the Direct3D 11 and 12 runs at
 2X to 4X, 36 or 37 made frames each):

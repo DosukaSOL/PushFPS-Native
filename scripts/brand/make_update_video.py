@@ -98,7 +98,7 @@ def title(lt):
     a2 = M.out_cubic(M.at(lt, BEAT, BEAT + 0.4))
     M.text(img, (124, 580 + (1 - a2) * 16), "Finds your games.", M.SEMI(50), M.TEXT, a2)
     a3 = M.out_cubic(M.at(lt, 2 * BEAT, 2 * BEAT + 0.4))
-    M.text(img, (124, 648 + (1 - a3) * 16), "Sets itself up.", M.SEMI(50), M.TEXT, a3)
+    M.text(img, (124, 648 + (1 - a3) * 16), "Proposes its own settings.", M.SEMI(50), M.TEXT, a3)
     M.text(img, (W - 60 - (fr.width - 2 * pad) // 2, H - 64), TEST_GAMES, M.REG(24), M.MUTED, 0.85 * M.out_cubic(M.at(lt, 0.6, 1.1)), "ma")
     return img
 

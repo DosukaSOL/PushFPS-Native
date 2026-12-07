@@ -77,8 +77,14 @@ One row per finding that a pull request changed. "Evidence" is the build that ra
 in it ran on GitHub's Windows machine with Windows' software renderer, never on a real graphics card or
 in a real game.
 
-"Release 1.2.0's build" in the rows below is run 47723372187 (the release commit on its pull
-request: every step passed) and the release build that ran the same steps again on `main`.
+"Release 1.2.0's build" in the rows below is run 47723372187 (the last build of the release's pull
+request: every step passed) and the release build that ran the same steps again on `main`. The first
+release build, 47727291678, failed one check and published nothing: with AI picture enhancement only the
+made frames before the model starts have a true frame to compare with, there were four of them where
+three builds had two, and their average gain over a blend was 4.96 dB against a pass mark of 5 that is
+meant for a whole run. So few frames are held to a floor each now (`tests/integration/CheckFrames.cpp`,
+`docs/PERFORMANCE_RESULTS.md`); nothing but that check, a made-up name in a test and documents differs
+between the two builds.
 
 | Finding | Status now | Pull request | Evidence | Not tested |
 |---|---|---|---|---|
