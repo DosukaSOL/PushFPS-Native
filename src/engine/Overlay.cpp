@@ -16,6 +16,7 @@
 #include "../core/Log.h"
 #include "../hooks/Hooks.h"
 #include "Input.h"
+#include "../ui/UiErrors.h"
 #include "Ui.h"
 
 namespace pfn {
@@ -54,6 +55,11 @@ bool Overlay::init(ID3D11Device* device, ID3D11DeviceContext* ctx, HWND hwnd, st
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;            // nothing is written into the game's folder
     io.LogFilename = nullptr;
+    // A mistake in the menu's own drawing goes to the game's log, never as ImGui's red box over a game
+    // (src/ui/UiErrors.h); the build looks for the line in the logs of the runs it photographs.
+    kit::ownErrors([](ImGuiContext*, void*, const char* msg) {
+        if (kit::newError(msg)) PFN_LOG("interface: a mistake in the menu's own drawing: %s", msg);
+    }, GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_DIR", nullptr, 0) > 0);
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     wchar_t windows[MAX_PATH] = {};

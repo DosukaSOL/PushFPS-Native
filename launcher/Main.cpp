@@ -48,6 +48,7 @@
 #include "../src/core/Optimizer.h"
 #include "../src/core/Preset.h"
 #include "../src/core/Report.h"
+#include "../src/ui/UiErrors.h"
 #include "../src/core/Paths.h"
 #include "../src/core/SessionReport.h"
 #include "../src/core/Settings.h"
@@ -244,6 +245,24 @@ std::string endOfFile(const std::wstring& path, size_t most) {
     }
     CloseHandle(f);
     return out;
+}
+
+// A mistake in the app's own drawing, as ImGui tells it (src/ui/UiErrors.h): into the app's log, each once;
+// in a test run also into ui-errors.txt in the test's folder.
+void uiMistake(ImGuiContext*, void*, const char* msg) {
+    if (!kit::newError(msg)) return;
+    std::string line = msg;
+    for (char& c : line)
+        if (c == '\n' || c == '\r') c = ' ';
+    appLog(L"interface", L"", 1, paths::widen("a mistake in the app's own drawing: " + line));
+    wchar_t dir[1024] = {};
+    const DWORD n = GetEnvironmentVariableW(L"PUSHFPS_NATIVE_TEST_DIR", dir, 1024);
+    if (n == 0 || n >= 1024) return;
+    CreateDirectoryW(dir, nullptr);
+    const std::wstring file = std::wstring(dir) + L"\\ui-errors.txt";
+    std::string had;
+    paths::readFile(file, had, 64 * 1024);
+    paths::writeFileAtomically(file, had + line + "\r\n");
 }
 
 // A report about one game (src/core/Report.h): written to a text file in PushFPS Native's data folder, for the
@@ -1989,7 +2008,10 @@ void drawOptimise(Ui& ui) {
             ui.makePlan();
             ui.optimiseOpen = true;
         }
-        ImGui::SetCursorScreenPos(after);
+        // Back under the words. An item is put down there: a cursor moved past what was drawn and left
+        // there is a mistake to ImGui (it showed its red box over every page of the app).
+        ImGui::SetCursorScreenPos(ImVec2(after.x, after.y - ImGui::GetStyle().ItemSpacing.y));
+        ImGui::Dummy(ImVec2(0, 0));
     });
 }
 
@@ -3022,6 +3044,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
+    // A mistake in the app's own drawing goes to the log, never as ImGui's red box to a person; a test run
+    // keeps the box for its pictures and writes the note the build fails on (src/ui/UiErrors.h).
+    kit::ownErrors(uiMistake, shot.on);
     wchar_t windows[MAX_PATH] = {};
     GetWindowsDirectoryW(windows, MAX_PATH);
     const std::string font = paths::narrow(std::wstring(windows) + L"\\Fonts\\segoeui.ttf");

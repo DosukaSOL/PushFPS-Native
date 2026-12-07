@@ -1776,6 +1776,8 @@ jobs:
           # 0 to 6: the menu opened on one of its cards (the numbers its tabs once had); 7: every card folded;
           # 8 and 9: the settings that come up before a comparison clip and before a recording. Then three
           # of them again in a 1080p game, where the menu is larger.
+          $log = Get-NativeLog "$env:TESTS\TestGame11.exe"
+          $mistakes = @()
           $shots = @()
           foreach ($tab in 0..9) { $shots += @{ tab = $tab; size = "1280x720"; name = "tab$tab" } }
           foreach ($tab in 0, 6, 8) { $shots += @{ tab = $tab; size = "1920x1080"; name = "hd-tab$tab" } }
@@ -1790,8 +1792,15 @@ jobs:
             & "$env:TESTS\TestGame11.exe" --frames 32 --size $shot.size --no-resize --pretty
             if ($LASTEXITCODE -ne 0) { throw "menu run $($shot.name)" }
             python scripts/raw_to_png.py $dir "screenshots" $shot.name
+            # A mistake in how the menu is put together is ImGui's to notice; the game's log has a line for
+            # each (src/ui/UiErrors.h).
+            $mistakes += @(Select-String -Path $log -Pattern "a mistake in the menu's own drawing" -SimpleMatch | ForEach-Object { "$($shot.name): $($_.Line)" })
           }
           Get-ChildItem screenshots
+          # The pictures are all taken first, so that they show it; then the build fails. A person never
+          # gets ImGui's red box, and the build never lets a mistake by.
+          if ($mistakes.Count) { $mistakes | Select-Object -Unique | ForEach-Object { Write-Host "::error::$_" }; throw "the menu's drawing has mistakes ImGui noticed" }
+          exit 0
 
       - name: Screenshots of the app
         shell: pwsh
@@ -1828,6 +1837,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the game for the pictures did not run" }
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(0, 0)
+          $mistakes = @()
           # fold: a bit for each of a game's cards that is folded (2047: all of them).
           Set-Content "$root\preset.txt" "PushFPS Native preset 1`n; Game: Lantern Bay.exe`nFrameGeneration=3`nFastMotion=2`nNativeHDR=1`nPaperWhite=240`nSharpen=0.35`nEnhanceTone=80`nGamePath=C:\x.exe`nMenuKey=27`n" -NoNewline
           $shots = @(
@@ -1854,6 +1864,7 @@ jobs:
             if ($code -ne 0) { throw "the app's picture $($shot.name): exit code $code" }
             python scripts/raw_to_png.py $dir "screenshots" $shot.name
             if (-not (Test-Path "screenshots\$($shot.name)-1.png")) { throw "no picture of $($shot.name)" }
+            if (Test-Path "$dir\ui-errors.txt") { $mistakes += "$($shot.name): $((Get-Content "$dir\ui-errors.txt" -Raw).Trim())" }
           }
           # The list as it fills by itself: the pretend stores of the step before (their games stand
           # beside the ones given here), a found game chosen, and one whose program the records do not name.
@@ -1866,11 +1877,16 @@ jobs:
             if ($code -ne 0) { throw "the app's picture $($shot.name): exit code $code" }
             python scripts/raw_to_png.py $dir "screenshots" $shot.name
             if (-not (Test-Path "screenshots\$($shot.name)-1.png")) { throw "no picture of $($shot.name)" }
+            if (Test-Path "$dir\ui-errors.txt") { $mistakes += "$($shot.name): $((Get-Content "$dir\ui-errors.txt" -Raw).Trim())" }
           }
           Remove-Item Env:PUSHFPS_NATIVE_TEST_SOURCES, Env:PUSHFPS_NATIVE_TEST_STEAM
           Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
           $null = Invoke-NativeApp @("--remove", "`"$root\Meadow Keep\MeadowKeep.exe`"")
           Get-ChildItem screenshots
+          # A mistake in how the app's window is put together is ImGui's to notice, and the app writes each
+          # one down (src/ui/UiErrors.h). The pictures are all taken first, so that they show it; then the
+          # build fails. (ImGui's red box stood over every page of the app for a day before a picture was looked at.)
+          if ($mistakes.Count) { $mistakes | ForEach-Object { Write-Host "::error::$_" }; throw "the app's drawing has mistakes ImGui noticed, in $($mistakes.Count) pictures" }
           exit 0
 
       - name: Package
