@@ -26,9 +26,20 @@ should stand between two frames can be drawn exactly:
 | A made frame is closer to the true frame than a plain blend of the two frames by | 5.1 to 5.8 dB on average, per run |
 | A HUD that stands still, once it has stood still a few frames | off by about 0.0004 of full scale (the pass mark is 0.02) |
 
-From this release on each run also prints the least accurate of 16 x 9 places of every made frame, the
-structural similarity and the worst tenth of the frames (`src/fg/Quality.h`); those lines are in each
-build's log.
+**Where a made frame is worst** (`src/fg/Quality.h`; build 47718564472, the Direct3D 11 and 12 runs at
+2X to 4X, 36 or 37 made frames each):
+
+| Against the true frame | A made frame | A plain blend |
+|---|---|---|
+| Structural similarity (1 = the same picture), average | 0.925 | 0.420 |
+| the same, the worst tenth of the frames | 0.901 | 0.408 |
+| The whole frame's PSNR, average | 26.8 dB (the worst tenth 24.9 dB) | 22 to 23 dB |
+| The least accurate of 16 x 9 places of a frame, average | 13.5 to 13.9 dB | 12.9 to 13.1 dB |
+| the same, the worst tenth of the frames | 12.2 dB | 12.0 dB |
+
+The last two rows are the reason these are measured: in the place of the test scene that the frame
+generation follows worst, a made frame is hardly better than a blend, and the frame's average does not
+show it. No pass mark hangs on these numbers yet.
 
 **Recording** (Windows' software encoder, 320 x 184 test picture):
 

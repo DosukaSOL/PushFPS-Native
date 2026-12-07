@@ -299,7 +299,23 @@ std::wstring writeReport(const std::wstring& exe, std::wstring& why) {
         if (found[i] == ',' && i + 1 < found.size() && found[i + 1] == '"') { lines += '\n'; continue; }
         lines += found[i];
     }
-    p.found = lines;
+    // "name":"value" as a person reads it: name: value.
+    std::string plain;
+    size_t at = 0;
+    while (at < lines.size()) {
+        size_t end = lines.find('\n', at);
+        if (end == std::string::npos) end = lines.size();
+        std::string line = lines.substr(at, end - at);
+        at = end + 1;
+        const size_t colon = line.find("\":");
+        if (!line.empty() && line[0] == '"' && colon != std::string::npos) {
+            std::string value = line.substr(colon + 2);
+            if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+            line = line.substr(1, colon - 1) + ": " + (value.empty() ? std::string("(none)") : value);
+        }
+        plain += line + "\n";
+    }
+    p.found = plain;
     paths::readFile(files.readFrom.empty() ? files.settings : files.readFrom, p.settings, 256 * 1024);
     paths::readFile(files.session, p.session, 64 * 1024);
     p.gameLog = endOfFile(files.log, 256 * 1024);

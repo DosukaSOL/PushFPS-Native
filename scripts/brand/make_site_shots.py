@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MENU_BOX = (222, 78, 1058, 612)          # the menu in a 1280 x 720 picture, without its foot strip
 MENU = {"fg": "tab0-2", "ai": "tab6-2", "hdr": "tab1-2", "picture": "tab2-2", "recording": "tab5-2", "overlay": "tab3-2", "about": "tab4-2"}
 README_MENU = {"menu": "tab0-2", "menu-recording": "tab5-2", "menu-hdr": "tab1-2", "menu-picture": "tab2-2", "menu-ai": "tab6-2"}
-APP = {"app": "app-game-1", "app-found": "app-found-1", "app-optimise": "app-optimise-1", "app-share": "app-share-1", "app-session": "app-session-1"}
+APP = {"app": "app-site-1", "app-share": "app-share-1"}
 
 
 def main():

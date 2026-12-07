@@ -1844,7 +1844,7 @@ jobs:
             @{ name = "app-game"; more = @() },
             @{ name = "app-folded"; more = @("--fold", "2047") },
             @{ name = "app-recording"; more = @("--fold", "2015") },
-            @{ name = "app-share"; more = @("--fold", "1023", "--preset", "$root\preset.txt") },
+            @{ name = "app-share"; more = @("--fold", "1023", "--preset", "$root\preset.txt", "--size", "1280x1400") },
             @{ name = "app-not-installed"; more = @("--select", "1") },
             @{ name = "app-blocked"; more = @("--select", "4") },
             @{ name = "app-banner"; more = @("--banner", "--fold", "2044") },
@@ -1870,7 +1870,10 @@ jobs:
           # beside the ones given here), a found game chosen, and one whose program the records do not name.
           $env:PUSHFPS_NATIVE_TEST_SOURCES = "$env:RUNNER_TEMP\found\sources"
           $env:PUSHFPS_NATIVE_TEST_STEAM = "$env:RUNNER_TEMP\found\steam"
-          foreach ($shot in @(@{ name = "app-found"; more = @() }, @{ name = "app-found-wide"; more = @("--size", "1920x1080") }, @{ name = "app-settings"; more = @("--sheet", "app") })) {
+          # (app-site: a game PushFPS Native is not in yet, chosen. Its page has no frame rates of the build
+          # machine's in it, which is why the README, the website and the film use this one.)
+          foreach ($shot in @(@{ name = "app-found"; more = @() }, @{ name = "app-found-wide"; more = @("--size", "1920x1080") }, @{ name = "app-settings"; more = @("--sheet", "app") },
+                              @{ name = "app-site"; more = @("--select", "1") })) {
             $dir = "$env:RUNNER_TEMP\shot-$($shot.name)"
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $code = Invoke-NativeApp (@("--shot") + $shot.more + $list)
@@ -2243,7 +2246,7 @@ jobs:
           $text = Get-Content $file -Raw
           Write-Host "$((Get-Item $file).Length) bytes; its first lines:"
           ($text -split "`r?`n") | Select-Object -First 30 | ForEach-Object { Write-Host "  $_" }
-          foreach ($want in "PushFPS Native: a report about one game", "Nothing was sent to anyone", "== This PC", "The game: TestGame11.exe", "FrameGeneration=", '"dxgi":"ours"', "swapchain: Direct3D 11", "install") {
+          foreach ($want in "PushFPS Native: a report about one game", "Nothing was sent to anyone", "== This PC", "The game: TestGame11.exe", "FrameGeneration=", "dxgi: ours", "graphics: Direct3D 11", "swapchain: Direct3D 11", "install") {
             if (-not $text.Contains($want)) { throw "the report lacks '$want'" }
           }
           foreach ($no in $env:USERNAME, $env:COMPUTERNAME, "A Folder With A Telling Name", "GamePath=", "RecordFolder=", "$env:RUNNER_TEMP") {
