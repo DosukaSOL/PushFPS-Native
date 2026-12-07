@@ -77,6 +77,9 @@ One row per finding that a pull request changed. "Evidence" is the build that ra
 in it ran on GitHub's Windows machine with Windows' software renderer, never on a real graphics card or
 in a real game.
 
+"Release 1.2.0's build" in the rows below is run 47723372187 (the release commit on its pull
+request: every step passed) and the release build that ran the same steps again on `main`.
+
 | Finding | Status now | Pull request | Evidence | Not tested |
 |---|---|---|---|---|
 | P0-01 `DllMain` loads libraries under the loader lock | FIXED: `DllMain` loads nothing; the real library and a kept mod are loaded at the first call of any export, with no lock of PushFPS Native's held while Windows loads | #1 | Build 47676087052: `ProxyProbe` (all five libraries, the first call from 16 threads at once: 209 answers equal to System32's, on x64 and x86; 100 starts with none failing; nothing loaded before the first call), a kept mod calling back from its own `DllMain` | Application Verifier; a real game; real ReShade or Special K |

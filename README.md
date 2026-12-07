@@ -32,7 +32,9 @@ from how the game really runs there.
 
 <img src="assets/screenshots/menu-recording.png" alt="The menu's recording card: record, comparison clips, size, picture quality, sound and the instant replay" width="424"> <img src="assets/screenshots/menu-ai.png" alt="The menu's AI picture enhancement card: the look, tone, detail and the size the model works at" width="424">
 
-<sub>The menu as the build photographs it, on Windows' software renderer.</sub>
+<img src="assets/screenshots/app.png" alt="The PushFPS Native app: the games found on this PC at the left, red while PushFPS Native is not in them and green when it is; the chosen game's page at the right, with Optimise this game" width="836">
+
+<sub>The menu and the app as the build photographs them, on Windows' software renderer; the games in the app's list are the build's test games.</sub>
 
 </div>
 

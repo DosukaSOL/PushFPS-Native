@@ -8,7 +8,7 @@ a scene, each on a bar of the music; the safety rule; the links. The music is no
 track is fitted to the film's bars with fit_music() (its tempo is measured, it is stretched without
 changing its pitch, and its drop is put where the logo intro ends).
 
-  python3 scripts/brand/make_update_video.py --shots <the build's pictures> --music <track> --out film.mp4
+  python3 scripts/brand/make_update_video.py --shots <the build's pictures> --music <track> --out film.mp4 [--drop 9.84]
   python3 scripts/brand/make_update_video.py --shots <...> --still 20.5 frame.png
 
 Every picture of the interface is the build's own photograph (the `screenshots` branch): the menu cut to
@@ -35,7 +35,8 @@ W, H, FPS = M.W, M.H, M.FPS
 BEAT, DROP, TOTAL, bar = M.BEAT, M.DROP, M.TOTAL, M.bar
 MENU_BOX_HD = (439, 187, 1481, 856)       # the menu in a 1920 x 1080 picture, without its foot strip
 MENU_BOX = (222, 78, 1058, 612)           # and in a 1280 x 720 one
-SHARE_BOX = (346, 104, 1266, 700)         # the right side of the app with the "Share these settings" card open
+SHARE_BOX = (330, 856, 1270, 1366)        # the "Share these settings" card with a preset read, in the app's tall picture
+PAGE_BOX = (330, 130, 1270, 660)          # a game's page: Install, the Optimise band, the "This game" card
 ARGS = None
 VERSION = "1.2"
 
@@ -139,7 +140,7 @@ SCENES = [
     (bar(2), bar(4), feature("It finds your games", "Read from the stores' own records on your PC. Red: not in it yet. Green: PushFPS Native is in.",
                              "app-site-1", crop=(0, 0, 900, 562), width=1040, note=TEST_GAMES)),
     (bar(4), bar(6), feature("Optimise this game", "It reads your PC and how the game really runs, then proposes the settings. Undo puts them back.",
-                             "app-site-1", side="left", crop=(346, 104, 1266, 560), width=1040, note=TEST_GAMES)),
+                             "app-site-1", side="left", crop=PAGE_BOX, width=1040, note=TEST_GAMES)),
     (bar(6), bar(8), any_card),
     (bar(8), bar(10), feature("A new menu in the game", "Ctrl+Shift+N. Cards that fold. Frame generation 2X to 4X, or adaptive.",
                               "hd-tab0-2", crop=MENU_BOX_HD)),
@@ -248,6 +249,9 @@ def main():
     out_dir = Path(ARGS.out).parent / "scenes"; out_dir.mkdir(parents=True, exist_ok=True)
     todo = [int(x) for x in ARGS.scenes.split(",")] if ARGS.scenes else range(len(SCENES))
     for k in todo: print("scene", k, render_scene(k, out_dir), flush=True)
+    missing = [k for k in range(len(SCENES)) if not (out_dir / f"scene{k:02d}.mp4").exists()]
+    if missing:
+        print("scenes not rendered yet:", missing); return
     (out_dir / "list.txt").write_text("".join(f"file 'scene{k:02d}.mp4'\n" for k in range(len(SCENES))))
     silent = out_dir / "silent.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(out_dir / "list.txt"), "-c", "copy", str(silent)], check=True)

@@ -104,7 +104,8 @@ p { margin: 0 0 14px; }
 .checks li::before { content: ""; position: absolute; left: 0; top: 7px; width: 14px; height: 8px; border-left: 3px solid var(--amber); border-bottom: 3px solid var(--amber); transform: rotate(-45deg); }
 
 /* Features */
-.features, .menu-shot, .install, .how, .hdr, .faq { padding: 84px 0 0; }
+.features, .menu-shot, .app-shot, .install, .how, .hdr, .faq { padding: 84px 0 0; }
+.app-shot img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line-2); margin-top: 14px; }
 .feature-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 56px; margin: 8px 0 0; }
 .feature-list > div { border-top: 1px solid var(--line); padding: 20px 0 22px; }
 .feature-list dt { font: 600 22px var(--display); margin-bottom: 6px; }
