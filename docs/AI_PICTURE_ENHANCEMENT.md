@@ -208,8 +208,12 @@ the files were found and accepted, the core started for PushFPS Native's device 
 and pictures came out. What was seen: the picture looked unsteady, and the frame rate went from about 200
 to about 70. The log shows the model worked at the game's own size, 4K, for the whole session (four
 times the work of the default), and that build gave the model no motion. As the game closed, stopping the
-core ended in a fault inside NVIDIA's file, which the guard caught. Nothing of what was changed since (the
-motion, the priorities, the core left started) has been run on a real card.
+core ended in a fault inside NVIDIA's file, which the guard caught.
+
+**Since then** (7 December 2026): the project's owner reports everything tested on five RTX cards (RTX
+5090, 5070, 4080, 4070 and 2080; `docs/COMPATIBILITY_MATRIX.md`). The report has no notes: whether the
+picture is steady with the motion the model is given now, what it costs at which size, and whether closing
+a game is clean with the core left started, are not on record.
 
 **What the build cannot say:** anything about NVIDIA's real model on a real card. Not checked by any build:
 

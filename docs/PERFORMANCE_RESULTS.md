@@ -68,6 +68,10 @@ That is one game, one card, one setting, read off a frame rate counter. The mode
 size it works at ("The model works at" in the menu: up to 1080p is a quarter of the work of 4K). Frame generation's
 own cost on that card was not written down.
 
+The six cards PushFPS Native was tested on (`docs/COMPATIBILITY_MATRIX.md`: the owner's word, 7 December
+2026) came without a measured number, so there is no row for any of them here. A number goes into this
+document only when somebody measured it, with the card, the game, the size and the setting.
+
 ## What is not here, and why
 
 - **Frame rates and frame generation's cost on a range of cards**: not measured. The in-game readout and

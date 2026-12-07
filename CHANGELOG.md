@@ -3,6 +3,12 @@
 What changed in each release, newest first. The full notes of a release are in
 `packaging/release-notes/`.
 
+## After 1.2.0
+
+- The graphics cards PushFPS Native has been tested on are listed in the README, on the website and in
+  `docs/COMPATIBILITY_MATRIX.md`: GeForce RTX 5090, RTX 5070, RTX 4080, RTX 4070 and RTX 2080, and Radeon
+  RX 9070 XT. Documents only; the program is 1.2.0's.
+
 ## 1.2.0
 
 **The app**

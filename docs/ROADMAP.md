@@ -28,7 +28,7 @@ there is no half-built feature in it.
 | Changing a game's own graphics options from "Optimise this game" | Not built on purpose. It proposes PushFPS Native's settings and gives advice for the game's own | Knowledge of each game's settings files; written blind it could break a game's settings |
 | Games from the Xbox app and itch.io in the list | Not found by themselves; "Add a game" takes them | Their records read on a real PC |
 | A list of games tested on real hardware, shown in the app | The list is empty, and no game is called verified from a guess | Reports from real PCs (`docs/COMPATIBILITY_MATRIX.md`) |
-| A page of measured results per card | `docs/PERFORMANCE_RESULTS.md` holds what was measured: almost nothing on real cards yet | Measurements |
+| A page of measured results per card | `docs/PERFORMANCE_RESULTS.md` holds what was measured: one observation on a real card. The cards it was tested on (`docs/COMPATIBILITY_MATRIX.md`) came without numbers | Measurements |
 
 ## Research, not started
 

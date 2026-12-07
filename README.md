@@ -132,10 +132,24 @@ maker is needed or included; the frame generation and the HDR conversion are Pus
 - Windows 10 (version 1809 or newer) or Windows 11, 64-bit. Direct3D 8 and 9 games need Windows 10
   version 2004 or newer (they are shown through Windows' own Direct3D 9 on 12); on an older Windows they
   run untouched.
-- A graphics card that runs Direct3D 11.
+- A graphics card that runs Direct3D 11, from NVIDIA, AMD or Intel.
 - A game that uses **Direct3D 8, 9, 10, 11 or 12, OpenGL or Vulkan**, 32-bit or 64-bit. The app reads
   which one from the game's program.
 - For Native HDR: an HDR screen with **Use HDR** switched on in Windows' display settings.
+
+### Tested graphics cards
+
+| | |
+|---|---|
+| NVIDIA | GeForce RTX 5090, RTX 5070, RTX 4080, RTX 4070, RTX 2080 |
+| AMD | Radeon RX 9070 XT |
+
+These are the cards PushFPS Native has been tested on with real games. It is a list of what it has run
+on, not a ranking of speed: what frame generation costs depends on the card, and the readout in the game
+shows it for yours. Other cards that run Direct3D 11 are expected to work and are not on the list yet.
+Ran it on another card? **Write a report** on the game's page in the app makes the text file to
+[send us](https://github.com/DosukaSOL/PushFPS-Native/issues). AI picture enhancement needs an NVIDIA RTX
+card.
 
 ## Install
 
@@ -361,8 +375,9 @@ More in [SECURITY.md](SECURITY.md), including how to check a download's signatur
 - If a game does not start, or looks wrong, switch PushFPS Native off for it or remove it in the app
   (neither starts the game), and tell us which game it was: **Write a report** on the game's page makes
   the text file to send. The log for that game is in `%LOCALAPPDATA%\PushFPS Native\logs\`.
-- **Where it has run.** Every build runs all of it on Windows' software renderer, with no graphics card;
-  on a real card it has run on very few PCs so far. [What has run where](docs/COMPATIBILITY_MATRIX.md),
+- **Where it has run.** Every build runs all of it on Windows' software renderer, with no graphics card,
+  and it has been tested on the [graphics cards above](#tested-graphics-cards).
+  [What has run where](docs/COMPATIBILITY_MATRIX.md),
   [what was measured](docs/PERFORMANCE_RESULTS.md), [what is not built yet](docs/ROADMAP.md).
 
 ## Building from source
