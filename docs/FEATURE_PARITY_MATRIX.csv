@@ -11,6 +11,7 @@ Engine,Frame rate limit,src/core/Pacing.h FrameLimiter; src/front/Deliver.h,Core
 Engine,Lower delay,src/front/Deliver.h,none,,untested automatically,DosukaSOL,,Delay is not measured anywhere
 Engine,V-Sync presentation,Engine::show,every CI run through the DLL,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),
 Engine,VRR or tearing presentation,Engine::process (pacing 1),none,,untested automatically,DosukaSOL,,Needs a real screen
+Engine,Even frame timing (off unless switched on),src/core/Pacing.h PresentPhase; Engine::process,"CoreTests (the rule, a simulated 60 FPS game at 2X); CI: TestGame11 at 3X with VRR pacing and the switch on, its frames checked and its log line required",g++; MSVC; WARP,rule tested; engine path run on the software renderer,DosukaSOL,,"Its effect on the picture was measured only in a simulation; nobody has seen it on a real screen. Adaptive mode's path has no automated run (test mode switches adaptive off)"
 Engine,Hand-back to the game's own swapchain,createSwapChainProxy returns S_FALSE,"CI: off switch, anti-cheat, formats not handled",WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),
 Graphics,Direct3D 8 (32-bit),src/front/D3D8.cpp; third_party/d3d8to9,CI: TestGame8 x86 at 2X,WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),Through d3d8to9 and D3D9On12
 Graphics,Direct3D 9 and 9Ex,src/front/D3D9.cpp; Copier12,"CI: TestGame9 x64, x64 Ex, x86",WARP,tested (software renderer),DosukaSOL,CI run 47657143779 (v1.1.0),16-bit formats untested

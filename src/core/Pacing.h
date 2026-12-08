@@ -86,4 +86,61 @@ private:
     double carry_ = 0, ratio_ = 0, last_ = 0;
 };
 
+// Even frame timing (Settings::evenTiming): how long after a real frame's arrival its first frame is
+// shown, learned from how long frames have taken to be ready. Without it the frames of a pair are spread
+// from the moment the engine is ready, so every change in how long that took (a copy that waited, a busy
+// processor) moves the whole pair and makes the gaps between frames uneven. With it they are spread from
+// the arrival plus a delay that almost every frame is ready within: the 95th percentile of the last
+// second's readings. A higher reading raises it at once (a frame that is late is shown late anyway);
+// lower readings bring it down slowly (kLower a reading), so one quick frame does not undo it; with fewer
+// than kFew readings in the last second it stays as it is. Never more than the cap given with each
+// reading, and the caller limits it again for each pair so a pair always ends before the next real frame
+// is due (wait()). The idea is the "pair phase" of the engine PushFPS is built on (Veyra's), written here
+// for a game's own frames. Pure: times in seconds, given by the caller.
+class PresentPhase {
+public:
+    static constexpr int kKeep = 256;           // readings kept (a second at up to 256 frames a second)
+    static constexpr int kFew = 8;              // fewer readings in the last second: the delay is kept
+    static constexpr double kWindow = 1.0;      // readings older than this are not counted
+    static constexpr double kLower = 0.00025;   // how far one reading can bring the delay down
+    static constexpr double kGap = 0.25;        // no reading for this long (a pause): start again
+    static constexpr double kRoom = 0.002;      // what is left free for the presents at the end of a pair
+
+    // A frame that arrived at `arrived` was ready `took` seconds later. `cap`: the most the delay may be.
+    void observe(double arrived, double took, double cap) {
+        if (count_ > 0 && arrived - times_[(next_ + kKeep - 1) % kKeep] > kGap) reset();
+        if (!(took >= 0.0) || !(cap > 0.0)) return;
+        times_[next_] = arrived;
+        took_[next_] = took;
+        next_ = (next_ + 1) % kKeep;
+        count_ = std::min(count_ + 1, kKeep);
+        double recent[kKeep];
+        int n = 0;
+        for (int k = 0; k < count_; ++k) {
+            const int at = (next_ + kKeep - 1 - k) % kKeep;
+            if (arrived - times_[at] > kWindow) break;
+            recent[n++] = took_[at];
+        }
+        if (n < kFew) { delay_ = std::min(delay_, cap); return; }
+        std::sort(recent, recent + n);
+        const double p95 = std::min(recent[int(std::ceil(0.95 * n)) - 1], cap);
+        delay_ = p95 > delay_ ? p95 : std::max(p95, delay_ - kLower);
+    }
+    double delay() const { return delay_; }
+    // How long after its arrival this pair's first frame waits: the delay, but never so long that the pair,
+    // `span` seconds from its first frame to its last, ends later than kRoom before the next real frame is
+    // due, one `interval` after this one.
+    double wait(double interval, double span) const {
+        if (interval <= 0.0) return 0.0;
+        return std::clamp(std::min(delay_, interval - span - kRoom), 0.0, delay_);
+    }
+    void reset() { count_ = 0; next_ = 0; delay_ = 0.0; }
+
+private:
+    double times_[kKeep] = {};
+    double took_[kKeep] = {};
+    int count_ = 0, next_ = 0;
+    double delay_ = 0.0;
+};
+
 }  // namespace pfn

@@ -277,6 +277,10 @@ private:
     OutputClock clock_;                  // adaptive mode: the moments frames are shown at
     float ratio_ = 0;                    // adaptive mode: frames shown per game frame
     FramePacer pacer_;
+    PresentPhase phase_;                 // Even frame timing: how long after its arrival a pair's first frame is shown
+    double startedFrom_ = 0;             // when the presenter could begin this frame: its arrival, or when it was free
+    double evenLogged_ = 0;              // when Even frame timing's delay was last written to the log
+    bool evenLearned_ = false;           // it has learned a delay since it was switched on (said once in the log)
     LARGE_INTEGER freq_{};
     // Display and readout
     bool displayHdr_ = false;

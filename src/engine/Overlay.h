@@ -25,6 +25,7 @@ struct OverlayInfo {
     bool adaptive = false;           // adaptive mode in use: `ratio` frames shown per game frame
     float ratio = 0;
     bool depth = false;              // the game's depth buffer is used for this pair
+    float evenWaitMs = -1;           // Even frame timing: how long a pair's first frame waits after its arrival; -1 not in use
     rec::Status record;              // recording, replay and comparison clips
     enhance::Status enhance;         // AI picture enhancement: running or why not, its cost
     const char* fgWhyNot = "";

@@ -233,7 +233,7 @@ menu, changed here also while the game runs.
 
 | Card | What you can change |
 |---|---|
-| Frame generation | Off, 2X, 3X, 4X or adaptive (and its target); the game's depth; motion too fast to follow; Lower delay; pacing (V-Sync or VRR); keeping still pixels real; the game's frame rate limit |
+| Frame generation | Off, 2X, 3X, 4X or adaptive (and its target); the game's depth; motion too fast to follow; Lower delay; pacing (V-Sync or VRR); Even frame timing; keeping still pixels real; the game's frame rate limit |
 | AI picture enhancement | On or off; the look; the size the model works at; strength, tone, detail, colour and the fine-tuning; a split view to compare |
 | Native HDR | On or off; peak brightness; paper white; highlights; colour; the game's gamma |
 | Picture | Sharpening; brightness; contrast; saturation |
@@ -317,6 +317,11 @@ What that means while you play:
   by the multiplier gives the steadiest picture; the menu has a button for it.
 - **With VRR pacing** frames are shown as soon as they are ready, spread evenly over the game's frame time.
   Use it on a G-SYNC or FreeSync screen.
+- **Even frame timing** (off unless switched on; with VRR pacing or Adaptive): the frames between two of the
+  game's frames are spread from the moment the game's frame arrives plus a short wait that almost every
+  frame is ready within, learned while you play, instead of from the moment each one is ready. The gaps
+  between frames vary less when your processor or graphics card is uneven; the picture comes a few
+  milliseconds later, never more than a quarter of one of the game's frames.
 - Very fast movement, thin things moving in front of other things and see-through effects can show small
   errors in the made frames.
 

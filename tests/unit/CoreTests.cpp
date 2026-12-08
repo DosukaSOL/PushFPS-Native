@@ -36,12 +36,15 @@ int main() {
     }
     {
         Settings s;
-        s.fgMode = 1; s.fgTarget = 144; s.fastMotion = 2; s.useDepth = false; s.lowLatency = true;
+        s.fgMode = 1; s.fgTarget = 144; s.fastMotion = 2; s.useDepth = false; s.lowLatency = true; s.evenTiming = true;
         const Settings r = settings_file::parse(settings_file::write(s));
-        check(r.fgMode == 1 && r.fgTarget == 144 && r.fastMotion == 2 && !r.useDepth && r.lowLatency,
-              "adaptive frame generation, fast motion, depth and Lower delay are written and read back");
+        check(r.fgMode == 1 && r.fgTarget == 144 && r.fastMotion == 2 && !r.useDepth && r.lowLatency && r.evenTiming,
+              "adaptive frame generation, fast motion, depth, Lower delay and Even frame timing are written and read back");
+        Settings off = r;
+        off.switchEverythingOff();
+        check(!off.evenTiming, "a session that was shut off waits for nothing");
         const Settings d = settings_file::parse("FrameGenerationMode=7\nFrameGenerationTarget=9\nFastMotion=-3\n");
-        check(d.fgMode == 1 && d.fgTarget == 30 && d.fastMotion == 0 && d.useDepth && !d.lowLatency,
+        check(d.fgMode == 1 && d.fgTarget == 30 && d.fastMotion == 0 && d.useDepth && !d.lowLatency && !d.evenTiming,
               "their values out of range are brought into range; the rest keep their defaults");
     }
     {
@@ -163,6 +166,69 @@ int main() {
         const int n = q.ticks(4.0, 4, t);
         check(n == 4 && t[0] == 0 && std::fabs(t[1] - 0.25) < 1e-9 && std::fabs(t[3] - 0.75) < 1e-9, "adaptive: 30 FPS at 120 Hz is frame A and three quarters");
         check(q.ticks(1.0, 4, t) == 0, "adaptive: a game at the target rate gets no frames made");
+    }
+    {
+        // Even frame timing: a game at 60 FPS (2X), its frames ready 1.5 to 4.5 ms after they arrive. Spread from
+        // the moment each is ready, the gaps between the frames shown vary with that time; spread from the
+        // arrival plus the learned delay they hardly vary, and no frame waits longer than the cap.
+        unsigned seed = 12345;
+        auto noise = [&]() { seed = seed * 1664525u + 1013904223u; return double(seed >> 8) / double(1u << 24); };   // 0..1
+        const double interval = 1.0 / 60.0;
+        PresentPhase phase;
+        double lastPlain = -1, lastEven = -1, sumPlain = 0, sumPlain2 = 0, sumEven = 0, sumEven2 = 0, worstExtra = 0;
+        int gaps = 0;
+        for (int k = 0; k < 3000; ++k) {
+            const double arrived = k * interval;
+            const double took = 0.0015 + 0.003 * noise() * noise();       // mostly short, now and then long: 95 % within 3.6 ms
+            const double ready = arrived + took;
+            phase.observe(arrived, took, interval / 4);
+            const double plain = ready;
+            const double even = std::max(ready, arrived + phase.wait(interval, interval / 2));
+            worstExtra = std::max(worstExtra, even - plain);
+            if (k > 300) {
+                for (int f = 0; f < 2; ++f) {
+                    const double p = plain + f * interval / 2, e = even + f * interval / 2;
+                    if (lastPlain >= 0) {
+                        const double gp = (p - lastPlain) * 1000, ge = (e - lastEven) * 1000;
+                        sumPlain += gp; sumPlain2 += gp * gp; sumEven += ge; sumEven2 += ge * ge; ++gaps;
+                    }
+                    lastPlain = p; lastEven = e;
+                }
+            }
+        }
+        const double sdPlain = std::sqrt(sumPlain2 / gaps - (sumPlain / gaps) * (sumPlain / gaps));
+        const double sdEven = std::sqrt(sumEven2 / gaps - (sumEven / gaps) * (sumEven / gaps));
+        check(phase.delay() > 0.0033 && phase.delay() < 0.0039, "even timing: the delay is what almost every frame is ready within");
+        check(sdEven < sdPlain * 0.5, "even timing: the gaps between frames vary less than half as much");
+        check(worstExtra <= interval / 4 + 1e-9, "even timing: no frame waits longer than the cap");
+    }
+    {
+        PresentPhase p;
+        double t = 0;
+        for (int k = 0; k < 120; ++k) { p.observe(t, 0.003, 0.004); t += 0.01; }
+        check(std::fabs(p.delay() - 0.003) < 1e-9, "even timing: steady readings give that delay");
+        p.observe(t, 0.0035, 0.004); t += 0.01;
+        check(p.delay() >= 0.003 - 1e-12, "even timing: one reading changes little");
+        for (int k = 0; k < 10; ++k) { p.observe(t, 0.0039, 0.004); t += 0.01; }
+        check(std::fabs(p.delay() - 0.0039) < 1e-9, "even timing: a longer delay is taken at once");
+        for (int k = 0; k < 10; ++k) { p.observe(t, 0.009, 0.004); t += 0.01; }
+        check(std::fabs(p.delay() - 0.004) < 1e-9, "even timing: never more than the cap");
+        for (int k = 0; k < 100; ++k) { p.observe(t, 0.001, 0.004); t += 0.01; }
+        check(p.delay() > 0.002, "even timing: a shorter delay comes down slowly");
+        for (int k = 0; k < 100; ++k) { p.observe(t, 0.001, 0.004); t += 0.01; }
+        check(std::fabs(p.delay() - 0.001) < 1e-9, "even timing: and does come down");
+        for (int k = 0; k < 10; ++k) { p.observe(t, 0.002, 0.004); t += 0.01; }
+        const double kept = p.delay();
+        for (int k = 0; k < 15; ++k) { t += 0.2; p.observe(t, 0.0001, 0.004); }     // five readings a second (a menu)
+        check(std::fabs(p.delay() - kept) < 1e-12 && kept > 0.0015, "even timing: a few readings a second keep it as it is");
+        t += 0.3;
+        p.observe(t, 0.003, 0.004);
+        check(p.delay() == 0.0, "even timing: after a pause it starts again");
+        PresentPhase w;
+        for (int k = 0; k < 60; ++k) w.observe(k * 0.02, 0.005, 0.005);
+        check(std::fabs(w.wait(0.02, 0.01) - 0.005) < 1e-9, "even timing: a pair with room waits the whole delay");
+        check(std::fabs(w.wait(0.02, 0.015) - 0.003) < 1e-9, "even timing: a pair that would end too late waits less");
+        check(w.wait(0.02, 0.019) == 0.0 && w.wait(0.0, 0.0) == 0.0, "even timing: no room, or no interval known: no wait");
     }
     {
         // The scene's depth buffer among a shadow map (another size) and the interface's.

@@ -1646,6 +1646,13 @@ void drawSettings(Ui& ui) {
             changed |= segRow("Pacing", &s.pacing, pacing, 2,
                               "V-Sync: every frame waits for the screen's refresh; smooth on every screen. VRR or tearing (G-SYNC, FreeSync): frames are "
                               "shown as soon as they are ready; without a variable refresh rate screen, tearing lines can show.");
+            changed |= toggleRow("Even frame timing", &s.evenTiming,
+                                 "The frames made between two of the game's frames are spread from the moment each of the game's frames arrives, plus a short "
+                                 "wait that almost every frame is ready within (learned while you play), instead of from the moment each one is ready. "
+                                 "The gaps between frames vary less when the processor or the graphics card is uneven; the picture comes a few "
+                                 "milliseconds later, never more than a quarter of one of the game's frames. Only where frames wait for their moment: "
+                                 "VRR or tearing pacing, and Adaptive.",
+                                 s.evenTiming && s.pacing != 1 && s.fgMode != 1 ? "Only with VRR or tearing, or Adaptive" : nullptr, kWarn);
             int fps = s.fpsLimit;
             if (sliderRow("Frame rate limit for the game", &fps, 0, 240, fps == 0 ? "Off" : "%d FPS",
                           "Holds the game's own frame rate. With frame generation, a limit at the screen's refresh rate divided by the multiplier gives "

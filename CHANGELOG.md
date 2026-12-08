@@ -5,6 +5,13 @@ What changed in each release, newest first. The full notes of a release are in
 
 ## After 1.2.0
 
+- **Even frame timing** (in the game's menu and in the app, off unless switched on): with VRR pacing or
+  Adaptive, the frames between two of the game's frames are spread from the moment the game's frame
+  arrives plus a short learned wait, instead of from the moment each one is ready, so the gaps between
+  frames vary less when the processor or the graphics card is uneven. The idea is the "pair phase" of the
+  engine PushFPS is built on, written here for a game's own frames. Settings key `EvenTiming`.
+- The build checks that every block of constants handed to a shader lies in memory as the shader's
+  constant buffer reads it (`scripts/check_constant_layout.py`).
 - The graphics cards PushFPS Native has been tested on are listed in the README, on the website and in
   `docs/COMPATIBILITY_MATRIX.md`: GeForce RTX 5090, RTX 5070, RTX 4080, RTX 4070 and RTX 2080, and Radeon
   RX 9070 XT. Documents only; the program is 1.2.0's.

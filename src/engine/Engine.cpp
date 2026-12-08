@@ -640,6 +640,7 @@ HRESULT Engine::reshape(UINT width, UINT height, DXGI_FORMAT storage, DXGI_COLOR
     fg_.forget();
     if (enhancer_) enhancer_->forget();
     pacer_.reset();
+    phase_.reset();
     // What it is now, to put back when a step fails. An engine that is unusable already has nothing to put back.
     const UINT wasWidth = width_, wasHeight = height_;
     const DXGI_FORMAT wasStorage = storage_;
@@ -972,6 +973,7 @@ void Engine::presenterLoop() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     while (true) {
         Frame f;
+        const double idleFrom = now();      // a frame that comes after this is begun at once
         {
             std::unique_lock<std::mutex> lock(mutex_);
             cv_.wait(lock, [&] { return quit_ || pauseWanted_ || !queue_.empty(); });
@@ -986,6 +988,10 @@ void Engine::presenterLoop() {
             f = queue_.front();
             queue_.pop_front();
         }
+        // How long a frame takes to be ready is counted from its arrival when the presenter was free for it, and
+        // from when the presenter got to it otherwise: time it spent waiting behind the pair before is not part
+        // of it (and counting it would make Even frame timing's own wait feed itself).
+        startedFrom_ = f.time >= idleFrom ? f.time : now();
         Settings s = Store::get().settings();
         if (test_) test_->override(s);
         if (session::shutOff.load(std::memory_order_relaxed)) s.switchEverythingOff();      // after the test's own settings too
@@ -1314,6 +1320,7 @@ void Engine::process(const Frame& f, const Settings& sIn) {
         info.adaptive = adaptive;
         info.ratio = ratio_;
         info.depth = depthMode != 0;
+        info.evenWaitMs = s.evenTiming && wanted > 1 && (adaptive || s.pacing == 1) ? float(phase_.delay() * 1000.0) : -1.0f;
         info.fgWhyNot = wanted > 1 && m == 1 && held_ >= 0 ? "The game already runs as fast as the screen refreshes: no frames are needed in between."
                         : wanted > 1 && !pair ? "Starting: frames are made from the next pair on." : "";
         info.displayHdr = displayHdr_;
@@ -1369,7 +1376,31 @@ void Engine::process(const Frame& f, const Settings& sIn) {
 
     const bool vrr = s.pacing == 1;
     const UINT tear = tearing_ && !fullscreen_.load() ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    const double base = now();
+    const double ready = now();
+    double base = ready;
+    // Even frame timing: where frames wait for their moment (adaptive, or VRR pacing), a pair is spread from its
+    // arrival plus a learned delay instead of from the moment it is ready, so a frame that took a little longer
+    // does not move the whole pair (Pacing.h PresentPhase). Never so long that the pair ends late.
+    const bool even = s.evenTiming && wanted > 1 && (adaptive || vrr);
+    if (even) {
+        if (pair && interval > 0) {
+            const double span = adaptive ? (ticks[tickCount - 1] - ticks[0]) * interval : pacer_.dueAfter(m, m);
+            phase_.observe(f.time, ready - startedFrom_, interval / 4);
+            base = std::max(ready, f.time + phase_.wait(interval, span));
+        }
+        // In the log when it starts, when it has first learned a delay, and every ten seconds.
+        const bool learned = !evenLearned_ && phase_.delay() > 0;
+        if (learned || evenLogged_ == 0 || ready - evenLogged_ > 10.0) {
+            evenLogged_ = ready;
+            evenLearned_ = evenLearned_ || learned;
+            PFN_LOG("even timing: a pair's first frame waits up to %.2f ms after its arrival (this frame was ready after %.2f ms; the game's frame is %.2f ms)",
+                    phase_.delay() * 1000.0, (ready - startedFrom_) * 1000.0, interval * 1000.0);
+        }
+    } else {
+        phase_.reset();
+        evenLogged_ = 0;
+        evenLearned_ = false;
+    }
     if (pair && adaptive) {
         // Every tick waits for its moment; with vertical sync the present then lands on the next refresh.
         const double first = ticks[0];

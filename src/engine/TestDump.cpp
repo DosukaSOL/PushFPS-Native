@@ -32,7 +32,8 @@ bool TestDump::environmentSettings(Settings& s) {
     if (env(L"PUSHFPS_NATIVE_TEST_DIR").empty()) return false;
     s = Settings{};
     s.fgMultiplier = int(envFloat(L"PUSHFPS_NATIVE_TEST_FG", 2));
-    s.pacing = 0;
+    s.pacing = int(envFloat(L"PUSHFPS_NATIVE_TEST_PACING", 0));
+    s.evenTiming = envFloat(L"PUSHFPS_NATIVE_TEST_EVEN", 0) != 0;
     s.holdStill = envFloat(L"PUSHFPS_NATIVE_TEST_HOLD", 1) != 0;
     s.useDepth = envFloat(L"PUSHFPS_NATIVE_TEST_DEPTH", 1) != 0;
     s.startupNotice = envFloat(L"PUSHFPS_NATIVE_TEST_NOTICE", 0) != 0;

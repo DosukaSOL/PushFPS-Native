@@ -26,6 +26,8 @@ struct Settings {
     int fastMotion = 0;           // motion too fast to follow: 0 make frames anyway, 1 repeat a real frame, 2 blend the two
     bool useDepth = true;         // use the game's depth buffer to tell what is in front, when PushFPS Native finds one
     bool lowLatency = false;      // Lower delay: the game's next frame starts once the card has finished the one before
+    bool evenTiming = false;      // Even frame timing: a pair's frames are spread from the arrival plus a learned delay
+                                  // (Pacing.h PresentPhase), where frames wait for their moment (VRR pacing, adaptive)
     // Native HDR
     bool hdr = false;             // SDR game on an HDR screen: brighter highlights (needs Windows HDR on)
     float paperNits = 200.0f;
@@ -100,6 +102,7 @@ struct Settings {
         fgMultiplier = 1;
         useDepth = false;
         lowLatency = false;
+        evenTiming = false;
         hdr = false;
         enhance = false;
         sharpen = 0.0f;
@@ -222,6 +225,7 @@ inline Settings parse(const std::string& text) {
         else if (k == "FastMotion" && toInt(v, i)) s.fastMotion = i;
         else if (k == "UseDepth") s.useDepth = toBool(v, s.useDepth);
         else if (k == "LowerDelay") s.lowLatency = toBool(v, s.lowLatency);
+        else if (k == "EvenTiming") s.evenTiming = toBool(v, s.evenTiming);
         else if (k == "NativeHDR") s.hdr = toBool(v, s.hdr);
         else if (k == "PaperWhite" && toFloat(v, f)) s.paperNits = f;
         else if (k == "PeakBrightness" && toFloat(v, f)) s.peakNits = f;
@@ -364,9 +368,10 @@ inline std::string write(const Settings& in) {
                   "EnhanceMaxDarken=%d\n"
                   "CompareAsk=%d\n"
                   "RecordAsk=%d\n"
-                  "MenuFolded=%d\n",
+                  "MenuFolded=%d\n"
+                  "EvenTiming=%d\n",
                   s.enhance, s.enhanceSize, s.enhanceModel, s.look.tone, s.look.detail, s.look.total, s.look.brighten, s.look.darken, s.look.color, s.look.shadows,
-                  s.look.midtones, s.look.highlights, s.look.hue, s.look.maxBrighten, s.look.maxDarken, s.compareAsk, s.recordAsk, s.menuFolded);
+                  s.look.midtones, s.look.highlights, s.look.hue, s.look.maxBrighten, s.look.maxDarken, s.compareAsk, s.recordAsk, s.menuFolded, s.evenTiming);
     const std::string recording = "CompareLabels=" + std::to_string(int(s.compareLabels)) + "\nRecordRate=" + std::to_string(s.recordRate) + "\nRecordMbps=" + std::to_string(s.recordMbps) +
                                   "\nRecordLevel=" + std::to_string(s.recordLevel) + "\nRecordKeyframe=" + std::to_string(s.recordKeyframe) + "\nRecordSpeed=" + std::to_string(s.recordSpeed) +
                                   "\nRecordAudioKbps=" + std::to_string(s.recordAudioKbps) + "\nRecordSplitMinutes=" + std::to_string(s.recordSplitMinutes) + "\nRecordSplitMb=" +

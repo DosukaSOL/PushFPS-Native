@@ -98,7 +98,7 @@ It holds how the game is set to look and run: frame generation (how many frames,
 happens with motion too fast to follow, still pixels, depth, Lower delay), Native HDR's look, the picture
 (sharpen, brightness, contrast, saturation) and AI picture enhancement's look.
 
-It never holds, and reading one never changes: whether PushFPS Native is on, the pacing, the adaptive
+It never holds, and reading one never changes: whether PushFPS Native is on, the pacing and Even frame timing, the adaptive
 target, the frame rate limit and the screen's peak brightness (they are the screen's), whether AI picture
 enhancement is on, the menu's keys and size, the readout, anything about recording, and both folders.
 
