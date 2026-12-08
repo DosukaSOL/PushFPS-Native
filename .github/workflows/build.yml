@@ -81,6 +81,9 @@ jobs:
       - name: Shader constants match the reference
         run: python scripts/check_shader_constants.py
 
+      - name: Constant buffers lie as their shaders read them
+        run: python scripts/check_constant_layout.py
+
       - name: Vulkan for the build machine (the loader from source, Mesa's software Vulkan)
         shell: pwsh
         run: |
@@ -207,14 +210,18 @@ jobs:
             @{ game = "TestGame11"; args = @("--frames", "40", "--depth"); fg = 2; extra = @("--depth"); log = "depth: the game's depth buffer is used" },
             @{ game = "TestGame11"; args = @("--frames", "40", "--depth-reversed", "--bgra"); fg = 3; extra = @("--bgra", "--depth"); log = "depth: the game's depth buffer is used" },
             @{ game = "TestGame12"; args = @("--frames", "40"); fg = 2; extra = @() },
-            @{ game = "TestGame12"; args = @("--frames", "40", "--bgra", "--waitable"); fg = 4; extra = @("--bgra") }
+            @{ game = "TestGame12"; args = @("--frames", "40", "--bgra", "--waitable"); fg = 4; extra = @("--bgra") },
+            # Even frame timing with VRR pacing: the same frames, shown later by at most the learned delay.
+            @{ game = "TestGame11"; args = @("--frames", "40"); fg = 3; extra = @(); even = $true; log = "even timing:" }
           )
           $failed = 0
           foreach ($r in $runs) {
-            $dir = "$env:RUNNER_TEMP\frames-$($r.game)-$($r.fg)"
+            $dir = "$env:RUNNER_TEMP\frames-$($r.game)-$($r.fg)$(if ($r.even) { '-even' })"
             Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
             $env:PUSHFPS_NATIVE_TEST_DIR = $dir
             $env:PUSHFPS_NATIVE_TEST_FG = "$($r.fg)"
+            $env:PUSHFPS_NATIVE_TEST_PACING = $(if ($r.even) { "1" } else { "0" })
+            $env:PUSHFPS_NATIVE_TEST_EVEN = $(if ($r.even) { "1" } else { "0" })
             Write-Host "=== $($r.game) $($r.args) at $($r.fg)X"
             Install-Native "$env:TESTS\$($r.game).exe"
             $log = Get-NativeLog "$env:TESTS\$($r.game).exe"
@@ -229,7 +236,7 @@ jobs:
             & "$env:TESTS\CheckFrames.exe" $dir 320 184 $r.fg @($r.extra)
             if ($LASTEXITCODE -ne 0) { Write-Host "::error::frames of $($r.game) $($r.args) at $($r.fg)X"; $failed++ }
           }
-          Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR
+          Remove-Item Env:PUSHFPS_NATIVE_TEST_DIR, Env:PUSHFPS_NATIVE_TEST_PACING, Env:PUSHFPS_NATIVE_TEST_EVEN
           if ($failed) { throw "$failed runs failed" }
 
       - name: AI picture enhancement through PushFPS Native (WARP, with stand-ins for NVIDIA's two files)
@@ -2425,6 +2432,8 @@ jobs:
           git diff --exit-code -- src/proxy
       - name: Shader constants match the reference
         run: python3 scripts/check_shader_constants.py
+      - name: Constant buffers lie as their shaders read them
+        run: python3 scripts/check_constant_layout.py
       - name: No name that <windows.h> turns into something else (near, far, small)
         run: python3 scripts/check_windows_names.py
 
