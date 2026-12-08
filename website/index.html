@@ -99,7 +99,7 @@
       <div><dt>Recording and comparison clips</dt><dd>Record, keep an instant replay of the last minutes, and make comparison clips: split, side by side, vertical 9:16 for TikTok, Shorts and Reels, or a sweeping reveal, with the game's sound.</dd></div>
       <div><dt>Sharper made frames</dt><dd>A HUD that stands still is kept exactly as the game drew it. In Direct3D 11 games the game's own depth buffer tells what is in front, so edges stay where they belong.</dd></div>
       <div><dt>Sharpening and colour</dt><dd>Contrast-adaptive sharpening without halos, and brightness, contrast and saturation.</dd></div>
-      <div><dt>Steady and responsive</dt><dd>A frame rate limit for the game, V-Sync pacing without tearing or VRR pacing for G-SYNC and FreeSync screens, Lower delay, and an on-screen readout.</dd></div>
+      <div><dt>Steady and responsive</dt><dd>A frame rate limit for the game, V-Sync pacing without tearing or VRR pacing for G-SYNC and FreeSync screens, Even frame timing, Lower delay, and an on-screen readout.</dd></div>
       <div><dt>It finds your games</dt><dd>The app lists the games on your PC by itself, from the stores' own records on your drive: Steam, Epic Games, GOG, Ubisoft Connect, the EA app. Red while PushFPS Native is not in a game, green when it is. Only games, never other programs.</dd></div>
       <div><dt>Optimise this game</dt><dd>One button reads your PC and what the game really ran at, measured inside it, and proposes the settings. Every change is shown with its reason first, and Undo puts it back. It proposes; it promises no frame rate.</dd></div>
       <div><dt>AI picture enhancement</dt><dd>NVIDIA's model over every frame of the game, with PushFPS's controls: for NVIDIA RTX cards with PushFPS installed, in 64-bit games. Off unless you switch it on, and it costs frames.</dd></div>
@@ -197,7 +197,7 @@
         <h3>While you play</h3>
         <ul>
           <li>A made frame can only be shown once the game's next frame exists, so the game feels about one of its own frames later. It suits games that already run at 40 FPS or more.</li>
-          <li>With V-Sync pacing, 2X on a 120 Hz screen runs the game at up to 60 FPS and shows 120. With VRR pacing frames are spread evenly as soon as they are ready.</li>
+          <li>With V-Sync pacing, 2X on a 120 Hz screen runs the game at up to 60 FPS and shows 120. With VRR pacing frames are spread evenly as soon as they are ready; Even frame timing spreads them from the moment the game's frame arrives instead, so the gaps vary less, for a few milliseconds more.</li>
           <li>Very fast movement, thin things in front of others and see-through effects can show small errors.</li>
         </ul>
       </div>

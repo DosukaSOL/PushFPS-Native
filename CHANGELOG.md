@@ -3,7 +3,7 @@
 What changed in each release, newest first. The full notes of a release are in
 `packaging/release-notes/`.
 
-## After 1.2.0
+## 1.3.0
 
 - **Even frame timing** (in the game's menu and in the app, off unless switched on): with VRR pacing or
   Adaptive, the frames between two of the game's frames are spread from the moment the game's frame
